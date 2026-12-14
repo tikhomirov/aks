@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "name": "aks",
+      "type": "local",
+      "path": "skills/internal",
+      "origin": "system",
+      "locked": true
+    },
+    {
+      "name": "tikhomirov/skills",
+      "type": "git",
+      "url": "https://github.com/tikhomirov/skills.git",
+      "ref": "main",
+      "origin": "external",
+      "own": true
+    }
+  ]
+}

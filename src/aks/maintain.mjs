@@ -1,0 +1,97 @@
+import { metaGet, metaSet, transaction } from './db.mjs';
+import { now } from './util.mjs';
+
+function archive(db, id, actor, note) {
+  db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(now(), id);
+  db.prepare('INSERT INTO memory_events(memory_id, action, actor, note, created_at) VALUES(?,?,?,?,?)').run(id, 'archived', actor, note, now());
+}
+
+export function maintain(memoryDb, historyDb, { dryRun = false, vacuum = false } = {}) {
+  const stats = { deduped: 0, decayed: 0, stale: 0, archived: 0, reindexed: false, vacuumed: false };
+
+  const groups = memoryDb.prepare(`
+    SELECT scope, COALESCE(project_id, '') AS project_id, COALESCE(domain, '') AS domain, key, COUNT(*) AS count
+    FROM memories WHERE status = 'active'
+    GROUP BY scope, COALESCE(project_id, ''), COALESCE(domain, ''), key
+    HAVING COUNT(*) > 1
+  `).all();
+  for (const group of groups) {
+    const rows = memoryDb.prepare(`
+      SELECT * FROM memories
+      WHERE scope = ? AND COALESCE(project_id, '') = ? AND COALESCE(domain, '') = ? AND key = ? AND status = 'active'
+      ORDER BY confidence DESC, updated_at DESC, id DESC
+    `).all(group.scope, group.project_id, group.domain, group.key);
+    for (const row of rows.slice(1)) {
+      stats.deduped += 1;
+      if (!dryRun) archive(memoryDb, row.id, 'maintain', `duplicate of ${rows[0].id}`);
+    }
+  }
+
+  const cutoff = now() - 90 * 86400000;
+  const candidates = memoryDb.prepare(`
+    SELECT * FROM memories WHERE status = 'active' AND type IN ('rule', 'lesson', 'fact')
+      AND COALESCE(source, '') NOT LIKE '%user%' AND COALESCE(source, '') NOT LIKE 'legacy:%'
+      AND COALESCE(verified_at, updated_at) < ?
+  `).all(cutoff);
+  for (const row of candidates) {
+    const confidence = Math.max(0, Number(row.confidence) * 0.9);
+    stats.decayed += 1;
+    if (confidence < 0.3) stats.stale += 1;
+    if (!dryRun) {
+      memoryDb.prepare("UPDATE memories SET confidence = ?, status = ?, updated_at = ? WHERE id = ?")
+        .run(confidence, confidence < 0.3 ? 'stale' : 'active', now(), row.id);
+    }
+  }
+
+  const quotas = { global: 200, domain: 300, project: 500 };
+  for (const [scope, quota] of Object.entries(quotas)) {
+    const groupsForScope = memoryDb.prepare(`
+      SELECT COALESCE(project_id, '') AS project_id, COALESCE(domain, '') AS domain, COUNT(*) AS count
+      FROM memories WHERE status = 'active' AND scope = ?
+      GROUP BY COALESCE(project_id, ''), COALESCE(domain, '')
+      HAVING COUNT(*) > ?
+    `).all(scope, quota);
+    for (const group of groupsForScope) {
+      const rows = memoryDb.prepare(`
+        SELECT id FROM memories WHERE status = 'active' AND scope = ?
+          AND COALESCE(project_id, '') = ? AND COALESCE(domain, '') = ?
+        ORDER BY (confidence * 0.6 + MIN(evidence_count, 20) * 0.01) DESC, updated_at DESC
+      `).all(scope, group.project_id, group.domain);
+      for (const row of rows.slice(quota)) {
+        stats.archived += 1;
+        if (!dryRun) archive(memoryDb, row.id, 'maintain', `quota ${scope}`);
+      }
+    }
+  }
+
+  if (!dryRun) {
+    try {
+      memoryDb.exec("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')");
+      historyDb.exec("INSERT INTO history_fts(history_fts) VALUES('rebuild')");
+      stats.reindexed = true;
+    } catch { /* ignore */ }
+    try { memoryDb.exec('PRAGMA wal_checkpoint(TRUNCATE)'); historyDb.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* ignore */ }
+    if (vacuum) {
+      try { memoryDb.exec('VACUUM'); historyDb.exec('VACUUM'); stats.vacuumed = true; } catch { /* ignore */ }
+    }
+    metaSet(memoryDb, 'maintain.last', String(now()));
+  }
+  return { ...stats, dryRun };
+}
+
+export function curateSkills(memoryDb, { dryRun = false, days = 90 } = {}) {
+  const cutoff = now() - days * 86400000;
+  const rows = memoryDb.prepare(`
+    SELECT * FROM skills WHERE status = 'active' AND origin = 'agent' AND locked = 0
+      AND COALESCE(last_used, created_at) < ?
+  `).all(cutoff);
+  const archived = [];
+  for (const row of rows) {
+    archived.push({ id: row.id, name: row.name, lastUsed: row.last_used });
+    if (!dryRun) {
+      memoryDb.prepare("UPDATE skills SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), row.id);
+      memoryDb.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, 'curator-archive', `unused ${days}d`, now());
+    }
+  }
+  return { archived, dryRun, days };
+}

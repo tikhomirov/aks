@@ -1,0 +1,46 @@
+{
+  "name": "@tikhomirov/aks",
+  "version": "1.0.0",
+  "description": "Agent Knowledge System: local memory, history and skills for AI agents.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "aks": "bin/aks"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "docs",
+    "tests/check.mjs",
+    "install.sh",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test tests/*/*.test.mjs",
+    "check": "node tests/check.mjs"
+  },
+  "keywords": [
+    "agent-skills",
+    "agent-memory",
+    "claude-code",
+    "codex",
+    "opencode",
+    "sqlite",
+    "mcp"
+  ],
+  "author": "Aleksei Tikhomirov",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tikhomirov/aks.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}

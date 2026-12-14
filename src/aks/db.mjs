@@ -1,0 +1,132 @@
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { ensureDirs, paths } from './paths.mjs';
+import { now, readJson, writeJson } from './util.mjs';
+
+const memorySchema = new URL('./schema.sql', import.meta.url);
+const historySchema = new URL('./history-schema.sql', import.meta.url);
+
+export const DEFAULT_CONFIG = {
+  version: 1,
+  language: 'ru',
+  projectsRoot: '~/Projects',
+  retentionDays: 180,
+  recall: { limit: 5, maxTokens: 600 },
+  history: { limit: 5, maxTokens: 800 },
+  reflect: { provider: 'none', cmd: '' },
+  semantic: false,
+  activeSkills: [],
+  privatePatterns: [],
+  claudeMem: { path: '~/.claude-mem/claude-mem.db', imported: false, disabled: false },
+  agents: [],
+};
+
+function merge(base, extra) {
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return base;
+  const out = { ...base };
+  for (const [key, value] of Object.entries(extra)) {
+    if (value && typeof value === 'object' && !Array.isArray(value) && base[key] && typeof base[key] === 'object' && !Array.isArray(base[key])) {
+      out[key] = merge(base[key], value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+export function loadConfig(p = paths()) {
+  const stored = readJson(p.configFile, {});
+  return merge(DEFAULT_CONFIG, stored);
+}
+
+export function saveConfig(config, p = paths()) {
+  writeJson(p.configFile, config);
+}
+
+export function ensureConfig(p = paths()) {
+  ensureDirs(p);
+  if (!fs.existsSync(p.configFile)) saveConfig(DEFAULT_CONFIG, p);
+  return loadConfig(p);
+}
+
+function migrate(db) {
+  const columns = [
+    ['memories', 'success_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['memories', 'failure_count', 'INTEGER NOT NULL DEFAULT 0'],
+  ];
+  for (const [table, column, definition] of columns) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (info.length === 0) continue;
+    if (!info.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function open(file, schema, { readOnly = false } = {}) {
+  // WAL-базы нельзя надёжно открывать в SQLite readOnly: поиск по FTS требует -shm.
+  // Поэтому открываем обычно, но для readOnly включаем query_only и всё равно
+  // применяем идемпотентную схему, чтобы пустая база не падала на отсутствии таблиц.
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(fs.readFileSync(schema, 'utf8'));
+  migrate(db);
+  if (readOnly) db.exec('PRAGMA query_only = ON;');
+  return db;
+}
+
+export function openMemory({ readOnly = false, p = paths() } = {}) {
+  if (!readOnly) ensureDirs(p);
+  return open(p.memoryDb, memorySchema, { readOnly });
+}
+
+export function openHistory({ readOnly = false, p = paths() } = {}) {
+  if (!readOnly) ensureDirs(p);
+  return open(p.historyDb, historySchema, { readOnly });
+}
+
+export function metaGet(db, key, fallback = null) {
+  const row = db.prepare('SELECT v FROM meta WHERE k = ?').get(key);
+  return row ? row.v : fallback;
+}
+
+export function metaSet(db, key, value) {
+  db.prepare('INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(key, String(value));
+}
+
+export function transaction(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+    throw error;
+  }
+}
+
+export function dbSize(file) {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+export function recordJob(db, kind, status, stats = null, error = null) {
+  const started = now();
+  const result = db.prepare('INSERT INTO jobs(kind, status, started_at, finished_at, stats, error) VALUES(?,?,?,?,?,?)').run(
+    kind,
+    status,
+    started,
+    status === 'running' ? null : now(),
+    stats ? JSON.stringify(stats) : null,
+    error ? String(error) : null,
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function latestJobs(db, limit = 10) {
+  return db.prepare('SELECT * FROM jobs ORDER BY id DESC LIMIT ?').all(limit);
+}

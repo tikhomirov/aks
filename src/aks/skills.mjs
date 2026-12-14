@@ -1,0 +1,289 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { paths, repoRoot } from './paths.mjs';
+import { redact, sha1, slugify, writeFileAtomic } from './util.mjs';
+
+export const SKILL_LIMITS = {
+  active: 30,
+  descriptionChars: 180,
+  bodyTokens: 2000,
+  bodyChars: 8000,
+};
+
+const SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\b(sk-[A-Za-z0-9_-]{16,})\b/,
+  /\b(gh[pousr]_[A-Za-z0-9]{16,})\b/,
+  /\b(AKIA[0-9A-Z]{16})\b/,
+  /\b(Bearer\s+[A-Za-z0-9._~+/=-]{16,})/i,
+];
+
+export function validateSkillContent({ name, description, body }) {
+  const errors = [];
+  if (!name || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(name)) errors.push('name: только a-z, 0-9 и дефис, 2–60 символов');
+  if (!description) errors.push('description: обязателен');
+  else if (description.length > SKILL_LIMITS.descriptionChars) errors.push(`description: больше ${SKILL_LIMITS.descriptionChars} символов`);
+  else if (!/Use when|Используй/i.test(description)) errors.push('description: нужен триггер "Use when…" или "Используй…"');
+  if (!body || body.trim().length < 40) errors.push('body: слишком короткое описание процедуры');
+  const text = `${description}\n${body}`;
+  if (SECRET_PATTERNS.some((re) => re.test(text))) errors.push('обнаружен секрет или ключ');
+  const tokens = Math.ceil(text.length / 4);
+  if (tokens > SKILL_LIMITS.bodyTokens) errors.push(`body: больше ${SKILL_LIMITS.bodyTokens} токенов`);
+  return errors;
+}
+
+export function renderSkill({ name, description, body }) {
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body.trim()}\n`;
+}
+
+export function parseSkillFile(file) {
+  let raw = '';
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  const meta = {};
+  let body = raw;
+  if (match) {
+    body = raw.slice(match[0].length).trim();
+    for (const line of match[1].split(/\r?\n/)) {
+      const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+      if (!m) continue;
+      let value = m[2].trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        try { value = JSON.parse(value.startsWith("'") ? `"${value.slice(1, -1)}"` : value); } catch { value = value.slice(1, -1); }
+      }
+      meta[m[1]] = value;
+    }
+  }
+  return { meta, body, raw };
+}
+
+function skillDirFor(p, status, name) {
+  if (status === 'draft') return path.join(p.draftSkillsDir, name);
+  if (status === 'archived' || status === 'deprecated' || status === 'inactive') return path.join(p.archiveSkillsDir, name);
+  return path.join(p.activeSkillsDir, name);
+}
+
+export function detectSkillSource(cwd = process.cwd()) {
+  for (const base of [cwd, path.join(cwd, 'skills'), repoRoot, path.join(repoRoot, 'skills')]) {
+    if (!fs.existsSync(base)) continue;
+    const found = [];
+    const visit = (dir, depth = 0) => {
+      if (depth > 4) return;
+      if (fs.existsSync(path.join(dir, 'SKILL.md'))) {
+        const parsed = parseSkillFile(path.join(dir, 'SKILL.md'));
+        if (parsed?.meta?.name) found.push({ ...parsed.meta, dir });
+        return;
+      }
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'in-dev') continue;
+        visit(path.join(dir, entry.name), depth + 1);
+      }
+    };
+    visit(base, 0);
+    if (found.length) return found;
+  }
+  return [];
+}
+
+export function searchSkills(query, { cwd = process.cwd() } = {}) {
+  const local = detectSkillSource(cwd).map((s) => ({ ...s, source: 'local' }));
+  const q = String(query ?? '').toLowerCase();
+  const filtered = q
+    ? local.filter((s) => `${s.name} ${s.description}`.toLowerCase().includes(q))
+    : local;
+  return filtered;
+}
+
+export function learnSkill(db, p, input = {}) {
+  const { dryRun = false, draft = true } = input;
+  const name = slugify(input.name);
+  const description = String(input.description ?? '').trim();
+  let body = String(input.body ?? '').trim();
+  if (!body && input.file) body = fs.readFileSync(input.file, 'utf8');
+  // Remove accidental wrapper frontmatter.
+  const fm = body.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  if (fm) body = body.slice(fm[0].length).trim();
+
+  const errors = [];
+  if (!input.name) errors.push('name: обязателен');
+  errors.push(...validateSkillContent({ name, description, body }));
+  const result = { name, errors, created: false, path: null, status: draft ? 'draft' : 'active' };
+
+  if (errors.length) return result;
+
+  const managed = db.prepare('SELECT origin, locked FROM skills WHERE name = ?').get(name);
+  if (managed && !['agent', 'user'].includes(managed.origin)) {
+    result.errors.push(`скилл управляется источником (${managed.origin}); измени его в репозитории и выполни aks skills sync`);
+    return result;
+  }
+
+  const existingIn = ['active', 'draft'].map((s) => path.join(s === 'active' ? p.activeSkillsDir : p.draftSkillsDir, name)).find((dir) => fs.existsSync(dir));
+  if (existingIn) {
+    const file = path.join(existingIn, 'SKILL.md');
+    const current = fs.readFileSync(file, 'utf8');
+    const next = renderSkill({ name, description, body });
+    if (current !== next && !dryRun) writeFileAtomic(file, next);
+    result.path = file;
+    result.existed = true;
+  } else {
+    const dir = skillDirFor(p, draft ? 'draft' : 'active', name);
+    result.path = path.join(dir, 'SKILL.md');
+    if (!dryRun) writeFileAtomic(result.path, renderSkill({ name, description, body }));
+    result.created = true;
+  }
+
+  if (!dryRun) {
+    const now = Date.now();
+    const file = result.path;
+    const hash = sha1(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : body);
+    const status = draft ? 'draft' : 'active';
+    const row = db.prepare('SELECT * FROM skills WHERE name = ?').get(name);
+    if (row) {
+      db.prepare('UPDATE skills SET path = ?, description = ?, hash = ?, status = ?, updated_at = ? WHERE id = ?')
+        .run(file, description, hash, draft ? row.status : 'active', now, row.id);
+      db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, draft ? 'updated-draft' : 'learned', input.source ?? 'agent', now);
+      result.id = row.id;
+    } else {
+      const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, description, hash, created_at, updated_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(name, file, 'agent', status, description, hash, now, now);
+      result.id = Number(inserted.lastInsertRowid);
+      db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(result.id, 'created', input.source ?? 'agent', now);
+    }
+  }
+  return result;
+}
+
+export function listSkills(db) {
+  return db.prepare('SELECT * FROM skills ORDER BY status, name').all();
+}
+
+export function registerExternalSkill(db, p, input = {}) {
+  const name = slugify(input.name);
+  const file = input.path;
+  if (!name || !file || !fs.existsSync(file)) return null;
+  const parsed = parseSkillFile(file);
+  if (!parsed) return null;
+  const now = Date.now();
+  const hash = sha1(parsed.raw);
+  const existing = db.prepare('SELECT * FROM skills WHERE name = ?').get(name);
+  if (existing) return existing;
+  const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, scope, description, hash, source_url, version, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+    name,
+    file,
+    input.origin ?? 'external',
+    input.status ?? 'active',
+    input.scope ?? 'global',
+    parsed.meta.description ?? '',
+    hash,
+    input.sourceUrl ?? null,
+    input.version ?? null,
+    now,
+    now,
+  );
+  return db.prepare('SELECT * FROM skills WHERE id = ?').get(Number(inserted.lastInsertRowid));
+}
+
+export function moveSkill(db, p, name, toStatus, { dryRun = false } = {}) {
+  const row = db.prepare('SELECT * FROM skills WHERE name = ?').get(name);
+  if (!row) return { error: 'not found' };
+  if (row.locked && toStatus === 'archived') return { error: 'locked' };
+  if (toStatus === 'active') {
+    const activeCount = db.prepare("SELECT COUNT(*) AS count FROM skills WHERE status = 'active'").get().count;
+    if (activeCount >= SKILL_LIMITS.active && row.status !== 'active') return { error: `active limit ${SKILL_LIMITS.active}` };
+  }
+  const fromDir = path.dirname(row.path);
+  const toDir = skillDirFor(p, toStatus, name);
+  const toFile = path.join(toDir, 'SKILL.md');
+  if (!dryRun) {
+    if (fs.existsSync(fromDir) && fromDir !== toDir) {
+      fs.mkdirSync(path.dirname(toDir), { recursive: true, mode: 0o700 });
+      fs.rmSync(toDir, { recursive: true, force: true });
+      fs.renameSync(fromDir, toDir);
+    }
+    db.prepare('UPDATE skills SET status = ?, path = ?, updated_at = ? WHERE id = ?').run(toStatus, toFile, Date.now(), row.id);
+    db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, `status:${toStatus}`, 'cli', Date.now());
+  }
+  return { skill: { ...row, status: toStatus, path: toFile }, from: fromDir, to: toDir };
+}
+
+export function auditSkill(file) {
+  const parsed = parseSkillFile(file);
+  if (!parsed) return { error: 'unreadable' };
+  const errors = validateSkillContent({
+    name: parsed.meta.name,
+    description: parsed.meta.description ?? '',
+    body: parsed.body,
+  });
+  const files = fs.readdirSync(path.dirname(file), { recursive: true })
+    .filter((entry) => typeof entry === 'string')
+    .filter((entry) => {
+      try {
+        return fs.statSync(path.join(path.dirname(file), entry)).isFile();
+      } catch {
+        return false;
+      }
+    });
+  const scripts = files.filter((entry) => /\.(sh|bash|js|mjs|cjs|py|rb|pl)$/i.test(entry));
+  const secretFiles = [];
+  for (const entry of files) {
+    const full = path.join(path.dirname(file), entry);
+    try {
+      if (fs.statSync(full).size > 512 * 1024) continue;
+      const text = fs.readFileSync(full, 'utf8');
+      if (SECRET_PATTERNS.some((re) => re.test(text))) secretFiles.push(entry);
+    } catch { /* ignore */ }
+  }
+  return {
+    name: parsed.meta.name,
+    description: parsed.meta.description ?? '',
+    errors: [...errors, ...secretFiles.map((f) => `секрет в файле: ${f}`)],
+    scripts,
+    files: files.length,
+  };
+}
+
+export function linkSkillsToAgents(db, p, targets, { dryRun = false } = {}) {
+  const report = [];
+  const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
+  for (const target of targets) {
+    const dir = typeof target === 'string' ? target : target.path;
+    for (const row of rows) {
+      const link = path.join(dir, row.name);
+      const src = path.dirname(row.path);
+      if (!fs.existsSync(src)) continue;
+      const existing = fs.lstatSync(link, { throwIfNoEntry: false });
+      if (existing) {
+        const isOurs = existing.isSymbolicLink() && path.resolve(path.dirname(link), fs.readlinkSync(link)) === path.resolve(src);
+        if (isOurs) continue;
+        report.push({ target: link, action: 'conflict-skipped' });
+        continue;
+      }
+      if (!dryRun) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.symlinkSync(path.resolve(src), link, 'dir');
+      }
+      report.push({ target: link, action: 'linked' });
+    }
+  }
+  return report;
+}
+
+export function officialSkillsSearch(query, { offline = false } = {}) {
+  if (offline) return { skipped: true, reason: 'offline' };
+  try {
+    const output = execFileSync('npx', ['--yes', '--package=skills', '--', 'skills', 'find', String(query)], {
+      encoding: 'utf8',
+      timeout: 20000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { output: redact(output).slice(0, 4000) };
+  } catch (error) {
+    return { error: error.message };
+  }
+}

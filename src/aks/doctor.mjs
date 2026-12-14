@@ -1,0 +1,99 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { dbSize, openHistory, openMemory } from './db.mjs';
+import { agentDefinitions } from './agents.mjs';
+import { bootstrapTokens } from './policy.mjs';
+import { SKILL_LIMITS } from './skills.mjs';
+import { timerStatus } from './timers.mjs';
+import { currentProject, projectSummary } from './project.mjs';
+import { now } from './util.mjs';
+
+function check(name, status, detail = '') {
+  return { name, status, detail };
+}
+
+export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {}) {
+  const checks = [];
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  checks.push(check('node', nodeMajor >= 20 ? 'ok' : 'error', `v${process.versions.node}`));
+
+  try {
+    const db = new DatabaseSync(':memory:');
+    db.exec('CREATE VIRTUAL TABLE t USING fts5(x)');
+    db.close();
+    checks.push(check('sqlite-fts5', 'ok', 'доступен'));
+  } catch (error) {
+    checks.push(check('sqlite-fts5', 'error', error.message));
+  }
+
+  const config = fs.existsSync(p.configFile);
+  checks.push(check('config', config ? 'ok' : 'error', p.configFile));
+
+  if (config) {
+    try {
+      const memoryDb = openMemory({ readOnly: true, p });
+      const historyDb = openHistory({ readOnly: true, p });
+      const memOk = memoryDb.prepare('PRAGMA quick_check').get().quick_check;
+      const hisOk = historyDb.prepare('PRAGMA quick_check').get().quick_check;
+      const memories = memoryDb.prepare('SELECT COUNT(*) AS count FROM memories').get().count;
+      const proposed = memoryDb.prepare("SELECT COUNT(*) AS count FROM memories WHERE status = 'proposed'").get().count;
+      const turns = historyDb.prepare('SELECT COUNT(*) AS count FROM turns').get().count;
+      const activeSkills = memoryDb.prepare("SELECT COUNT(*) AS count FROM skills WHERE status = 'active'").get().count;
+      checks.push(check('db-memory', memOk === 'ok' ? 'ok' : 'error', `${memories} записей, ${proposed} proposed, ${Math.round(dbSize(p.memoryDb) / 1024)} КБ`));
+      checks.push(check('db-history', hisOk === 'ok' ? 'ok' : 'error', `${turns} записей, ${Math.round(dbSize(p.historyDb) / 1024)} КБ`));
+      checks.push(check('skills-active', activeSkills <= SKILL_LIMITS.active ? 'ok' : 'warn', `${activeSkills}/${SKILL_LIMITS.active}`));
+      memoryDb.close();
+      historyDb.close();
+    } catch (error) {
+      checks.push(check('db', 'error', error.message));
+    }
+
+    const tokens = bootstrapTokens(p);
+    checks.push(check('bootstrap', tokens <= 500 ? 'ok' : 'warn', `${tokens} токенов (лимит 500)`));
+    checks.push(check('routing', fs.existsSync(p.routingFile) ? 'ok' : 'warn', p.routingFile));
+
+    const skills = timerStatus(p);
+    const installed = skills.filter((t) => t.service && t.timer).length;
+    checks.push(check('timers', installed === skills.length ? 'ok' : 'warn', `${installed}/${skills.length} установлено`));
+
+    const agents = Object.values(agentDefinitions()).filter((agent) => fs.existsSync(path.join(p.agentsDir, `${agent.name}.json`)));
+    checks.push(check('agents', agents.length > 0 ? 'ok' : 'warn', agents.length ? agents.map((a) => a.label).join(', ') : 'адаптеры не настроены'));
+
+    const home = process.env.HOME || os.homedir();
+    const cmConfig = path.join(home, '.config/opencode/opencode.json');
+    const cmPlugin = path.join(home, '.config/opencode/plugins/claude-mem.js');
+    const cmPresent = (fs.existsSync(cmConfig) && fs.readFileSync(cmConfig, 'utf8').includes('claude-mem')) || fs.existsSync(cmPlugin);
+    if (cmPresent) {
+      checks.push(check('claude-mem', 'warn', 'runtime ещё активен: возможна двойная инъекция контекста'));
+    } else {
+      checks.push(check('claude-mem', 'ok', 'runtime не активен'));
+    }
+  }
+
+  if (project) {
+    try {
+      const memoryDb = openMemory({ p });
+      const found = currentProject(memoryDb, { cwd, create: false });
+      if (!found) {
+        checks.push(check('project', 'warn', 'проект не зарегистрирован: выполни `aks project init`'));
+      } else {
+        const summary = projectSummary(memoryDb, found);
+        const agentsFile = path.join(found.path, 'AGENTS.md');
+        const indexFile = path.join(found.path, '.ai', 'index.md');
+        checks.push(check('project', 'ok', `${summary.name} (${summary.id}), память: ${JSON.stringify(summary.memory)}`));
+        checks.push(check('project-agents', fs.existsSync(agentsFile) ? 'ok' : 'warn', agentsFile));
+        checks.push(check('project-index', fs.existsSync(indexFile) ? 'ok' : 'warn', indexFile));
+        const lines = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, 'utf8').split(/\r?\n/).length : 0;
+        checks.push(check('project-agents-size', lines <= 100 ? 'ok' : 'warn', `${lines} строк (лимит 100)`));
+      }
+      memoryDb.close();
+    } catch (error) {
+      checks.push(check('project', 'error', error.message));
+    }
+  }
+
+  const errors = checks.filter((c) => c.status === 'error').length;
+  const warnings = checks.filter((c) => c.status === 'warn').length;
+  return { ok: errors === 0, errors, warnings, checks, generatedAt: now() };
+}

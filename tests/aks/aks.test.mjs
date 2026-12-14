@@ -1,0 +1,369 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+const bin = fileURLToPath(new URL('../../bin/aks', import.meta.url));
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+
+function sandbox() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-test-'));
+  const home = path.join(root, 'home');
+  const aksHome = path.join(root, 'aks');
+  const project = path.join(root, 'project');
+  fs.mkdirSync(path.join(home, '.config/opencode'), { recursive: true });
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(home, '.config/opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { 'claude-mem': { type: 'local', command: ['x'] } } } }, null, 2)}\n`);
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'demo', dependencies: { laravel: '^11' } }));
+  const env = { ...process.env, HOME: home, AKS_HOME: aksHome };
+  const run = (args, { cwd = project } = {}) => spawnSync(process.execPath, [bin, ...args], { cwd, env, encoding: 'utf8' });
+  const json = (args, options) => {
+    const result = run([...args, '--json'], options);
+    assert.equal(result.status, 0, `aks ${args.join(' ')} failed: ${result.stderr}\n${result.stdout}`);
+    return JSON.parse(result.stdout);
+  };
+  return {
+    root, home, aksHome, project, env, run, json,
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+test('init --dry-run does not create files, real init is idempotent and configures OpenCode', () => {
+  const s = sandbox();
+  try {
+    const dry = s.run(['init', '--yes', '--no-import', '--no-skills', '--dry-run']);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /файлы не записаны/);
+    assert.equal(fs.existsSync(s.aksHome), false, 'dry-run must not create AKS_HOME');
+    assert.equal(fs.existsSync(path.join(s.home, '.config/opencode/plugins')), false);
+
+    const first = s.json(['init', '--yes', '--no-import', '--no-skills']);
+    assert.equal(first.ok, true);
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/config.json')));
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'data/aks.db')));
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'data/history.db')));
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/policy/bootstrap.md')));
+    assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/AGENTS.md')));
+    const opencode = JSON.parse(fs.readFileSync(path.join(s.home, '.config/opencode/opencode.json'), 'utf8'));
+    assert.ok(opencode.mcp.servers.aks, 'AKS MCP must be registered');
+    assert.ok(opencode.mcp.servers['claude-mem'], '--no-import must not disable claude-mem');
+    assert.equal(first.diagnostics.ok, true);
+    assert.equal(first.timers.files.length, 12);
+
+    const agentsBefore = fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8');
+    const timerFile = path.join(s.aksHome, 'systemd/aks-capture.service');
+    const timerBefore = fs.statSync(timerFile).mtimeMs;
+    const second = s.json(['init', '--yes', '--no-import', '--no-skills']);
+    assert.equal(second.ok, true);
+    assert.equal(fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8'), agentsBefore);
+    assert.equal(fs.statSync(timerFile).mtimeMs, timerBefore);
+    assert.equal(second.timers.files.filter((f) => f.action === 'kept').length, 12);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('memory lifecycle: remember, recall budget, get, supersede, feedback, forget', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const created = s.json(['remember', 'Предпочитаю Pest для тестов', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework']);
+    assert.equal(created.action, 'created');
+    const id = created.memory.id;
+
+    const reinforced = s.json(['remember', 'Предпочитаю Pest для тестов', '--scope', 'global', '--key', 'testing.framework']);
+    assert.equal(reinforced.action, 'reinforced');
+    assert.equal(reinforced.memory.evidence_count, 2);
+
+    const hit = s.json(['recall', 'Pest', '--brief']);
+    assert.equal(hit.items.length, 1);
+    assert.ok(hit.tokens <= 600);
+
+    const full = s.json(['get', `m_${id}`]);
+    assert.equal(full.key, 'testing.framework');
+
+    const conflict = s.run(['remember', 'Теперь предпочитаю PHPUnit', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework', '--json']);
+    assert.equal(conflict.status, 2, 'conflict must be reported');
+    const candidate = JSON.parse(conflict.stdout);
+    assert.equal(candidate.action, 'conflict');
+    assert.equal(candidate.memory.status, 'proposed');
+    assert.equal(s.json(['resolve', `m_${candidate.memory.id}`]).status, 'active');
+    const old = s.json(['get', `m_${id}`]);
+    assert.equal(old.status, 'superseded');
+
+    const replaced = s.json(['remember', 'Только Pest', '--scope', 'global', '--key', 'testing.framework', '--replace']);
+    assert.equal(replaced.action, 'replaced');
+    assert.equal(replaced.memory.revision, 2);
+
+    const wrong = s.json(['feedback', `m_${replaced.memory.id}`, '--wrong']);
+    assert.ok(wrong.confidence < 0.8);
+    const archived = s.json(['forget', `m_${replaced.memory.id}`]);
+    assert.equal(archived.status, 'archived');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('project isolation and secrets redaction', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    s.json(['project', 'init']);
+    s.json(['remember', 'В этом проекте PHPUnit', '--scope', 'project', '--type', 'rule', '--key', 'tests.runner']);
+    s.json(['remember', 'Глобально предпочитаю Pest', '--scope', 'global', '--type', 'preference', '--key', 'tests.pref']);
+    const secret = s.json(['remember', 'Ключ sk-1234567890abcdefghijklmnopqrstuv', '--scope', 'global', '--key', 'secret.test']);
+    assert.doesNotMatch(secret.memory.body, /sk-1234567890/);
+    assert.match(secret.memory.body, /REDACTED/);
+
+    const own = s.json(['recall', 'PHPUnit', '--brief']);
+    assert.equal(own.items.length, 1);
+    const other = path.join(s.root, 'other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'package.json'), '{"name":"other"}');
+    s.json(['project', 'init'], { cwd: other });
+    const foreign = s.json(['recall', 'PHPUnit', '--brief'], { cwd: other });
+    assert.equal(foreign.items.length, 0, 'project facts must not leak to another project');
+    const global = s.json(['recall', 'Pest', '--brief'], { cwd: other });
+    assert.equal(global.items.length, 1, 'global facts are visible everywhere');
+    const info = s.json(['project', 'info'], { cwd: other });
+    assert.equal(info.name, 'other');
+    assert.ok(Array.isArray(info.domains));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('history ingest, search, reflect and markdown import', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const opencodeDb = path.join(s.root, 'opencode.db');
+    const db = new DatabaseSync(opencodeDb);
+    db.exec(`
+      CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, name TEXT);
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, directory TEXT, title TEXT, model TEXT, tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0, time_created INTEGER, time_updated INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, type TEXT, data TEXT);
+    `);
+    db.prepare('INSERT INTO project(id, worktree, name) VALUES(?,?,?)').run('prj1', s.project, 'project');
+    db.prepare('INSERT INTO session_v2(id, project_id, directory, title, model, time_created, time_updated) VALUES(?,?,?,?,?,?,?)').run('ses1', 'prj1', s.project, 'Настройка', 'model', 1000, 2000);
+    db.prepare('INSERT INTO session_message(id, session_id, type, seq, time_created, data) VALUES(?,?,?,?,?,?)').run('m1', 'ses1', 'user', 1, 1000, JSON.stringify({ text: 'Решили использовать PostgreSQL для хранения.' }));
+    db.prepare('INSERT INTO session_message(id, session_id, type, seq, time_created, data) VALUES(?,?,?,?,?,?)').run('m2', 'ses1', 'assistant', 2, 1100, JSON.stringify({ text: '' }));
+    db.prepare('INSERT INTO session_part(message_id, ordinal, type, data) VALUES(?,?,?,?)').run('m2', 0, 'text', JSON.stringify({ text: 'Принято, PostgreSQL.' }));
+    db.close();
+
+    const ingested = s.run(['ingest', '--opencode', '--file', opencodeDb]);
+    assert.equal(ingested.status, 0, ingested.stderr);
+    const history = s.json(['history', 'PostgreSQL', '--brief']);
+    assert.ok(history.items.length >= 2, 'history search should find user and assistant turns');
+
+    const reflected = s.json(['reflect']);
+    assert.ok(reflected.created >= 1);
+    const proposed = s.json(['recall', 'PostgreSQL', '--include-proposed', '--brief']);
+    assert.ok(proposed.items.some((item) => item.status === 'proposed' && item.source.startsWith('reflect')));
+
+    const markdown = path.join(s.root, 'fact.md');
+    fs.writeFileSync(markdown, '---\nname: deploy\ndescription: Деплой через rsync\nmetadata:\n  type: project\n---\nДеплой идёт через rsync.\n');
+    const imported = s.json(['import', 'markdown', markdown]);
+    assert.equal(imported.imported, 1);
+    const found = s.json(['recall', 'rsync', '--brief', '--scope', 'global']);
+    assert.equal(found.items.length, 1);
+    assert.equal(found.items[0].key, 'legacy.deploy');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('skills draft gate, audit, promote, link and curate', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const bad = s.run(['skills', 'learn', '--name', 'bad-skill', '--description', 'просто описание', '--body', 'мало текста']);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stdout, /ошибка|не создан/i);
+
+    const skillFile = path.join(s.root, 'SKILL.md');
+    fs.writeFileSync(skillFile, '# Проверка\n1. Запусти проверку.\n2. Убедись, что тесты прошли.\n\n## Verification\n- тест проходит.\n');
+    const learned = s.json(['skills', 'learn', '--name', 'deploy-check', '--description', 'Используй когда нужно проверить деплой.', '--file', skillFile]);
+    assert.equal(learned.status, 'draft');
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/drafts/deploy-check/SKILL.md')));
+
+    const listDraft = s.json(['skills', 'draft']);
+    assert.equal(listDraft.length, 1);
+    const promoted = s.json(['skills', 'promote', 'deploy-check']);
+    assert.equal(promoted.skill.status, 'active');
+    assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/skills/deploy-check/SKILL.md')));
+
+    const audit = s.run(['skills', 'audit']);
+    assert.equal(audit.status, 0, audit.stdout);
+
+    const refreshed = s.json(['skills', 'list']);
+    assert.equal(refreshed.length, 1);
+    const curate = s.json(['skills', 'curate', '--dry-run']);
+    assert.equal(curate.dryRun, true);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('init imports claude-mem archive and disables its runtime after import', () => {
+  const s = sandbox();
+  try {
+    const cmDir = path.join(s.home, '.claude-mem');
+    fs.mkdirSync(cmDir, { recursive: true });
+    const cmDb = path.join(cmDir, 'claude-mem.db');
+    const db = new DatabaseSync(cmDb);
+    db.exec(`
+      CREATE TABLE observations (id INTEGER PRIMARY KEY, project TEXT, title TEXT, subtitle TEXT, facts TEXT, narrative TEXT, text TEXT, created_at_epoch INTEGER);
+      CREATE TABLE session_summaries (id INTEGER PRIMARY KEY, project TEXT, request TEXT, investigated TEXT, learned TEXT, completed TEXT, next_steps TEXT, notes TEXT, created_at_epoch INTEGER);
+    `);
+    db.prepare('INSERT INTO observations(project, title, facts, narrative, created_at_epoch) VALUES(?,?,?,?,?)').run('demo', 'Настройка Nginx', 'Используем unix-сокет', 'Проверили конфиг', 1700000000000);
+    db.prepare('INSERT INTO session_summaries(project, request, learned, created_at_epoch) VALUES(?,?,?,?)').run('demo', 'Настроить прокси', 'Прокси работает', 1700000001000);
+    db.close();
+
+    const plugins = path.join(s.home, '.config/opencode/plugins');
+    fs.mkdirSync(plugins, { recursive: true });
+    fs.writeFileSync(path.join(plugins, 'claude-mem.js'), '// legacy plugin\n');
+
+    const result = s.json(['init', '--yes', '--no-skills', '--no-timers']);
+    assert.equal(result.ok, true);
+    assert.equal(result.imports.claudeMem.observations, 1);
+    assert.equal(result.imports.claudeMem.summaries, 1);
+    assert.equal(result.claudeMemRuntime.mcpRemoved, true);
+    assert.equal(fs.existsSync(path.join(plugins, 'claude-mem.js')), false);
+    assert.equal(fs.existsSync(path.join(plugins, 'disabled/claude-mem.js')), true);
+    const opencode = JSON.parse(fs.readFileSync(path.join(s.home, '.config/opencode/opencode.json'), 'utf8'));
+    assert.equal(opencode.mcp.servers['claude-mem'], undefined);
+    assert.ok(opencode.mcp.servers.aks);
+    const config = JSON.parse(fs.readFileSync(path.join(s.aksHome, 'config/config.json'), 'utf8'));
+    assert.equal(config.claudeMem.imported, true);
+    assert.equal(config.claudeMem.disabled, true);
+    const found = s.json(['history', 'unix-сокет', '--brief']);
+    assert.equal(found.items.length, 1);
+    assert.equal(found.items[0].agent, 'claude-mem');
+    const doctor = s.json(['doctor']);
+    assert.ok(doctor.checks.find((c) => c.name === 'claude-mem').status === 'ok');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('skills sync installs internal and external repository skills', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const ownRepo = path.join(s.root, 'own-skills');
+    const writeSkill = (name, description, body = '1. Выполни шаг.\n2. Проверь результат.') => {
+      const dir = path.join(ownRepo, 'skills', name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`);
+    };
+    const git = (args) => {
+      const result = spawnSync('git', args, { cwd: ownRepo, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    writeSkill('demo-skill', 'Use when syncing demo skills.');
+    writeSkill('agent-owned', 'Use when testing agent conflicts.');
+    git(['init', '-q', '-b', 'main']);
+    git(['add', '.']);
+    git(['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'init']);
+
+    const manifest = path.join(s.root, 'sources.json');
+    fs.writeFileSync(manifest, `${JSON.stringify({
+      version: 1,
+      sources: [
+        { name: 'aks', type: 'local', path: path.join(repoRoot, 'skills/internal'), origin: 'system', locked: true },
+        { name: 'own', type: 'local', path: path.join(ownRepo, 'skills'), origin: 'external' },
+      ],
+    }, null, 2)}\n`);
+
+    s.json(['skills', 'learn', '--name', 'agent-owned', '--description', 'Используй когда проверяем конфликт.', '--body', '1. Сначала выполни действие.\n2. Затем проверь результат и запиши вывод.', '--active']);
+
+    const first = s.json(['skills', 'sync', '--manifest', manifest]);
+    assert.equal(first.ok, true);
+    const installed = first.installed.map((item) => item.name);
+    assert.ok(installed.includes('memory-protocol'));
+    assert.ok(installed.includes('ai-docs-setup'));
+    assert.ok(installed.includes('demo-skill'));
+    assert.ok(first.conflicts.some((item) => item.name === 'agent-owned' && item.reason === 'origin:agent'));
+    for (const name of ['memory-protocol', 'ai-docs-setup', 'demo-skill']) {
+      assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/active', name, 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/skills', name, 'SKILL.md')));
+    }
+    const list = s.json(['skills', 'list']);
+    const origins = Object.fromEntries(list.map((row) => [row.name, row.origin]));
+    assert.equal(origins['memory-protocol'], 'system');
+    assert.equal(origins['demo-skill'], 'external');
+    assert.equal(origins['agent-owned'], 'agent');
+
+    const second = s.json(['skills', 'sync', '--manifest', manifest]);
+    assert.equal(second.installed.length, 0);
+    assert.ok(second.kept.some((item) => item.name === 'demo-skill'));
+
+    writeSkill('demo-skill', 'Use when syncing updated demo skills.', '1. Обновлённый шаг.\n2. Проверь результат.');
+    git(['add', '.']);
+    git(['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'update']);
+    const updated = s.json(['skills', 'sync', '--manifest', manifest]);
+    assert.ok(updated.updated.some((item) => item.name === 'demo-skill'));
+    assert.ok(fs.readdirSync(path.join(s.aksHome, 'data/archive/skills-conflicts')).some((name) => name.startsWith('demo-skill-')));
+
+    const sources = s.json(['skills', 'sources', '--manifest', manifest]);
+    assert.ok(sources.sources.find((source) => source.name === 'own').skills.includes('demo-skill'));
+
+    const archive = s.run(['skills', 'archive', 'memory-protocol']);
+    assert.equal(archive.status, 1);
+    assert.match(archive.stderr, /locked/);
+
+    const overwrite = s.run(['skills', 'learn', '--name', 'demo-skill', '--description', 'Используй когда проверяем защиту.', '--body', '1. Сначала выполни действие.\n2. Затем проверь результат и запиши вывод.']);
+    assert.equal(overwrite.status, 1);
+    assert.match(overwrite.stdout, /управляется источником/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('doctor, selftest, export, backup, mcp and uninstall', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills']);
+    s.json(['remember', 'Общий факт про Docker', '--scope', 'global', '--key', 'docker.note']);
+    const doctor = s.json(['doctor', '--project']);
+    assert.equal(doctor.ok, true);
+    const selftest = s.json(['selftest']);
+    assert.equal(selftest.ok, true);
+    const exported = s.json(['export']);
+    assert.equal(exported.memories, 1);
+    assert.ok(fs.existsSync(path.join(exported.out, 'MEMORY.md')));
+    const backup = s.json(['backup']);
+    assert.ok(backup.report.every((r) => r.action === 'created'));
+
+    const mcp = spawnSync(process.execPath, [bin, 'mcp'], {
+      env: s.env,
+      encoding: 'utf8',
+      input: [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+        JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'Docker', brief: true } } }),
+      ].join('\n') + '\n',
+    });
+    assert.equal(mcp.status, 0, mcp.stderr);
+    const responses = mcp.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(responses[0].result.serverInfo.name, 'aks');
+    assert.deepEqual(responses[1].result.tools.map((t) => t.name), ['memory_recall', 'memory_get', 'history_search', 'memory_remember']);
+    assert.match(responses[2].result.content[0].text, /Docker/);
+
+    const uninstalled = s.json(['uninstall']);
+    assert.ok(uninstalled.removed.length >= 6);
+    assert.equal(fs.existsSync(path.join(s.home, '.config/opencode/AGENTS.md')), true);
+    assert.doesNotMatch(fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8'), /aks:managed/);
+    const purged = s.json(['uninstall', '--purge', '--yes']);
+    assert.equal(purged.purged, true);
+    assert.equal(fs.existsSync(s.aksHome), false);
+  } finally {
+    s.cleanup();
+  }
+});
