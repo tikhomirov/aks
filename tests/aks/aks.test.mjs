@@ -112,7 +112,7 @@ test('project isolation and secrets redaction', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
-    s.json(['project', 'init']);
+    s.json(['project', 'init', '--code', 'DEM']);
     s.json(['remember', 'В этом проекте PHPUnit', '--scope', 'project', '--type', 'rule', '--key', 'tests.runner']);
     s.json(['remember', 'Глобально предпочитаю Pest', '--scope', 'global', '--type', 'preference', '--key', 'tests.pref']);
     const secret = s.json(['remember', 'Ключ sk-1234567890abcdefghijklmnopqrstuv', '--scope', 'global', '--key', 'secret.test']);
@@ -124,7 +124,7 @@ test('project isolation and secrets redaction', () => {
     const other = path.join(s.root, 'other');
     fs.mkdirSync(other);
     fs.writeFileSync(path.join(other, 'package.json'), '{"name":"other"}');
-    s.json(['project', 'init'], { cwd: other });
+    s.json(['project', 'init', '--code', 'OTH'], { cwd: other });
     const foreign = s.json(['recall', 'PHPUnit', '--brief'], { cwd: other });
     assert.equal(foreign.items.length, 0, 'project facts must not leak to another project');
     const global = s.json(['recall', 'Pest', '--brief'], { cwd: other });
@@ -132,6 +132,214 @@ test('project isolation and secrets redaction', () => {
     const info = s.json(['project', 'info'], { cwd: other });
     assert.equal(info.name, 'other');
     assert.ok(Array.isArray(info.domains));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('project init requires code and manages tasks, TASKS.md and reports', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const missingCode = s.run(['project', 'init']);
+    assert.equal(missingCode.status, 1);
+    assert.match(missingCode.stderr, /--code/);
+    const invalidCode = s.run(['project', 'init', '--code', 'ab']);
+    assert.equal(invalidCode.status, 1);
+    assert.match(invalidCode.stderr, /трёх латинских/);
+
+    const dry = s.json(['project', 'init', '--code', 'DRY', '--dry-run']);
+    assert.equal(dry.dryRun, true);
+    assert.equal(fs.existsSync(path.join(s.project, 'AGENTS.md')), false);
+    assert.equal(s.json(['project', 'list']).length, 0);
+
+    const init = s.json(['project', 'init', '--code', 'abc']);
+    assert.equal(init.code, 'ABC');
+    assert.equal(init.project.code, 'ABC');
+    for (const dir of ['HANDOFF', 'Knowledge', 'Reports']) {
+      assert.ok(fs.existsSync(path.join(s.project, '.ai', dir)), `missing .ai/${dir}`);
+    }
+    for (const file of ['TASKS.md', 'QUALITY.md', 'index.md', 'glossary.md', 'Knowledge/stack.md']) {
+      assert.ok(fs.existsSync(path.join(s.project, '.ai', file)), `missing .ai/${file}`);
+    }
+    assert.equal(fs.existsSync(path.join(s.project, '.project-id')), false);
+    assert.equal(fs.existsSync(path.join(s.project, '.ai', 'Knowledge', 'Proposals')), false);
+    const agents = fs.readFileSync(path.join(s.project, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /Код проекта: `ABC`/);
+    const changedCode = s.run(['project', 'init', '--code', 'XYZ']);
+    assert.equal(changedCode.status, 1);
+    assert.match(changedCode.stderr, /Смена кода/);
+    const quality = fs.readFileSync(path.join(s.project, '.ai', 'QUALITY.md'), 'utf8');
+    assert.match(quality, /quality-level: 1/);
+    assert.match(quality, /pass: 5/);
+
+    const other = path.join(s.root, 'other-code');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'package.json'), '{"name":"other-code"}');
+    const duplicate = s.run(['project', 'init', '--code', 'ABC'], { cwd: other });
+    assert.equal(duplicate.status, 1);
+    assert.match(duplicate.stderr, /уже занят/);
+
+    const first = s.json(['task', 'start', 'Починить повторные вебхуки']);
+    assert.equal(first.task.id, 'ABC-1');
+    assert.equal(first.task.status, 'in_progress');
+    const second = s.json(['task', 'start', 'Настроить экспорт заказов в iiko']);
+    assert.equal(second.task.id, 'ABC-2');
+    const tooLong = s.run(['task', 'start', 'x'.repeat(101)]);
+    assert.equal(tooLong.status, 1);
+    assert.match(tooLong.stderr, /100/);
+    const third = s.json(['task', 'start', 'Третья задача']);
+    assert.equal(third.task.id, 'ABC-3', 'rejected task must not consume a number');
+
+    const tasksFile = path.join(s.project, '.ai', 'TASKS.md');
+    let mirror = fs.readFileSync(tasksFile, 'utf8');
+    assert.match(mirror, /\| ID \| Description \| Status \|/);
+    assert.match(mirror, /в работе/);
+    assert.match(mirror, /ABC-3/);
+
+    s.json(['task', 'status', 'ABC-1', 'blocked']);
+    mirror = fs.readFileSync(tasksFile, 'utf8');
+    assert.match(mirror, /заблокирована/);
+
+    assert.equal(s.json(['task', 'done', 'ABC-2']).task.status, 'done');
+
+    const scoreWithoutReport = s.run(['task', 'done', 'ABC-1', '--score', '8']);
+    assert.equal(scoreWithoutReport.status, 1);
+    assert.match(scoreWithoutReport.stderr, /отчёт/i);
+
+    assert.equal(s.json(['task', 'report', 'ABC-1']).action, 'created');
+    assert.ok(fs.existsSync(path.join(s.project, 'Reports', 'ABC-1.md')));
+    const low = s.json(['task', 'done', 'ABC-1', '--score', '4', '--report']);
+    assert.equal(low.task.status, 'not_done');
+    assert.equal(low.task.score, 4);
+
+    s.json(['task', 'report', 'ABC-3']);
+    const reportWithoutScore = s.run(['task', 'done', 'ABC-3', '--report']);
+    assert.equal(reportWithoutScore.status, 1);
+    assert.match(reportWithoutScore.stderr, /оценк/i);
+
+    const wrongName = s.run(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/other.md']);
+    assert.equal(wrongName.status, 1);
+    assert.match(wrongName.stderr, /Имя отчёта/);
+
+    const high = s.json(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/ABC-3.md']);
+    assert.equal(high.task.status, 'done');
+    assert.equal(high.task.score, 8);
+    assert.equal(high.task.report_path, 'Reports/ABC-3.md');
+    const shown = s.json(['task', 'show', 'ABC-3']);
+    assert.equal(shown.quality_level, 1);
+    assert.ok(shown.events.some((event) => event.to_status === 'done'));
+
+    const reopened = s.json(['task', 'reopen', 'ABC-1']);
+    assert.equal(reopened.task.status, 'in_progress');
+    assert.equal(reopened.task.score, null);
+    s.json(['task', 'status', 'ABC-1', 'blocked']);
+    assert.equal(s.json(['task', 'done', 'ABC-1']).task.status, 'done');
+    const badTransition = s.run(['task', 'status', 'ABC-1', 'blocked']);
+    assert.equal(badTransition.status, 1);
+    assert.match(badTransition.stderr, /Нельзя перевести/);
+
+    fs.writeFileSync(tasksFile, 'ручная правка\n');
+    s.json(['task', 'sync']);
+    mirror = fs.readFileSync(tasksFile, 'utf8');
+    assert.doesNotMatch(mirror, /ручная правка/);
+    assert.match(mirror, /выполнена/);
+    const doneList = s.json(['task', 'list', '--status', 'done']);
+    assert.equal(doneList.length, 3);
+    fs.rmSync(tasksFile);
+    const reinit = s.json(['project', 'init', '--code', 'ABC']);
+    assert.equal(reinit.project.code, 'ABC');
+    assert.match(fs.readFileSync(tasksFile, 'utf8'), /ABC-3/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('project upgrade migrates Memory to HANDOFF and preserves proposals in backup', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const init = s.json(['project', 'init', '--code', 'DEM']);
+    assert.equal(init.code, 'DEM');
+
+    fs.writeFileSync(path.join(s.project, '.ai', 'HANDOFF', 'NOW.md'), '# Сейчас\n\nУникальное слово handoffword.\n');
+    fs.writeFileSync(path.join(s.project, '.ai', 'Reports', 'DEM-1.md'), '# Отчёт\n\nУникальное слово reportword.\n');
+    const imported = s.json(['import', 'markdown']);
+    assert.equal(imported.imported, 1);
+    assert.equal(imported.results[0].scope, 'task');
+    assert.equal(s.json(['recall', 'handoffword', '--scope', 'task', '--brief']).items.length, 1);
+    assert.equal(s.json(['recall', 'reportword', '--brief']).items.length, 0, 'Reports must not be imported');
+
+    const other = path.join(s.root, 'legacy-project');
+    fs.mkdirSync(path.join(other, '.ai', 'Memory'), { recursive: true });
+    fs.mkdirSync(path.join(other, '.ai', 'Knowledge', 'Proposals'), { recursive: true });
+    fs.writeFileSync(path.join(other, 'package.json'), '{"name":"legacy-project"}');
+    fs.writeFileSync(path.join(other, '.ai', 'Memory', 'NOW.md'), '# Сейчас\n\nlegacyword\n');
+    fs.writeFileSync(path.join(other, '.ai', 'Knowledge', 'Proposals', 'idea.md'), '# Гипотеза\n');
+    fs.writeFileSync(path.join(other, '.project-id'), 'p_legacy\n');
+
+    const upgraded = s.json(['project', 'init', '--code', 'UPG', '--upgrade'], { cwd: other });
+    assert.ok(fs.existsSync(path.join(other, '.ai', 'HANDOFF', 'NOW.md')));
+    assert.equal(fs.existsSync(path.join(other, '.ai', 'Memory')), false);
+    assert.equal(fs.existsSync(path.join(other, '.ai', 'Knowledge', 'Proposals')), false);
+    assert.equal(fs.existsSync(path.join(other, '.project-id')), false);
+    assert.ok(upgraded.report.some((entry) => entry.action === 'renamed-from'));
+    assert.ok(upgraded.report.some((entry) => entry.action === 'preserved-in-backup'));
+    const backups = fs.readdirSync(path.join(s.aksHome, 'data', 'backups'));
+    assert.ok(backups.some((name) => name.startsWith('project-')));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('project init detects stack and links only relevant skills', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    fs.writeFileSync(path.join(s.project, 'composer.json'), JSON.stringify({
+      require: { php: '^8.3', 'laravel/framework': '^11.0' },
+      'require-dev': { 'pestphp/pest': '^3.0', 'phpstan/phpstan': '^1.11', 'laravel/pint': '^1.0' },
+    }));
+    fs.writeFileSync(path.join(s.project, 'package.json'), JSON.stringify({
+      name: 'demo',
+      engines: { node: '>=22' },
+      devDependencies: { react: '^18.0', vite: '^5.0' },
+    }));
+    fs.mkdirSync(path.join(s.project, 'app'), { recursive: true });
+    fs.mkdirSync(path.join(s.project, 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(s.project, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(s.project, 'README.md'), '# Demo\n\n## Заказы\n\n## Вебхуки\n');
+    const body = path.join(s.root, 'body.md');
+    fs.writeFileSync(body, '1. Следуй правилам проекта.\n2. Проверь результат и тесты.\n');
+    for (const [name, description] of [
+      ['laraway', 'Используй когда работаешь с Laravel.'],
+      ['laravel-strict', 'Используй когда проверяешь строгий Laravel-код.'],
+      ['pest-testing', 'Используй когда пишешь тесты Pest.'],
+    ]) {
+      s.json(['skills', 'learn', '--name', name, '--description', description, '--file', body, '--active']);
+    }
+
+    const init = s.json(['project', 'init', '--code', 'LAR']);
+    assert.ok(init.detection.stack.languages.includes('php'));
+    assert.ok(init.detection.stack.frameworks.includes('laravel'));
+    assert.equal(init.detection.stack.versions.php, '8.3');
+    assert.deepEqual(init.detection.tooling.tests, ['pest']);
+    assert.deepEqual(init.detection.tooling.lint, ['pint']);
+    assert.deepEqual(init.detection.tooling.static, ['phpstan']);
+    assert.deepEqual(init.detection.tooling.ci, ['github-actions']);
+    assert.ok(init.detection.concepts.includes('Заказы'));
+    assert.ok(init.skills.selected.includes('pest-testing'));
+    assert.ok(!init.skills.selected.includes('laraway'), 'choice skills wait for the human');
+    assert.ok(init.skills.choices.some((choice) => choice.group === 'laravel-style' && choice.recommended === 'laraway'));
+    assert.ok(fs.lstatSync(path.join(s.project, '.agents', 'skills', 'pest-testing')).isSymbolicLink());
+    assert.equal(fs.existsSync(path.join(s.project, '.agents', 'skills', 'laraway')), false);
+
+    const linked = s.json(['project', 'skills', 'link', 'laraway']);
+    assert.equal(linked.linked.filter((item) => item.action === 'linked').length, 1);
+    assert.ok(fs.lstatSync(path.join(s.project, '.agents', 'skills', 'laraway')).isSymbolicLink());
+    const missing = s.run(['project', 'skills', 'link', 'nope']);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /nope/);
   } finally {
     s.cleanup();
   }

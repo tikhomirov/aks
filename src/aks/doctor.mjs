@@ -76,14 +76,23 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       const memoryDb = openMemory({ p });
       const found = currentProject(memoryDb, { cwd, create: false });
       if (!found) {
-        checks.push(check('project', 'warn', 'проект не зарегистрирован: выполни `aks project init`'));
+        checks.push(check('project', 'warn', 'проект не зарегистрирован: выполни `aks project init --code ABC`'));
       } else {
         const summary = projectSummary(memoryDb, found);
         const agentsFile = path.join(found.path, 'AGENTS.md');
         const indexFile = path.join(found.path, '.ai', 'index.md');
-        checks.push(check('project', 'ok', `${summary.name} (${summary.id}), память: ${JSON.stringify(summary.memory)}`));
+        const tasksFile = path.join(found.path, '.ai', 'TASKS.md');
+        const qualityFile = path.join(found.path, '.ai', 'QUALITY.md');
+        const handoffDir = path.join(found.path, '.ai', 'HANDOFF');
+        checks.push(check('project', 'ok', `${summary.name} (${summary.code ?? 'без кода'}), память: ${JSON.stringify(summary.memory)}, задачи: ${summary.tasks.total}`));
+        checks.push(check('project-code', summary.code ? 'ok' : 'warn', summary.code ?? 'нет кода: aks project init --code ABC'));
         checks.push(check('project-agents', fs.existsSync(agentsFile) ? 'ok' : 'warn', agentsFile));
         checks.push(check('project-index', fs.existsSync(indexFile) ? 'ok' : 'warn', indexFile));
+        checks.push(check('project-tasks', fs.existsSync(tasksFile) ? 'ok' : 'warn', tasksFile));
+        checks.push(check('project-quality', fs.existsSync(qualityFile) ? 'ok' : 'warn', qualityFile));
+        checks.push(check('project-handoff', fs.existsSync(handoffDir) ? 'ok' : 'warn', handoffDir));
+        const legacyMemory = path.join(found.path, '.ai', 'Memory');
+        if (fs.existsSync(legacyMemory)) checks.push(check('project-handoff-legacy', 'warn', 'есть .ai/Memory: aks project init --code <CODE> --upgrade'));
         const lines = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, 'utf8').split(/\r?\n/).length : 0;
         checks.push(check('project-agents-size', lines <= 100 ? 'ok' : 'warn', `${lines} строк (лимит 100)`));
       }

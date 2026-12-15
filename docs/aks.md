@@ -110,12 +110,47 @@ aks session ses_...
 
 ```bash
 cd /path/to/project
-aks project init
+aks project init --code ABC [--skills none|a,b] [--dry-run] [--upgrade]
+aks project skills link laraway pest-testing
 aks project info
 aks doctor --project
 ```
 
-Создаётся/дополняется `AGENTS.md`, `.ai/index.md`, каталоги `.ai/{Knowledge,Reports,Memory}`, проект регистрируется в базе. Проектные скиллы линкуются в `.agents/skills`.
+`aks project init` — агентский onboarding, а не только создание папок:
+
+- код проекта обязателен: ровно три латинские заглавные буквы, уникальные в AKS;
+- определяется стек, версии, пакетные менеджеры, тесты, линтеры, статический анализ, CI, Docker;
+- определяются модули, точки входа, интеграции, проблемы и концепции;
+- создаются `AGENTS.md`, `.ai/{index.md,glossary.md,QUALITY.md,TASKS.md,HANDOFF/,Knowledge/,Reports/}`;
+- `Knowledge/stack.md` пишется как черновик детекции с пометкой «проверить агенту»;
+- `.project-id` не создаётся; код дублируется в `AGENTS.md` строкой `Код проекта: ABC`;
+- подходящий скилл подключается автоматически; при выборе между равнозначными init возвращает рекомендацию и альтернативы — агент задаёт один вопрос человеку и вызывает `aks project skills link <name>`.
+
+`--upgrade` аккуратно переносит старые проекты: `.ai/Memory` → `.ai/HANDOFF`, пустой `Proposals` удаляет, непустой сохраняет в `~/.local/share/aks/backups/`, `.project-id` убирает с резервной копией. Без `--upgrade` старые папки не трогаются.
+
+### Задачи
+
+```bash
+aks task start "Починить повторные вебхуки"   # выдаёт ABC-1
+aks task list
+aks task show ABC-1
+aks task status ABC-1 blocked
+aks task reopen ABC-1
+aks task done ABC-1                            # простая задача
+aks task report ABC-2                          # Reports/ABC-2.md
+aks task done ABC-2 --score 8 --report         # сложная задача
+aks task sync                                  # перестроить .ai/TASKS.md
+```
+
+- ID: `ABC-{num}`, номер только растёт и не переиспользуется.
+- Описание — одна строка до 100 символов.
+- Статусы: `in_progress` (в работе), `blocked` (заблокирована), `done` (выполнена), `not_done` (не выполнена), `cancelled` (отменена).
+- `done`, `not_done`, `cancelled` — финальные; вернуть в работу можно только `aks task reopen`.
+- `.ai/TASKS.md` — генерируемое зеркало AKS с колонками `ID | Description | Status`; вручную не редактируется.
+
+Сложная задача — это `.ai/HANDOFF/`, отдельный git-worktree, изменение архитектуры/контракта/интеграции/схемы данных, рискованные изменения в проде или явная просьба человека. Для неё обязателен отчёт `Reports/ABC-12.md` с тремя разделами: зачем, что делали и как, итог.
+
+Оценка ставится по `.ai/QUALITY.md`: `quality-level` (версия критериев), сумма групп 0–10, `pass: 5`. `score < 5` → `not_done`, иначе `done`. Оценка принимается только вместе с отчётом; простая задача закрывается без отчёта и оценки.
 
 ### Скиллы
 
@@ -208,7 +243,7 @@ make test
 node --test tests/aks/aks.test.mjs
 ```
 
-Проверяются: установка и dry-run, идемпотентность, жизненный цикл памяти, изоляция проектов, redaction, ingest истории, reflect, импорт Markdown, скиллы и синхронизация источников, MCP, backup, uninstall.
+Проверяются: установка и dry-run, идемпотентность, жизненный цикл памяти, изоляция проектов, redaction, ingest истории, reflect, импорт Markdown, скиллы и синхронизация источников, проекты и задачи, детекция стека, отчёты и оценки, MCP, backup, uninstall.
 
 Поведенческие сценарии: `aks eval list`. Запуск на конкретном агенте:
 
@@ -223,4 +258,6 @@ aks eval run --cmd "opencode run" --runs 3
 - Автоматически настраивается OpenCode; остальные агенты получают манифест и инструкции.
 - Семантический поиск выключен.
 - LLM-reflection не обязателен.
-- Проектный уровень запускается отдельно: `aks project init` (обычно через `ai-docs-setup`).
+- Проектный уровень запускается отдельно: `aks project init --code ABC` (обычно через `ai-docs-setup`).
+- Бэклог задач до старта не ведётся: задача создаётся, когда начинается работа.
+- Код проекта после создания не меняется.

@@ -11,7 +11,6 @@ import { ingestClaudeMem, ingestOpencode } from './history.mjs';
 import { importMarkdown } from './importers.mjs';
 import { ensureDirs, paths } from './paths.mjs';
 import { writePolicy } from './policy.mjs';
-import { projectInit } from './project.mjs';
 import { linkSkillsToAgents } from './skills.mjs';
 import { syncSkills } from './sources.mjs';
 import { installTimers } from './timers.mjs';
@@ -238,15 +237,6 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
   };
   if (!dryRun) backupDatabases(p, { dryRun, now: Date.now() + 1 });
   return result;
-}
-
-export function projectCheck(cwd) {
-  const memoryDb = openMemory();
-  try {
-    return projectInit(memoryDb, { cwd });
-  } finally {
-    memoryDb.close();
-  }
 }
 
 export function runInitCli(result, log = console.log) {

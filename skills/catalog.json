@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "laravel",
+      "when": { "frameworks": ["laravel"] },
+      "skills": ["laraway", "laravel-strict", "dandy-style"],
+      "choice": "laravel-style",
+      "recommended": "laraway",
+      "reason": "стиль и конвенции Laravel"
+    },
+    {
+      "id": "pest",
+      "when": { "tests": ["pest"] },
+      "skills": ["pest-testing"],
+      "reason": "обнаружен Pest"
+    },
+    {
+      "id": "moonshine",
+      "when": { "packages": ["moonshine"] },
+      "skills": ["moonshine"],
+      "reason": "обнаружен MoonShine"
+    },
+    {
+      "id": "wordpress",
+      "when": { "frameworks": ["wordpress"] },
+      "skills": ["wordpress-clean-plugin"],
+      "reason": "обнаружен WordPress"
+    },
+    {
+      "id": "frontend",
+      "when": { "frameworks": ["react", "vue", "svelte", "next", "nuxt"] },
+      "skills": ["dandy-design", "frontend-skill", "frontend-ui-ux-design"],
+      "choice": "frontend",
+      "recommended": "dandy-design",
+      "reason": "есть frontend"
+    },
+    {
+      "id": "integrations",
+      "when": { "integrations": ["iiko", "telegram", "stripe", "bitrix", "amocrm", "webhook"] },
+      "skills": ["api-integrations"],
+      "reason": "внешние интеграции"
+    },
+    {
+      "id": "obsidian",
+      "when": { "packages": ["obsidian"] },
+      "skills": ["obsidian"],
+      "reason": "обнаружен Obsidian"
+    }
+  ]
+}

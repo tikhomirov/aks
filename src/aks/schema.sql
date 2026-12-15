@@ -18,6 +18,40 @@ CREATE TABLE IF NOT EXISTS projects (
   last_seen INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
+  score INTEGER CHECK (score IS NULL OR (score >= 0 AND score <= 10)),
+  quality_level INTEGER,
+  score_breakdown TEXT,
+  report_path TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  UNIQUE (project_id, number),
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks(project_id, number);
+CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks(status, updated_at);
+
+CREATE TABLE IF NOT EXISTS task_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT,
+  score INTEGER,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_events_task_idx ON task_events(task_id, created_at);
+
 CREATE TABLE IF NOT EXISTS memories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   scope TEXT NOT NULL CHECK (scope IN ('global', 'domain', 'project', 'task', 'agent')),

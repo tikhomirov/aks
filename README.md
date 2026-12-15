@@ -7,6 +7,7 @@
 - **Память по запросу**: bootstrap ≤ 500 токенов, `aks recall` ≤ 600 токенов на 5 карточек, история ≤ 800 токенов и только по запросу.
 - **Контроль точности**: ключи, версии, `superseded` вместо удаления, источник/дата/уверенность, статусы `proposed/disputed/stale/archived`, TTL задач, квоты и redaction секретов.
 - **Изоляция проектов**: scope `global`, `domain`, `project`, `task`, `agent`; проектные факты не смешиваются.
+- **Проекты и задачи**: код `ABC`, задачи `ABC-N` со статусами, `.ai/TASKS.md` как зеркало AKS, отчёты и оценка по `.ai/QUALITY.md`.
 - **История**: отдельная `history.db` с FTS5; импорт OpenCode и claude-mem (claude-mem после импорта отключается и остаётся архивом).
 - **Скиллы**: внутренние скиллы системы (`memory-protocol`, `ai-docs-setup`) и внешние источники из git-репозиториев с pinned commit; черновики, аудит, куратор и лимит активных скиллов.
 - **Фон**: systemd user-таймеры (fallback — cron) для capture, reflect, maintain, curator, backup, doctor.
@@ -46,7 +47,9 @@ cd aks
 aks remember "Предпочитаю Pest" --scope global --type preference --key testing.framework
 aks recall "какой тест-раннер?" --brief
 aks history "что решили по деплою" --brief
-aks project init
+aks project init --code ABC
+aks task start "Починить повторные вебхуки"
+aks task done ABC-1
 aks doctor
 ```
 

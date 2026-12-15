@@ -51,6 +51,7 @@ export function ensureConfig(p = paths()) {
 
 function migrate(db) {
   const columns = [
+    ['projects', 'code', 'TEXT'],
     ['memories', 'success_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'failure_count', 'INTEGER NOT NULL DEFAULT 0'],
   ];
@@ -59,6 +60,9 @@ function migrate(db) {
     if (info.length === 0) continue;
     if (!info.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+  // Уникальный индекс создаём после ALTER: старая база может не иметь колонки code.
+  const projects = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get();
+  if (projects) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS projects_code_idx ON projects(code) WHERE code IS NOT NULL');
 }
 
 function open(file, schema, { readOnly = false } = {}) {

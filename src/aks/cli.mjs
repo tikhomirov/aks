@@ -14,8 +14,21 @@ import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, memoryStats, recall, remember, resolveMemory } from './memory.mjs';
 import { paths } from './paths.mjs';
 import { bootstrapTokens, writePolicy } from './policy.mjs';
-import { currentProject, listProjects, projectById, projectInit, projectSummary } from './project.mjs';
+import { currentProject, listProjects, projectById, projectInit, projectLinkSkills, projectSummary } from './project.mjs';
 import { reflect } from './reflect.mjs';
+import {
+  completeTask,
+  createReport,
+  formatTask,
+  getTask,
+  listTasks,
+  reopenTask,
+  setTaskStatus,
+  startTask,
+  syncTasksFile,
+  TASK_STATUSES,
+  taskProject,
+} from './tasks.mjs';
 import {
   auditSkill,
   learnSkill,
@@ -48,7 +61,10 @@ const HELP = `aks — Agent Knowledge System
   aks import markdown [файлы...] [--project id] [--dry-run]
   aks reflect [--dry-run] | aks maintain [--dry-run] [--vacuum]
   aks skills list|search <тема>|sync [--update] [--force] [--dry-run]|sources|learn|promote <name>|archive <name>|audit [path]|curate
-  aks project init|list|info|current [--json]
+  aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run]
+  aks project skills link <name...>   # подключить выбранные скиллы к проекту
+  aks project list|info|current [--json]
+  aks task start "описание" | list [--status S] | show <ID> | status <ID> <S> | done <ID> [--score N --report] | reopen <ID> | report <ID> | sync
   aks policy print [bootstrap|routing] | aks policy sync
   aks doctor [--project] [--quiet] [--json]
   aks backup | aks timers install|remove|status | aks stats
@@ -96,7 +112,28 @@ function formatProject(row) {
   } catch {
     domains = [];
   }
-  return `${row.id}  ${row.name}  ${row.path ?? '(нет пути)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
+  const code = row.code ?? '---';
+  return `${code}  ${row.id}  ${row.name}  ${row.path ?? '(нет пути)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
+}
+
+function runProjectInitText(result) {
+  const lines = [`Проект ${result.project.name} (${result.project.id}), код ${result.code}`];
+  const detection = result.detection;
+  lines.push(`Стек: ${detection.stackLine}`);
+  if (detection.problems.length) lines.push(`Проблемы: ${detection.problems.join('; ')}`);
+  const skills = result.skills;
+  if (skills.selected.length) lines.push(`Скиллы проекта: ${skills.selected.join(', ')}`);
+  if (skills.missing.length) lines.push(`Нет в активных скиллах: ${skills.missing.join(', ')}`);
+  for (const choice of skills.choices) {
+    lines.push(`Выбор скилла (${choice.group}): рекомендуется ${choice.recommended}; альтернативы ${choice.options.filter((name) => name !== choice.recommended).join(', ')}. Спроси человека и выполни aks project skills link <name>.`);
+  }
+  const changed = result.report.filter((entry) => !['kept'].includes(entry.action));
+  if (changed.length) {
+    lines.push('Файлы:');
+    for (const entry of changed) lines.push(`  ${entry.action}: ${entry.file}${entry.note ? ` (${entry.note})` : ''}`);
+  }
+  if (result.dryRun) lines.push('dry-run: файлы и база не изменены.');
+  return lines.join('\n');
 }
 
 function statsCommand() {
@@ -555,12 +592,37 @@ export function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     try {
       if (action === 'init') {
-        const result = projectInit(memoryDb, { cwd, name: flags.name, force: flags.force === true, dryRun: flags['dry-run'] === true });
-        output(result, {
-          json,
-          text: `Проект ${result.project.name} (${result.project.id})\n${result.report.map((entry) => `${entry.action}: ${entry.file}`).join('\n')}`,
+        const result = projectInit(memoryDb, {
+          cwd,
+          name: flags.name,
+          code: flags.code,
+          force: flags.force === true,
+          dryRun: flags['dry-run'] === true,
+          upgrade: flags.upgrade === true,
+          skills: flags.skills === undefined ? null : flags.skills,
         });
+        if (!result.dryRun) {
+          const synced = syncTasksFile(memoryDb, result.project);
+          if (synced.action !== 'kept') result.report.push({ file: synced.file, action: synced.action });
+        }
+        output(result, { json, text: runProjectInitText(result) });
         return 0;
+      }
+      if (action === 'skills') {
+        const sub = positional[2] ?? 'link';
+        if (sub !== 'link') throw new Error(`Неизвестная команда project skills: ${sub}. Доступно: link`);
+        const result = projectLinkSkills(memoryDb, {
+          cwd,
+          project: flags.project,
+          names: positional.slice(3),
+          dryRun: flags['dry-run'] === true,
+        });
+        const linked = result.linked.filter((item) => item.action === 'linked').length;
+        const conflicts = result.linked.filter((item) => item.action === 'conflict-skipped').length;
+        const lines = [`Проект ${result.project.code}: подключено ${linked}${conflicts ? `, конфликтов ${conflicts}` : ''}${result.dryRun ? ' (dry-run)' : ''}`];
+        if (result.missing.length) lines.push(`Нет в активных скиллах: ${result.missing.join(', ')}`);
+        output(result, { json, text: lines.join('\n') });
+        return result.missing.length ? 1 : 0;
       }
       if (action === 'list') {
         const rows = listProjects(memoryDb);
@@ -569,18 +631,100 @@ export function run(argv = process.argv.slice(2)) {
       }
       if (action === 'current') {
         const project = currentProject(memoryDb, { cwd, create: false });
-        output(project, { json, text: project ? formatProject(project) : 'Текущий каталог не зарегистрирован: aks project init' });
+        output(project, { json, text: project ? formatProject(project) : 'Текущий каталог не зарегистрирован: aks project init --code ABC' });
         return 0;
       }
       if (action === 'info') {
         const project = flags.project ? projectById(memoryDb, flags.project) : currentProject(memoryDb, { cwd, create: false });
         if (!project) throw new Error('Проект не найден.');
         const summary = projectSummary(memoryDb, project);
-        const text = `${formatProject(summary)}\nПамять: ${JSON.stringify(summary.memory)}\nДомены: ${summary.domains.join(', ') || '—'}`;
+        const tasks = summary.tasks.total
+          ? `${summary.tasks.total} (${Object.entries(summary.tasks.byStatus).map(([status, count]) => `${TASK_STATUSES[status] ?? status}:${count}`).join(', ')})`
+          : '0';
+        const text = `${formatProject(summary)}\nПамять: ${JSON.stringify(summary.memory)}\nЗадачи: ${tasks}\nДомены: ${summary.domains.join(', ') || '—'}`;
         output(summary, { json, text });
         return 0;
       }
       throw new Error(`Неизвестная команда project: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'task') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const sync = () => {
+        const result = syncTasksFile(memoryDb, project, { dryRun: flags['dry-run'] === true });
+        return result.action === 'kept' ? null : result;
+      };
+      if (action === 'start') {
+        const description = positional.slice(2).join(' ') || flags.description;
+        const task = startTask(memoryDb, { project, description });
+        const synced = sync();
+        output({ task, tasksFile: synced }, { json, text: `Создана задача ${task.id}: ${task.description} (${TASK_STATUSES[task.status]})${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listTasks(memoryDb, project, { status: flags.status ?? null });
+        output(rows, { json, text: rows.length ? rows.map(formatTask).join('\n') : 'Задач нет.' });
+        return 0;
+      }
+      if (action === 'show') {
+        const task = getTask(memoryDb, project, positional[2]);
+        const lines = [formatTask(task), `Создана: ${new Date(task.created_at).toISOString()}`, `Обновлена: ${new Date(task.updated_at).toISOString()}`];
+        if (task.report_path) lines.push(`Отчёт: ${task.report_path}`);
+        if (task.quality_level) lines.push(`quality-level: ${task.quality_level}`);
+        if (task.score_breakdown) lines.push(`Критерии: ${task.score_breakdown}`);
+        if (task.events.length) lines.push('', ...task.events.map((event) => `- ${event.action}${event.to_status ? ` → ${event.to_status}` : ''}${event.note ? ` (${event.note})` : ''}`));
+        output(task, { json, text: lines.join('\n') });
+        return 0;
+      }
+      if (action === 'status') {
+        const status = positional[3];
+        if (!status) throw new Error(`Нужен статус: ${Object.keys(TASK_STATUSES).join(', ')}`);
+        const task = setTaskStatus(memoryDb, { project, taskId: positional[2], status, note: flags.note ?? null });
+        const synced = sync();
+        output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'done') {
+        let score = null;
+        if (flags.score !== undefined) {
+          if (flags.score === true) throw new Error('Укажи оценку: --score 0..10');
+          score = Number(flags.score);
+        }
+        const report = flags.report === undefined ? null : (flags.report === true ? true : String(flags.report));
+        const task = completeTask(memoryDb, { project, taskId: positional[2], score, report, breakdown: flags.breakdown ?? null });
+        const synced = sync();
+        const extra = task.score === null ? '' : `, оценка ${task.score}/10`;
+        output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${extra}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'reopen') {
+        const task = reopenTask(memoryDb, { project, taskId: positional[2], note: flags.note ?? null });
+        const synced = sync();
+        output({ task, tasksFile: synced }, { json, text: `${task.id}: снова ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'report') {
+        const result = createReport(memoryDb, {
+          project,
+          taskId: positional[2],
+          force: flags.force === true,
+          dryRun: flags['dry-run'] === true,
+        });
+        output(result, { json, text: `${result.action}: ${result.relative}${result.dryRun ? ' (dry-run)' : ''}` });
+        return 0;
+      }
+      if (action === 'sync') {
+        const result = syncTasksFile(memoryDb, project, { dryRun: flags['dry-run'] === true });
+        output(result, { json, text: `${result.action}: ${result.file}` });
+        return 0;
+      }
+      throw new Error(`Неизвестная команда task: ${action}`);
     } finally {
       memoryDb.close();
     }

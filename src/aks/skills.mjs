@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { parse as parseYaml } from 'yaml';
 import { paths, repoRoot } from './paths.mjs';
 import { redact, sha1, slugify, writeFileAtomic } from './util.mjs';
 
@@ -45,18 +46,22 @@ export function parseSkillFile(file) {
     return null;
   }
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  const meta = {};
+  let meta = {};
   let body = raw;
   if (match) {
     body = raw.slice(match[0].length).trim();
-    for (const line of match[1].split(/\r?\n/)) {
-      const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
-      if (!m) continue;
-      let value = m[2].trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        try { value = JSON.parse(value.startsWith("'") ? `"${value.slice(1, -1)}"` : value); } catch { value = value.slice(1, -1); }
+    try {
+      meta = parseYaml(match[1]) ?? {};
+    } catch {
+      for (const line of match[1].split(/\r?\n/)) {
+        const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+        if (!m) continue;
+        let value = m[2].trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+          try { value = JSON.parse(value.startsWith("'") ? `"${value.slice(1, -1)}"` : value); } catch { value = value.slice(1, -1); }
+        }
+        meta[m[1]] = value;
       }
-      meta[m[1]] = value;
     }
   }
   return { meta, body, raw };
@@ -248,12 +253,13 @@ export function auditSkill(file) {
   };
 }
 
-export function linkSkillsToAgents(db, p, targets, { dryRun = false } = {}) {
+export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = null } = {}) {
   const report = [];
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
+  const selected = names ? rows.filter((row) => names.includes(row.name)) : rows;
   for (const target of targets) {
     const dir = typeof target === 'string' ? target : target.path;
-    for (const row of rows) {
+    for (const row of selected) {
       const link = path.join(dir, row.name);
       const src = path.dirname(row.path);
       if (!fs.existsSync(src)) continue;

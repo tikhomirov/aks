@@ -74,6 +74,8 @@ export function importMarkdown(db, { files = [], projectId = null, dryRun = fals
   return { total: list.length, imported, skipped, results, dryRun };
 }
 
+const RESERVED = new Set(['TASKS.md', 'index.md', 'glossary.md', 'QUALITY.md']);
+
 export function defaultMarkdownFiles({ cwd = process.cwd() } = {}) {
   const files = [];
   const globalDir = path.join(cwd, 'Memory');
@@ -82,10 +84,12 @@ export function defaultMarkdownFiles({ cwd = process.cwd() } = {}) {
       if (name.endsWith('.md') && name !== 'MEMORY.md') files.push(path.join(globalDir, name));
     }
   }
-  const projectDir = path.join(cwd, '.ai', 'Memory');
+  const handoffDir = path.join(cwd, '.ai', 'HANDOFF');
+  const legacyDir = path.join(cwd, '.ai', 'Memory');
+  const projectDir = fs.existsSync(handoffDir) ? handoffDir : legacyDir;
   if (fs.existsSync(projectDir)) {
     for (const name of fs.readdirSync(projectDir).sort()) {
-      if (name.endsWith('.md')) files.push(path.join(projectDir, name));
+      if (name.endsWith('.md') && !RESERVED.has(name)) files.push(path.join(projectDir, name));
     }
   }
   return files;
