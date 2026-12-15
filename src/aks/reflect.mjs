@@ -3,6 +3,20 @@ import { remember } from './memory.mjs';
 import { hashText, normalizeText } from './util.mjs';
 
 const PATTERNS = [
+  /\bremember\b/i,
+  /\brecall\b/i,
+  /\bdecided\b/i,
+  /\bdecision\b/i,
+  /\bchose\b/i,
+  /\bagreed\b/i,
+  /\brefused\b/i,
+  /\buse\b/i,
+  /\bdon't use\b/i,
+  /\balways\b/i,
+  /\bnever\b/i,
+  /\bprefer\b/i,
+  /\bpin\b/i,
+  // Russian equivalents (user dialogs may be in any language)
   /запомни/i,
   /решили/i,
   /выбрали/i,
@@ -16,16 +30,12 @@ const PATTERNS = [
   /не надо/i,
   /предпочитаю/i,
   /зафиксируй/i,
-  /\bremember\b/i,
-  /\bdecided\b/i,
-  /\balways\b/i,
-  /\bnever\b/i,
 ];
 
 function classify(sentence) {
-  if (/предпочитаю|всегда|никогда|prefer|always|never/i.test(sentence)) return 'preference';
-  if (/решили|выбрали|отказались|договорились|decided/i.test(sentence)) return 'decision';
-  if (/используй|не используй|надо|не надо|запомни|use /i.test(sentence)) return 'feedback';
+  if (/предпочитаю|всегда|никогда|prefer|always|never|предпочитаю/i.test(sentence)) return 'preference';
+  if (/решили|выбрали|отказались|договорились|decided|decision|chose|agreed|refused/i.test(sentence)) return 'decision';
+  if (/используй|не используй|надо|не надо|запомни|use|don't use|pin/i.test(sentence)) return 'feedback';
   return 'fact';
 }
 

@@ -186,7 +186,7 @@ export function syncSkills(db, p, { dryRun = false, offline = false, update = fa
   };
   if (!loaded.file || loaded.sources.length === 0) {
     report.ok = false;
-    report.errors.push('Не найден манифест источников скиллов (skills/sources.json)');
+    report.errors.push('Skills sources manifest not found (skills/sources.json)');
     return report;
   }
   if (!dryRun) ensureDirs(p);
@@ -215,7 +215,7 @@ export function syncSkills(db, p, { dryRun = false, offline = false, update = fa
         sourceReport.status = 'missing';
         if (origin === 'system') {
           report.ok = false;
-          report.errors.push(`${source.name}: каталог не найден: ${root}`);
+          report.errors.push(`${source.name}: directory not found: ${root}`);
         } else {
           report.skipped.push({ source: source.name, reason: 'missing', path: root });
         }
@@ -227,7 +227,7 @@ export function syncSkills(db, p, { dryRun = false, offline = false, update = fa
       if (!url) {
         sourceReport.status = 'missing-url';
         report.ok = false;
-        report.errors.push(`${source.name}: не указан url`);
+        report.errors.push(`${source.name}: url not specified`);
         continue;
       }
       const cacheDir = path.join(p.sourcesDir, sourceSlug(source.name));

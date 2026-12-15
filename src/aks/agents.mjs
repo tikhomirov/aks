@@ -127,7 +127,7 @@ export function applyAgent(agent, { p = paths(), dryRun = false, registerMcp = t
     mcp: agent.mcp,
     integration: agent.mcp === 'opencode'
       ? { type: 'local', command: ['node', '<repo>/bin/aks', 'mcp'] }
-      : { type: 'manual', command: ['aks', 'mcp'], note: 'Добавь stdio MCP вручную или через CLI агента.' },
+      : { type: 'manual', command: ['aks', 'mcp'], note: 'Add stdio MCP manually or via the agent CLI.' },
     updatedAt: new Date().toISOString(),
   };
   const manifestFile = path.join(p.agentsDir, `${agent.name}.json`);

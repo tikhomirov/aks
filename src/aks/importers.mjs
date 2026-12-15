@@ -74,7 +74,7 @@ export function importMarkdown(db, { files = [], projectId = null, dryRun = fals
   return { total: list.length, imported, skipped, results, dryRun };
 }
 
-const RESERVED = new Set(['TASKS.md', 'index.md', 'glossary.md', 'QUALITY.md']);
+const RESERVED = new Set(['TASKS.md', 'INDEX.md', 'glossary.md', 'quality.yml', 'quality.md']);
 
 export function defaultMarkdownFiles({ cwd = process.cwd() } = {}) {
   const files = [];

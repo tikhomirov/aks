@@ -317,7 +317,7 @@ export function historySearch(historyDb, input = {}) {
   }
   return {
     items,
-    text: items.length ? items.map((row) => historyCard(row, { brief: input.brief })).join('\n') : 'Ничего не найдено.',
+    text: items.length ? items.map((row) => historyCard(row, { brief: input.brief })).join('\n') : 'Nothing found.',
     tokens,
   };
 }

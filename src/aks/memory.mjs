@@ -22,7 +22,7 @@ function clamp(value, min = 0, max = 1) {
 
 function titleFrom(body) {
   const first = normalizeText(body).split(/(?<=[.!?])\s+/)[0] ?? body;
-  return compactText(first, 90) || 'Без заголовка';
+  return compactText(first, 90) || 'No title';
 }
 
 function expiry(value) {
@@ -199,7 +199,7 @@ export function recall(db, input = {}) {
       args.push(...part.args);
     }
   }
-  if (clauses.length === 0) return { items: [], project, query: input.query ?? '', text: 'Ничего не найдено.' };
+  if (clauses.length === 0) return { items: [], project, query: input.query ?? '', text: 'Nothing found.' };
 
   const statuses = input.includeProposed ? "('active', 'proposed', 'disputed')" : "('active')";
   const filters = [`m.status IN ${statuses}`, '(m.expires_at IS NULL OR m.expires_at > ?)'];
@@ -262,7 +262,7 @@ export function recall(db, input = {}) {
     items,
     project,
     query: input.query ?? '',
-    text: items.length ? items.map((row) => card(row, { brief: input.brief })).join('\n') : 'Ничего не найдено.',
+    text: items.length ? items.map((row) => card(row, { brief: input.brief })).join('\n') : 'Nothing found.',
     tokens,
   };
 }

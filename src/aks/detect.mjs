@@ -6,11 +6,9 @@ const CATALOG_FILE = path.join(repoRoot, 'skills', 'catalog.json');
 const SKIP_DIRS = new Set(['node_modules', 'vendor', '.git', 'dist', 'build', '.next', 'storage', 'public', 'coverage', '.ai', '.agents', '.idea', '.vscode']);
 const SOURCE_EXT = new Set(['.php', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.go', '.rb']);
 const GENERIC_HEADINGS = new Set([
-  'установка', 'запуск', 'тесты', 'лицензия', 'требования', 'структура', 'документация', 'разработка',
-  'возможности', 'пример', 'примеры', 'использование', 'начало', 'быстрый старт', 'faq', 'changelog',
-  'contributing', 'usage', 'install', 'installation', 'setup', 'testing', 'license', 'requirements',
-  'structure', 'docs', 'documentation', 'development', 'features', 'example', 'examples', 'getting started',
-  'quick start', 'overview', 'about',
+  'installation', 'setup', 'run', 'usage', 'tests', 'license', 'requirements', 'structure', 'documentation',
+  'development', 'features', 'example', 'examples', 'getting started', 'quick start', 'overview', 'about',
+  'faq', 'changelog', 'contributing',
 ]);
 
 const INTEGRATIONS = ['iiko', 'telegram', 'stripe', 'twilio', 'openai', 'anthropic', 'bitrix', 'amocrm', 'mailgun', 'sentry', 'webhook'];
@@ -235,13 +233,13 @@ export function detectProfile(dir) {
     structure: { ...base.structure, modules, entrypoints },
   };
   const problems = [];
-  if (profile.tooling.tests.length === 0) problems.push('не обнаружены тесты');
-  if (profile.tooling.lint.length === 0) problems.push('не обнаружен линтер/форматтер');
-  if (profile.tooling.static.length === 0) problems.push('не обнаружен статический анализ');
-  if (profile.tooling.ci.length === 0) problems.push('не обнаружен CI');
-  if (!exists(dir, 'README.md') && !exists(dir, 'readme.md')) problems.push('нет README');
+  if (profile.tooling.tests.length === 0) problems.push('no tests detected');
+  if (profile.tooling.lint.length === 0) problems.push('no linter/formatter detected');
+  if (profile.tooling.static.length === 0) problems.push('no static analysis detected');
+  if (profile.tooling.ci.length === 0) problems.push('no CI detected');
+  if (!exists(dir, 'README.md') && !exists(dir, 'readme.md')) problems.push('no README');
   const todos = scanTodos(dir);
-  if (todos > 0) problems.push(`${todos} TODO/FIXME в коде`);
+  if (todos > 0) problems.push(`${todos} TODO/FIXME in code`);
   profile.problems = problems;
   profile.concepts = readConcepts(dir);
   const fit = skillFit(profile);
@@ -321,40 +319,40 @@ export function stackLine(profile) {
   }
   if (stack.packageManagers.length) parts.push(`(${stack.packageManagers.join(', ')})`);
   const toolParts = [];
-  if (tooling.tests.length) toolParts.push(`тесты: ${tooling.tests.join(', ')}`);
-  if (tooling.lint.length) toolParts.push(`линт: ${tooling.lint.join(', ')}`);
-  if (tooling.static.length) toolParts.push(`анализ: ${tooling.static.join(', ')}`);
+  if (tooling.tests.length) toolParts.push(`tests: ${tooling.tests.join(', ')}`);
+  if (tooling.lint.length) toolParts.push(`lint: ${tooling.lint.join(', ')}`);
+  if (tooling.static.length) toolParts.push(`analysis: ${tooling.static.join(', ')}`);
   if (tooling.ci.length) toolParts.push(`CI: ${tooling.ci.join(', ')}`);
   if (tooling.docker) toolParts.push('Docker');
   const base = parts.join(' ');
   const details = toolParts.join('; ');
-  return [base, details].filter(Boolean).join('; ') || '— (заполнить агенту)';
+  return [base, details].filter(Boolean).join('; ') || '— (fill in manually)';
 }
 
 export function stackMarkdown(profile) {
   const { stack, tooling, structure, problems, concepts } = profile;
   const lines = [
-    '# Стек проекта (черновик детекции)',
+    '# Project stack (detection draft)',
     '',
-    `Определено автоматически ${new Date().toISOString().slice(0, 10)}. Проверь и убери неверное.`,
+    `Detected automatically ${new Date().toISOString().slice(0, 10)}. Check and remove incorrect items.`,
     '',
-    `- Языки: ${stack.languages.join(', ') || '—'}`,
-    `- Фреймворки: ${stack.frameworks.join(', ') || '—'}`,
-    `- Версии: ${Object.entries(stack.versions).map(([key, value]) => `${key} ${value}`).join(', ') || '—'}`,
-    `- Пакетные менеджеры: ${stack.packageManagers.join(', ') || '—'}`,
-    `- Тесты: ${tooling.tests.join(', ') || '—'}`,
-    `- Линт: ${tooling.lint.join(', ') || '—'}`,
-    `- Статический анализ: ${tooling.static.join(', ') || '—'}`,
+    `- Languages: ${stack.languages.join(', ') || '—'}`,
+    `- Frameworks: ${stack.frameworks.join(', ') || '—'}`,
+    `- Versions: ${Object.entries(stack.versions).map(([key, value]) => `${key} ${value}`).join(', ') || '—'}`,
+    `- Package managers: ${stack.packageManagers.join(', ') || '—'}`,
+    `- Tests: ${tooling.tests.join(', ') || '—'}`,
+    `- Lint: ${tooling.lint.join(', ') || '—'}`,
+    `- Static analysis: ${tooling.static.join(', ') || '—'}`,
     `- CI: ${tooling.ci.join(', ') || '—'}`,
-    `- Docker: ${tooling.docker ? 'да' : 'нет'}`,
-    `- Модули: ${structure.modules.join(', ') || '—'}`,
-    `- Точки входа: ${structure.entrypoints.join(', ') || '—'}`,
-    `- Интеграции: ${structure.integrations.join(', ') || '—'}`,
-    `- Концепции: ${concepts.join(', ') || '—'}`,
+    `- Docker: ${tooling.docker ? 'yes' : 'no'}`,
+    `- Modules: ${structure.modules.join(', ') || '—'}`,
+    `- Entry points: ${structure.entrypoints.join(', ') || '—'}`,
+    `- Integrations: ${structure.integrations.join(', ') || '—'}`,
+    `- Concepts: ${concepts.join(', ') || '—'}`,
     '',
-    '## Проблемы',
+    '## Problems',
     '',
-    ...(problems.length ? problems.map((problem) => `- ${problem}`) : ['- не обнаружены']),
+    ...(problems.length ? problems.map((problem) => `- ${problem}`) : ['- none detected']),
     '',
   ];
   return lines.join('\n');

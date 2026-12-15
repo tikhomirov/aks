@@ -1,35 +1,35 @@
 # {{name}}
 
-## Назначение
-<!-- 1–3 строки: что это за проект и его границы. -->
+## Purpose
+<!-- 1–3 sentences: what this project is and its boundaries. -->
 
-## Стек
+## Stack
 {{stack}}
 
-## Команды
-- Установка: …
-- Запуск: …
-- Проверки: …
+## Commands
+- Install: …
+- Run: …
+- Checks: …
 
-## Архитектура
+## Architecture
 - …
 
-## Правила
-- Код проекта: `{{code}}`
-- Задача получает ID `{{code}}-N`, номер выдаёт только AKS и он не переиспользуется.
-- Новую задачу начинай с `aks task start "краткое описание"`, закрывай через `aks task done <ID>`.
-- Сложную задачу закрывай с отчётом: `aks task report <ID>`, затем `aks task done <ID> --score N --report`.
-- Статус меняется только через AKS; `.ai/TASKS.md` не редактируется вручную.
-- Правила проекта не переписывать молча.
+## Rules
+- Project code: `{{code}}`
+- A task gets ID `{{code}}-N`; the number is issued by AKS and never reused.
+- Start a new task with `aks task start "short description"`, close it with `aks task done <ID>`.
+- Close a complex task with a report: `aks task report <ID>`, then `aks task done <ID> --score N --report`.
+- Status changes only through AKS; `.ai/TASKS.md` is not edited manually.
+- Do not silently rewrite rules.
 
-## Память и знания
-- Проект в AKS: `{{projectId}}`
-- Проектные факты: `aks recall "<вопрос>" --project {{code}} --brief`
-- История: `aks history "<вопрос>" --brief`
-- Документация: `.ai/index.md`
-- Приоритет: живая инструкция → этот файл → проектные знания → domain → global.
+## Memory and knowledge
+- Project in AKS: `{{projectId}}`
+- Project facts: `aks recall "<question>" --project {{code}} --brief`
+- History: `aks history "<question>" --brief`
+- Documentation: `.ai/INDEX.md`
+- Priority: live instruction → this file → project knowledge → domain → global.
 
-## Проверки перед завершением
-- [ ] Тесты/линтер/статический анализ
-- [ ] Отчёт для сложной задачи и оценка по `.ai/QUALITY.md`
-- [ ] Обновлены документация и память при изменении контракта
+## Checks before finishing
+- [ ] Tests / linter / static analysis
+- [ ] Report for complex task and score per `.ai/quality.yml`
+- [ ] Documentation and memory updated when the contract changes

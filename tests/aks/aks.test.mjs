@@ -37,7 +37,7 @@ test('init --dry-run does not create files, real init is idempotent and configur
   try {
     const dry = s.run(['init', '--yes', '--no-import', '--no-skills', '--dry-run']);
     assert.equal(dry.status, 0, dry.stderr);
-    assert.match(dry.stdout, /файлы не записаны/);
+    assert.match(dry.stdout, /files not written/);
     assert.equal(fs.existsSync(s.aksHome), false, 'dry-run must not create AKS_HOME');
     assert.equal(fs.existsSync(path.join(s.home, '.config/opencode/plugins')), false);
 
@@ -71,11 +71,11 @@ test('memory lifecycle: remember, recall budget, get, supersede, feedback, forge
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
-    const created = s.json(['remember', 'Предпочитаю Pest для тестов', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework']);
+    const created = s.json(['remember', 'I prefer Pest for tests', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework']);
     assert.equal(created.action, 'created');
     const id = created.memory.id;
 
-    const reinforced = s.json(['remember', 'Предпочитаю Pest для тестов', '--scope', 'global', '--key', 'testing.framework']);
+    const reinforced = s.json(['remember', 'I prefer Pest for tests', '--scope', 'global', '--key', 'testing.framework']);
     assert.equal(reinforced.action, 'reinforced');
     assert.equal(reinforced.memory.evidence_count, 2);
 
@@ -86,7 +86,7 @@ test('memory lifecycle: remember, recall budget, get, supersede, feedback, forge
     const full = s.json(['get', `m_${id}`]);
     assert.equal(full.key, 'testing.framework');
 
-    const conflict = s.run(['remember', 'Теперь предпочитаю PHPUnit', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework', '--json']);
+    const conflict = s.run(['remember', 'Now I prefer PHPUnit', '--scope', 'global', '--type', 'preference', '--key', 'testing.framework', '--json']);
     assert.equal(conflict.status, 2, 'conflict must be reported');
     const candidate = JSON.parse(conflict.stdout);
     assert.equal(candidate.action, 'conflict');
@@ -95,7 +95,7 @@ test('memory lifecycle: remember, recall budget, get, supersede, feedback, forge
     const old = s.json(['get', `m_${id}`]);
     assert.equal(old.status, 'superseded');
 
-    const replaced = s.json(['remember', 'Только Pest', '--scope', 'global', '--key', 'testing.framework', '--replace']);
+    const replaced = s.json(['remember', 'Pest only', '--scope', 'global', '--key', 'testing.framework', '--replace']);
     assert.equal(replaced.action, 'replaced');
     assert.equal(replaced.memory.revision, 2);
 
@@ -113,9 +113,9 @@ test('project isolation and secrets redaction', () => {
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
     s.json(['project', 'init', '--code', 'DEM']);
-    s.json(['remember', 'В этом проекте PHPUnit', '--scope', 'project', '--type', 'rule', '--key', 'tests.runner']);
-    s.json(['remember', 'Глобально предпочитаю Pest', '--scope', 'global', '--type', 'preference', '--key', 'tests.pref']);
-    const secret = s.json(['remember', 'Ключ sk-1234567890abcdefghijklmnopqrstuv', '--scope', 'global', '--key', 'secret.test']);
+    s.json(['remember', 'PHPUnit is used in this project', '--scope', 'project', '--type', 'rule', '--key', 'tests.runner']);
+    s.json(['remember', 'Globally I prefer Pest', '--scope', 'global', '--type', 'preference', '--key', 'tests.pref']);
+    const secret = s.json(['remember', 'Key sk-1234567890abcdefghijklmnopqrstuv', '--scope', 'global', '--key', 'secret.test']);
     assert.doesNotMatch(secret.memory.body, /sk-1234567890/);
     assert.match(secret.memory.body, /REDACTED/);
 
@@ -141,12 +141,9 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
-    const missingCode = s.run(['project', 'init']);
-    assert.equal(missingCode.status, 1);
-    assert.match(missingCode.stderr, /--code/);
     const invalidCode = s.run(['project', 'init', '--code', 'ab']);
     assert.equal(invalidCode.status, 1);
-    assert.match(invalidCode.stderr, /трёх латинских/);
+    assert.match(invalidCode.stderr, /three uppercase Latin/);
 
     const dry = s.json(['project', 'init', '--code', 'DRY', '--dry-run']);
     assert.equal(dry.dryRun, true);
@@ -156,21 +153,22 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     const init = s.json(['project', 'init', '--code', 'abc']);
     assert.equal(init.code, 'ABC');
     assert.equal(init.project.code, 'ABC');
-    for (const dir of ['HANDOFF', 'Knowledge', 'Reports']) {
+    for (const dir of ['HANDOFF', 'Knowledge']) {
       assert.ok(fs.existsSync(path.join(s.project, '.ai', dir)), `missing .ai/${dir}`);
     }
-    for (const file of ['TASKS.md', 'QUALITY.md', 'index.md', 'glossary.md', 'Knowledge/stack.md']) {
+    assert.ok(fs.existsSync(path.join(s.project, 'Reports')), 'missing Reports/');
+    for (const file of ['TASKS.md', 'quality.yml', 'INDEX.md', 'glossary.md', 'Knowledge/stack.md']) {
       assert.ok(fs.existsSync(path.join(s.project, '.ai', file)), `missing .ai/${file}`);
     }
     assert.equal(fs.existsSync(path.join(s.project, '.project-id')), false);
     assert.equal(fs.existsSync(path.join(s.project, '.ai', 'Knowledge', 'Proposals')), false);
     const agents = fs.readFileSync(path.join(s.project, 'AGENTS.md'), 'utf8');
-    assert.match(agents, /Код проекта: `ABC`/);
+    assert.match(agents, /Project code: `ABC`/);
     const changedCode = s.run(['project', 'init', '--code', 'XYZ']);
     assert.equal(changedCode.status, 1);
-    assert.match(changedCode.stderr, /Смена кода/);
-    const quality = fs.readFileSync(path.join(s.project, '.ai', 'QUALITY.md'), 'utf8');
-    assert.match(quality, /quality-level: 1/);
+    assert.match(changedCode.stderr, /already has code|Changing code/);
+    const quality = fs.readFileSync(path.join(s.project, '.ai', 'quality.yml'), 'utf8');
+    assert.match(quality, /quality_level: 1/);
     assert.match(quality, /pass: 5/);
 
     const other = path.join(s.root, 'other-code');
@@ -178,37 +176,38 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     fs.writeFileSync(path.join(other, 'package.json'), '{"name":"other-code"}');
     const duplicate = s.run(['project', 'init', '--code', 'ABC'], { cwd: other });
     assert.equal(duplicate.status, 1);
-    assert.match(duplicate.stderr, /уже занят/);
+    assert.match(duplicate.stderr, /is already taken/);
 
-    const first = s.json(['task', 'start', 'Починить повторные вебхуки']);
+    const first = s.json(['task', 'start', 'Fix duplicate webhooks']);
     assert.equal(first.task.id, 'ABC-1');
     assert.equal(first.task.status, 'in_progress');
-    const second = s.json(['task', 'start', 'Настроить экспорт заказов в iiko']);
+    const second = s.json(['task', 'start', 'Set up orders export to iiko']);
     assert.equal(second.task.id, 'ABC-2');
     const tooLong = s.run(['task', 'start', 'x'.repeat(101)]);
     assert.equal(tooLong.status, 1);
     assert.match(tooLong.stderr, /100/);
-    const third = s.json(['task', 'start', 'Третья задача']);
+    const third = s.json(['task', 'start', 'Third task']);
     assert.equal(third.task.id, 'ABC-3', 'rejected task must not consume a number');
 
     const tasksFile = path.join(s.project, '.ai', 'TASKS.md');
     let mirror = fs.readFileSync(tasksFile, 'utf8');
     assert.match(mirror, /\| ID \| Description \| Status \|/);
-    assert.match(mirror, /в работе/);
+    assert.match(mirror, /in progress/);
     assert.match(mirror, /ABC-3/);
 
     s.json(['task', 'status', 'ABC-1', 'blocked']);
     mirror = fs.readFileSync(tasksFile, 'utf8');
-    assert.match(mirror, /заблокирована/);
+    assert.match(mirror, /blocked/);
 
     assert.equal(s.json(['task', 'done', 'ABC-2']).task.status, 'done');
 
     const scoreWithoutReport = s.run(['task', 'done', 'ABC-1', '--score', '8']);
     assert.equal(scoreWithoutReport.status, 1);
-    assert.match(scoreWithoutReport.stderr, /отчёт/i);
+    assert.match(scoreWithoutReport.stderr, /report/i);
 
     assert.equal(s.json(['task', 'report', 'ABC-1']).action, 'created');
     assert.ok(fs.existsSync(path.join(s.project, 'Reports', 'ABC-1.md')));
+    assert.equal(fs.existsSync(path.join(s.project, '.ai', 'Reports')), false);
     const low = s.json(['task', 'done', 'ABC-1', '--score', '4', '--report']);
     assert.equal(low.task.status, 'not_done');
     assert.equal(low.task.score, 4);
@@ -216,11 +215,11 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     s.json(['task', 'report', 'ABC-3']);
     const reportWithoutScore = s.run(['task', 'done', 'ABC-3', '--report']);
     assert.equal(reportWithoutScore.status, 1);
-    assert.match(reportWithoutScore.stderr, /оценк/i);
+    assert.match(reportWithoutScore.stderr, /score/i);
 
     const wrongName = s.run(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/other.md']);
     assert.equal(wrongName.status, 1);
-    assert.match(wrongName.stderr, /Имя отчёта/);
+    assert.match(wrongName.stderr, /Report name is fixed/);
 
     const high = s.json(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/ABC-3.md']);
     assert.equal(high.task.status, 'done');
@@ -237,19 +236,35 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     assert.equal(s.json(['task', 'done', 'ABC-1']).task.status, 'done');
     const badTransition = s.run(['task', 'status', 'ABC-1', 'blocked']);
     assert.equal(badTransition.status, 1);
-    assert.match(badTransition.stderr, /Нельзя перевести/);
+    assert.match(badTransition.stderr, /Cannot move/);
 
-    fs.writeFileSync(tasksFile, 'ручная правка\n');
+    fs.writeFileSync(tasksFile, 'manual edit\n');
     s.json(['task', 'sync']);
     mirror = fs.readFileSync(tasksFile, 'utf8');
-    assert.doesNotMatch(mirror, /ручная правка/);
-    assert.match(mirror, /выполнена/);
+    assert.doesNotMatch(mirror, /manual edit/);
+    assert.match(mirror, /done/);
     const doneList = s.json(['task', 'list', '--status', 'done']);
     assert.equal(doneList.length, 3);
     fs.rmSync(tasksFile);
     const reinit = s.json(['project', 'init', '--code', 'ABC']);
     assert.equal(reinit.project.code, 'ABC');
     assert.match(fs.readFileSync(tasksFile, 'utf8'), /ABC-3/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('project init derives code from project name', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const derived = s.json(['project', 'init']);
+    // sandbox project dir is named 'project' -> code PRO
+    assert.equal(derived.code, 'PRO');
+    const dir2 = path.join(s.root, 'acme-payments-gateway');
+    fs.mkdirSync(dir2, { recursive: true });
+    const derived2 = s.json(['project', 'init', '--name', 'Acme Payments Gateway'], { cwd: dir2 });
+    assert.equal(derived2.code, 'ACM');
   } finally {
     s.cleanup();
   }
@@ -262,8 +277,9 @@ test('project upgrade migrates Memory to HANDOFF and preserves proposals in back
     const init = s.json(['project', 'init', '--code', 'DEM']);
     assert.equal(init.code, 'DEM');
 
-    fs.writeFileSync(path.join(s.project, '.ai', 'HANDOFF', 'NOW.md'), '# Сейчас\n\nУникальное слово handoffword.\n');
-    fs.writeFileSync(path.join(s.project, '.ai', 'Reports', 'DEM-1.md'), '# Отчёт\n\nУникальное слово reportword.\n');
+    fs.writeFileSync(path.join(s.project, '.ai', 'HANDOFF', 'NOW.md'), '# Now\n\nhandoffword\n');
+    fs.mkdirSync(path.join(s.project, 'Reports'), { recursive: true });
+    fs.writeFileSync(path.join(s.project, 'Reports', 'DEM-1.md'), '# Report\n\nreportword\n');
     const imported = s.json(['import', 'markdown']);
     assert.equal(imported.imported, 1);
     assert.equal(imported.results[0].scope, 'task');
@@ -274,11 +290,11 @@ test('project upgrade migrates Memory to HANDOFF and preserves proposals in back
     fs.mkdirSync(path.join(other, '.ai', 'Memory'), { recursive: true });
     fs.mkdirSync(path.join(other, '.ai', 'Knowledge', 'Proposals'), { recursive: true });
     fs.writeFileSync(path.join(other, 'package.json'), '{"name":"legacy-project"}');
-    fs.writeFileSync(path.join(other, '.ai', 'Memory', 'NOW.md'), '# Сейчас\n\nlegacyword\n');
-    fs.writeFileSync(path.join(other, '.ai', 'Knowledge', 'Proposals', 'idea.md'), '# Гипотеза\n');
+    fs.writeFileSync(path.join(other, '.ai', 'Memory', 'NOW.md'), '# Now\n\nlegacyword\n');
+    fs.writeFileSync(path.join(other, '.ai', 'Knowledge', 'Proposals', 'idea.md'), '# Hypothesis\n');
     fs.writeFileSync(path.join(other, '.project-id'), 'p_legacy\n');
 
-    const upgraded = s.json(['project', 'init', '--code', 'UPG', '--upgrade'], { cwd: other });
+    const upgraded = s.json(['project', 'init', '--code', 'UPG', '--upgrade', '--migrate-docs', 'none'], { cwd: other });
     assert.ok(fs.existsSync(path.join(other, '.ai', 'HANDOFF', 'NOW.md')));
     assert.equal(fs.existsSync(path.join(other, '.ai', 'Memory')), false);
     assert.equal(fs.existsSync(path.join(other, '.ai', 'Knowledge', 'Proposals')), false);
@@ -308,18 +324,18 @@ test('project init detects stack and links only relevant skills', () => {
     fs.mkdirSync(path.join(s.project, 'app'), { recursive: true });
     fs.mkdirSync(path.join(s.project, 'tests'), { recursive: true });
     fs.mkdirSync(path.join(s.project, '.github', 'workflows'), { recursive: true });
-    fs.writeFileSync(path.join(s.project, 'README.md'), '# Demo\n\n## Заказы\n\n## Вебхуки\n');
+    fs.writeFileSync(path.join(s.project, 'README.md'), '# Demo\n\n## Orders\n\n## Webhooks\n');
     const body = path.join(s.root, 'body.md');
-    fs.writeFileSync(body, '1. Следуй правилам проекта.\n2. Проверь результат и тесты.\n');
+    fs.writeFileSync(body, '1. Follow project rules.\n2. Check the result and tests.\n');
     for (const [name, description] of [
-      ['laraway', 'Используй когда работаешь с Laravel.'],
-      ['laravel-strict', 'Используй когда проверяешь строгий Laravel-код.'],
-      ['pest-testing', 'Используй когда пишешь тесты Pest.'],
+      ['laraway', 'Use when working with Laravel.'],
+      ['laravel-strict', 'Use when checking strict Laravel code.'],
+      ['pest-testing', 'Use when writing Pest tests.'],
     ]) {
       s.json(['skills', 'learn', '--name', name, '--description', description, '--file', body, '--active']);
     }
 
-    const init = s.json(['project', 'init', '--code', 'LAR']);
+    const init = s.json(['project', 'init', '--code', 'LAR', '--migrate-docs', 'none']);
     assert.ok(init.detection.stack.languages.includes('php'));
     assert.ok(init.detection.stack.frameworks.includes('laravel'));
     assert.equal(init.detection.stack.versions.php, '8.3');
@@ -327,7 +343,7 @@ test('project init detects stack and links only relevant skills', () => {
     assert.deepEqual(init.detection.tooling.lint, ['pint']);
     assert.deepEqual(init.detection.tooling.static, ['phpstan']);
     assert.deepEqual(init.detection.tooling.ci, ['github-actions']);
-    assert.ok(init.detection.concepts.includes('Заказы'));
+    assert.ok(init.detection.concepts.includes('Orders'));
     assert.ok(init.skills.selected.includes('pest-testing'));
     assert.ok(!init.skills.selected.includes('laraway'), 'choice skills wait for the human');
     assert.ok(init.skills.choices.some((choice) => choice.group === 'laravel-style' && choice.recommended === 'laraway'));
@@ -358,10 +374,10 @@ test('history ingest, search, reflect and markdown import', () => {
       CREATE TABLE session_part (message_id TEXT, ordinal INTEGER, type TEXT, data TEXT);
     `);
     db.prepare('INSERT INTO project(id, worktree, name) VALUES(?,?,?)').run('prj1', s.project, 'project');
-    db.prepare('INSERT INTO session_v2(id, project_id, directory, title, model, time_created, time_updated) VALUES(?,?,?,?,?,?,?)').run('ses1', 'prj1', s.project, 'Настройка', 'model', 1000, 2000);
-    db.prepare('INSERT INTO session_message(id, session_id, type, seq, time_created, data) VALUES(?,?,?,?,?,?)').run('m1', 'ses1', 'user', 1, 1000, JSON.stringify({ text: 'Решили использовать PostgreSQL для хранения.' }));
+    db.prepare('INSERT INTO session_v2(id, project_id, directory, title, model, time_created, time_updated) VALUES(?,?,?,?,?,?,?)').run('ses1', 'prj1', s.project, 'Setup', 'model', 1000, 2000);
+    db.prepare('INSERT INTO session_message(id, session_id, type, seq, time_created, data) VALUES(?,?,?,?,?,?)').run('m1', 'ses1', 'user', 1, 1000, JSON.stringify({ text: 'Decided to use PostgreSQL for storage.' }));
     db.prepare('INSERT INTO session_message(id, session_id, type, seq, time_created, data) VALUES(?,?,?,?,?,?)').run('m2', 'ses1', 'assistant', 2, 1100, JSON.stringify({ text: '' }));
-    db.prepare('INSERT INTO session_part(message_id, ordinal, type, data) VALUES(?,?,?,?)').run('m2', 0, 'text', JSON.stringify({ text: 'Принято, PostgreSQL.' }));
+    db.prepare('INSERT INTO session_part(message_id, ordinal, type, data) VALUES(?,?,?,?)').run('m2', 0, 'text', JSON.stringify({ text: 'Accepted, PostgreSQL.' }));
     db.close();
 
     const ingested = s.run(['ingest', '--opencode', '--file', opencodeDb]);
@@ -375,7 +391,7 @@ test('history ingest, search, reflect and markdown import', () => {
     assert.ok(proposed.items.some((item) => item.status === 'proposed' && item.source.startsWith('reflect')));
 
     const markdown = path.join(s.root, 'fact.md');
-    fs.writeFileSync(markdown, '---\nname: deploy\ndescription: Деплой через rsync\nmetadata:\n  type: project\n---\nДеплой идёт через rsync.\n');
+    fs.writeFileSync(markdown, '---\nname: deploy\ndescription: Deploy via rsync\nmetadata:\n  type: project\n---\nDeploy goes via rsync.\n');
     const imported = s.json(['import', 'markdown', markdown]);
     assert.equal(imported.imported, 1);
     const found = s.json(['recall', 'rsync', '--brief', '--scope', 'global']);
@@ -390,13 +406,13 @@ test('skills draft gate, audit, promote, link and curate', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
-    const bad = s.run(['skills', 'learn', '--name', 'bad-skill', '--description', 'просто описание', '--body', 'мало текста']);
+    const bad = s.run(['skills', 'learn', '--name', 'bad-skill', '--description', 'just description', '--body', 'too little text']);
     assert.equal(bad.status, 1);
-    assert.match(bad.stdout, /ошибка|не создан/i);
+    assert.match(bad.stdout, /error|not created/i);
 
     const skillFile = path.join(s.root, 'SKILL.md');
-    fs.writeFileSync(skillFile, '# Проверка\n1. Запусти проверку.\n2. Убедись, что тесты прошли.\n\n## Verification\n- тест проходит.\n');
-    const learned = s.json(['skills', 'learn', '--name', 'deploy-check', '--description', 'Используй когда нужно проверить деплой.', '--file', skillFile]);
+    fs.writeFileSync(skillFile, '# Check\n1. Run checks.\n2. Make sure tests pass.\n\n## Verification\n- test passes.\n');
+    const learned = s.json(['skills', 'learn', '--name', 'deploy-check', '--description', 'Use when you need to verify deploy.', '--file', skillFile]);
     assert.equal(learned.status, 'draft');
     assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/drafts/deploy-check/SKILL.md')));
 
@@ -408,6 +424,16 @@ test('skills draft gate, audit, promote, link and curate', () => {
 
     const audit = s.run(['skills', 'audit']);
     assert.equal(audit.status, 0, audit.stdout);
+    const missing = s.run(['skills', 'audit', path.join(s.root, 'missing', 'SKILL.md')]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /could not read/);
+    assert.doesNotMatch(missing.stderr, /TypeError|ENOENT/);
+    const missingJson = s.run(['skills', 'audit', path.join(s.root, 'missing', 'SKILL.md'), '--json']);
+    assert.equal(missingJson.status, 1);
+    assert.equal(JSON.parse(missingJson.stdout).errors.length, 1);
+    const emptyDir = path.join(s.root, 'empty-skill');
+    fs.mkdirSync(emptyDir);
+    assert.match(s.run(['skills', 'audit', emptyDir]).stdout, /could not read/);
 
     const refreshed = s.json(['skills', 'list']);
     assert.equal(refreshed.length, 1);
@@ -429,8 +455,8 @@ test('init imports claude-mem archive and disables its runtime after import', ()
       CREATE TABLE observations (id INTEGER PRIMARY KEY, project TEXT, title TEXT, subtitle TEXT, facts TEXT, narrative TEXT, text TEXT, created_at_epoch INTEGER);
       CREATE TABLE session_summaries (id INTEGER PRIMARY KEY, project TEXT, request TEXT, investigated TEXT, learned TEXT, completed TEXT, next_steps TEXT, notes TEXT, created_at_epoch INTEGER);
     `);
-    db.prepare('INSERT INTO observations(project, title, facts, narrative, created_at_epoch) VALUES(?,?,?,?,?)').run('demo', 'Настройка Nginx', 'Используем unix-сокет', 'Проверили конфиг', 1700000000000);
-    db.prepare('INSERT INTO session_summaries(project, request, learned, created_at_epoch) VALUES(?,?,?,?)').run('demo', 'Настроить прокси', 'Прокси работает', 1700000001000);
+    db.prepare('INSERT INTO observations(project, title, facts, narrative, created_at_epoch) VALUES(?,?,?,?,?)').run('demo', 'Nginx setup', 'We use a unix socket', 'Checked config', 1700000000000);
+    db.prepare('INSERT INTO session_summaries(project, request, learned, created_at_epoch) VALUES(?,?,?,?)').run('demo', 'Configure proxy', 'Proxy works', 1700000001000);
     db.close();
 
     const plugins = path.join(s.home, '.config/opencode/plugins');
@@ -450,7 +476,7 @@ test('init imports claude-mem archive and disables its runtime after import', ()
     const config = JSON.parse(fs.readFileSync(path.join(s.aksHome, 'config/config.json'), 'utf8'));
     assert.equal(config.claudeMem.imported, true);
     assert.equal(config.claudeMem.disabled, true);
-    const found = s.json(['history', 'unix-сокет', '--brief']);
+    const found = s.json(['history', 'unix socket', '--brief']);
     assert.equal(found.items.length, 1);
     assert.equal(found.items[0].agent, 'claude-mem');
     const doctor = s.json(['doctor']);
@@ -465,7 +491,7 @@ test('skills sync installs internal and external repository skills', () => {
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
     const ownRepo = path.join(s.root, 'own-skills');
-    const writeSkill = (name, description, body = '1. Выполни шаг.\n2. Проверь результат.') => {
+    const writeSkill = (name, description, body = '1. Do step.\n2. Check result.\n') => {
       const dir = path.join(ownRepo, 'skills', name);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`);
@@ -489,7 +515,7 @@ test('skills sync installs internal and external repository skills', () => {
       ],
     }, null, 2)}\n`);
 
-    s.json(['skills', 'learn', '--name', 'agent-owned', '--description', 'Используй когда проверяем конфликт.', '--body', '1. Сначала выполни действие.\n2. Затем проверь результат и запиши вывод.', '--active']);
+    s.json(['skills', 'learn', '--name', 'agent-owned', '--description', 'Use when checking conflicts.', '--body', '1. Do action first.\n2. Then check result and record output.', '--active']);
 
     const first = s.json(['skills', 'sync', '--manifest', manifest]);
     assert.equal(first.ok, true);
@@ -512,7 +538,7 @@ test('skills sync installs internal and external repository skills', () => {
     assert.equal(second.installed.length, 0);
     assert.ok(second.kept.some((item) => item.name === 'demo-skill'));
 
-    writeSkill('demo-skill', 'Use when syncing updated demo skills.', '1. Обновлённый шаг.\n2. Проверь результат.');
+    writeSkill('demo-skill', 'Use when syncing updated demo skills.', '1. Updated step.\n2. Check result.');
     git(['add', '.']);
     git(['-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-qm', 'update']);
     const updated = s.json(['skills', 'sync', '--manifest', manifest]);
@@ -526,9 +552,9 @@ test('skills sync installs internal and external repository skills', () => {
     assert.equal(archive.status, 1);
     assert.match(archive.stderr, /locked/);
 
-    const overwrite = s.run(['skills', 'learn', '--name', 'demo-skill', '--description', 'Используй когда проверяем защиту.', '--body', '1. Сначала выполни действие.\n2. Затем проверь результат и запиши вывод.']);
+    const overwrite = s.run(['skills', 'learn', '--name', 'demo-skill', '--description', 'Use when checking protection.', '--body', '1. Do action first.\n2. Then check result and record output.']);
     assert.equal(overwrite.status, 1);
-    assert.match(overwrite.stdout, /управляется источником/);
+    assert.match(overwrite.stdout, /is managed by source/);
   } finally {
     s.cleanup();
   }
@@ -538,7 +564,7 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills']);
-    s.json(['remember', 'Общий факт про Docker', '--scope', 'global', '--key', 'docker.note']);
+    s.json(['remember', 'General fact about Docker', '--scope', 'global', '--key', 'docker.note']);
     const doctor = s.json(['doctor', '--project']);
     assert.equal(doctor.ok, true);
     const selftest = s.json(['selftest']);

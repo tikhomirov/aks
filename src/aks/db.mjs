@@ -60,15 +60,15 @@ function migrate(db) {
     if (info.length === 0) continue;
     if (!info.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
-  // Уникальный индекс создаём после ALTER: старая база может не иметь колонки code.
+  // Create unique index after ALTER: an old database may not have the code column.
   const projects = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get();
   if (projects) db.exec('CREATE UNIQUE INDEX IF NOT EXISTS projects_code_idx ON projects(code) WHERE code IS NOT NULL');
 }
 
 function open(file, schema, { readOnly = false } = {}) {
-  // WAL-базы нельзя надёжно открывать в SQLite readOnly: поиск по FTS требует -shm.
-  // Поэтому открываем обычно, но для readOnly включаем query_only и всё равно
-  // применяем идемпотентную схему, чтобы пустая база не падала на отсутствии таблиц.
+  // WAL databases can't be reliably opened readOnly: FTS search needs -shm.
+  // So open normally, but for readOnly enable query_only and still apply the
+  // idempotent schema so an empty database doesn't fail on missing tables.
   const db = new DatabaseSync(file);
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA journal_mode = WAL;');

@@ -3,53 +3,53 @@ import path from 'node:path';
 import { paths } from './paths.mjs';
 import { approxTokens, writeFileAtomic } from './util.mjs';
 
-export const BOOTSTRAP = `# AKS: память и работа
+export const BOOTSTRAP = `# AKS: memory and work
 
-- Память локальная: \`aks\`. Прошлое не выдумывай: пустой поиск — честно скажи «не найдено».
-- Простые задачи решай сразу. Не загружай память без запроса.
-- Нужно прошлое решение, правило, предпочтение: \`aks recall "вопрос" --brief\`.
-- Нужно, что обсуждали или делали раньше: \`aks history "вопрос" --brief\`.
-- Продолжаешь старую задачу в проекте: \`aks recall --scope task --brief\`.
-- Процедура повторяется: используй скилл; если своего нет — \`aks skills search "тема"\`.
-- Пользователь поправил или сказал «запомни»: \`aks remember "текст" --scope global|project|domain --type preference|decision|rule|feedback|negative\`. Новое решение по тому же ключу: \`--key <ключ> --replace\`.
-- Секреты, токены и пароли в память не пиши.
-- Живой код и инструкции важнее памяти. При конфликте верь репозиторию и обнови память.
-- Проектные знания: \`AGENTS.md\` и \`.ai/index.md\`.
-- Новая задача в проекте: \`aks task start "описание"\` → \`ABC-N\`; закрытие: \`aks task done <ID>\`. Сложная задача — отчёт \`aks task report\` и \`--score\` по \`.ai/QUALITY.md\`.
-- Команды AKS выполняй сам. Человека проси только о том, что нельзя определить по проекту.
-- Повторяемый способ действия в конце задачи: \`aks skills learn --name <имя> --draft\` (создаёт только черновик).
+- Memory is local: \`aks\`. Do not invent the past: empty search — honestly say «not found».
+- Solve simple tasks right away. Do not load memory without a request.
+- Need a past decision, rule or preference: \`aks recall "question" --brief\`.
+- Need to remember what was discussed or done earlier: \`aks history "question" --brief\`.
+- Continuing an old task in the project: \`aks recall --scope task --brief\`.
+- Repeated procedure: use a skill; if you don't have one — \`aks skills search "topic"\`.
+- User corrected or said «remember»: \`aks remember "text" --scope global|project|domain --type preference|decision|rule|feedback|negative\`. New value for the same key: \`--key <key> --replace\`.
+- Do not write secrets, tokens and passwords into memory.
+- Live code and instructions are more important than memory. On conflict, trust the repository and update memory.
+- Project knowledge: \`AGENTS.md\` and \`.ai/INDEX.md\`.
+- New task in project: \`aks task start "description"\` → \`ABC-N\`; close: \`aks task done <ID>\`. Complex task — report \`aks task report\` and \`--score\` per \`.ai/quality.yml\`.
+- Run AKS commands yourself. Ask the person only what cannot be determined from the project.
+- Repeatable action at the end of a task: \`aks skills learn --name <name> --draft\` (creates only a draft).
 `;
 
-export const ROUTING = `# AKS: маршрутизация
+export const ROUTING = `# AKS: routing
 
-| Ситуация | Действие |
+| Situation | Action |
 |---|---|
-| Простая задача | Сразу делать, память не вызывать |
-| Текущее устройство кода | Репозиторий и документация проекта |
-| Ранее принятое решение | \`aks recall "<вопрос>" --brief\` |
-| «Мы это обсуждали» | \`aks history "<вопрос>" --brief\` |
-| Продолжить старую задачу | \`aks recall --scope task --brief\` |
-| Новая задача | \`aks task start "описание"\`; ID и статус ведёт AKS |
-| Задача завершена | \`aks task done <ID>\`; сложная — отчёт и \`--score\` |
-| Повторяемая процедура | Скилл; если нет — \`aks skills search\` |
-| Незнакомый инструмент | Официальная документация / интернет |
-| Пользователь исправил | \`aks remember ...\` |
-| Память пуста | Сказать «не найдено», не выдумывать |
+| Simple task | Do it right away, do not load memory |
+| Current code layout | Repository and project documentation |
+| Earlier decision | \`aks recall "<question>" --brief\` |
+| «Did we discuss this?» | \`aks history "<question>" --brief\` |
+| Continue an old task | \`aks recall --scope task --brief\` |
+| New task | \`aks task start "description"\`; ID and status managed by AKS |
+| Task finished | \`aks task done <ID>\`; complex task — report and \`--score\` |
+| Repeated procedure | Skill; if missing — \`aks skills search\` |
+| Unknown tool | Official documentation / internet |
+| User corrected | \`aks remember ...\` |
+| Memory empty | Say «not found», do not invent |
 
-## Области действия
+## Areas of action
 
-- \`global\` — общие предпочтения и правила пользователя.
-- \`domain\` — опыт по технологии (php, laravel, docker), виден проектам с этим доменом.
-- \`project\` — факты и решения конкретного проекта.
-- \`task\` — состояние текущей длинной задачи, живёт 7 дней.
-- \`agent\` — особенности конкретного агента.
+- \`global\` — general user preferences and rules.
+- \`domain\` — technology experience (php, laravel, docker), visible to projects with this domain.
+- \`project\` — facts and decisions of a specific project.
+- \`task\` — state of the current long task, lives 7 days.
+- \`agent\` — specifics of a particular agent.
 
-## Бюджеты
+## Budgets
 
-- Bootstrap: до 500 токенов.
-- \`aks recall\`: до 600 токенов и 5 карточек; ответ обрезается, добавь \`--more\` или \`aks get <id>\`.
-- \`aks history\`: до 800 токенов и 5 результатов.
-- Полные данные в контекст не загружать: только по запросу, по частям.
+- Bootstrap: up to 500 tokens.
+- \`aks recall\`: up to 600 tokens and 5 cards; response is trimmed, add \`--more\` or \`aks get <id>\`.
+- \`aks history\`: up to 800 tokens and 5 results.
+- Do not load full data into context: only on request, in parts.
 `;
 
 export function tokenEstimate(text) {

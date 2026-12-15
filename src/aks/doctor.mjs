@@ -22,7 +22,7 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
     const db = new DatabaseSync(':memory:');
     db.exec('CREATE VIRTUAL TABLE t USING fts5(x)');
     db.close();
-    checks.push(check('sqlite-fts5', 'ok', 'доступен'));
+    checks.push(check('sqlite-fts5', 'ok', 'available'));
   } catch (error) {
     checks.push(check('sqlite-fts5', 'error', error.message));
   }
@@ -40,8 +40,8 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       const proposed = memoryDb.prepare("SELECT COUNT(*) AS count FROM memories WHERE status = 'proposed'").get().count;
       const turns = historyDb.prepare('SELECT COUNT(*) AS count FROM turns').get().count;
       const activeSkills = memoryDb.prepare("SELECT COUNT(*) AS count FROM skills WHERE status = 'active'").get().count;
-      checks.push(check('db-memory', memOk === 'ok' ? 'ok' : 'error', `${memories} записей, ${proposed} proposed, ${Math.round(dbSize(p.memoryDb) / 1024)} КБ`));
-      checks.push(check('db-history', hisOk === 'ok' ? 'ok' : 'error', `${turns} записей, ${Math.round(dbSize(p.historyDb) / 1024)} КБ`));
+      checks.push(check('db-memory', memOk === 'ok' ? 'ok' : 'error', `${memories} entries, ${proposed} proposed, ${Math.round(dbSize(p.memoryDb) / 1024)} KB`));
+      checks.push(check('db-history', hisOk === 'ok' ? 'ok' : 'error', `${turns} entries, ${Math.round(dbSize(p.historyDb) / 1024)} KB`));
       checks.push(check('skills-active', activeSkills <= SKILL_LIMITS.active ? 'ok' : 'warn', `${activeSkills}/${SKILL_LIMITS.active}`));
       memoryDb.close();
       historyDb.close();
@@ -50,24 +50,24 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
     }
 
     const tokens = bootstrapTokens(p);
-    checks.push(check('bootstrap', tokens <= 500 ? 'ok' : 'warn', `${tokens} токенов (лимит 500)`));
+    checks.push(check('bootstrap', tokens <= 500 ? 'ok' : 'warn', `${tokens} tokens (limit 500)`));
     checks.push(check('routing', fs.existsSync(p.routingFile) ? 'ok' : 'warn', p.routingFile));
 
     const skills = timerStatus(p);
     const installed = skills.filter((t) => t.service && t.timer).length;
-    checks.push(check('timers', installed === skills.length ? 'ok' : 'warn', `${installed}/${skills.length} установлено`));
+    checks.push(check('timers', installed === skills.length ? 'ok' : 'warn', `${installed}/${skills.length} installed`));
 
     const agents = Object.values(agentDefinitions()).filter((agent) => fs.existsSync(path.join(p.agentsDir, `${agent.name}.json`)));
-    checks.push(check('agents', agents.length > 0 ? 'ok' : 'warn', agents.length ? agents.map((a) => a.label).join(', ') : 'адаптеры не настроены'));
+    checks.push(check('agents', agents.length > 0 ? 'ok' : 'warn', agents.length ? agents.map((a) => a.label).join(', ') : 'adapters not configured'));
 
     const home = process.env.HOME || os.homedir();
     const cmConfig = path.join(home, '.config/opencode/opencode.json');
     const cmPlugin = path.join(home, '.config/opencode/plugins/claude-mem.js');
     const cmPresent = (fs.existsSync(cmConfig) && fs.readFileSync(cmConfig, 'utf8').includes('claude-mem')) || fs.existsSync(cmPlugin);
     if (cmPresent) {
-      checks.push(check('claude-mem', 'warn', 'runtime ещё активен: возможна двойная инъекция контекста'));
+      checks.push(check('claude-mem', 'warn', 'runtime still active: possible double context injection'));
     } else {
-      checks.push(check('claude-mem', 'ok', 'runtime не активен'));
+      checks.push(check('claude-mem', 'ok', 'runtime not active'));
     }
   }
 
@@ -76,25 +76,26 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       const memoryDb = openMemory({ p });
       const found = currentProject(memoryDb, { cwd, create: false });
       if (!found) {
-        checks.push(check('project', 'warn', 'проект не зарегистрирован: выполни `aks project init --code ABC`'));
+        checks.push(check('project', 'warn', 'project not registered: run `aks project init --code ABC`'));
       } else {
         const summary = projectSummary(memoryDb, found);
         const agentsFile = path.join(found.path, 'AGENTS.md');
-        const indexFile = path.join(found.path, '.ai', 'index.md');
+        const indexFile = path.join(found.path, '.ai', 'INDEX.md');
         const tasksFile = path.join(found.path, '.ai', 'TASKS.md');
-        const qualityFile = path.join(found.path, '.ai', 'QUALITY.md');
+        const qualityFile = path.join(found.path, '.ai', 'quality.yml');
+        const qualityMdFile = path.join(found.path, '.ai', 'quality.md');
         const handoffDir = path.join(found.path, '.ai', 'HANDOFF');
-        checks.push(check('project', 'ok', `${summary.name} (${summary.code ?? 'без кода'}), память: ${JSON.stringify(summary.memory)}, задачи: ${summary.tasks.total}`));
-        checks.push(check('project-code', summary.code ? 'ok' : 'warn', summary.code ?? 'нет кода: aks project init --code ABC'));
+        checks.push(check('project', 'ok', `${summary.name} (code ${summary.code ?? 'not set'}), memory: ${JSON.stringify(summary.memory)}, tasks: ${summary.tasks.total}`));
+        checks.push(check('project-code', summary.code ? 'ok' : 'warn', summary.code ?? 'no code: aks project init --code ABC'));
         checks.push(check('project-agents', fs.existsSync(agentsFile) ? 'ok' : 'warn', agentsFile));
         checks.push(check('project-index', fs.existsSync(indexFile) ? 'ok' : 'warn', indexFile));
         checks.push(check('project-tasks', fs.existsSync(tasksFile) ? 'ok' : 'warn', tasksFile));
-        checks.push(check('project-quality', fs.existsSync(qualityFile) ? 'ok' : 'warn', qualityFile));
+        checks.push(check('project-quality', (fs.existsSync(qualityFile) || fs.existsSync(qualityMdFile)) ? 'ok' : 'warn', qualityFile));
         checks.push(check('project-handoff', fs.existsSync(handoffDir) ? 'ok' : 'warn', handoffDir));
         const legacyMemory = path.join(found.path, '.ai', 'Memory');
-        if (fs.existsSync(legacyMemory)) checks.push(check('project-handoff-legacy', 'warn', 'есть .ai/Memory: aks project init --code <CODE> --upgrade'));
+        if (fs.existsSync(legacyMemory)) checks.push(check('project-handoff-legacy', 'warn', 'there is .ai/Memory: aks project init --code <CODE> --upgrade'));
         const lines = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, 'utf8').split(/\r?\n/).length : 0;
-        checks.push(check('project-agents-size', lines <= 100 ? 'ok' : 'warn', `${lines} строк (лимит 100)`));
+        checks.push(check('project-agents-size', lines <= 100 ? 'ok' : 'warn', `${lines} lines (limit 100)`));
       }
       memoryDb.close();
     } catch (error) {

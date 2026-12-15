@@ -7,22 +7,22 @@ import { parseId } from './util.mjs';
 const TOOLS = [
   {
     name: 'memory_recall',
-    description: 'Найти сохранённые факты, решения, правила и предпочтения. Только по запросу; возвращает краткие карточки в рамках бюджета.',
+    description: 'Find saved facts, decisions, rules and preferences. On request only; returns short cards within budget.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Вопрос или ключевые слова' },
-        brief: { type: 'boolean', description: 'Только заголовки карточек' },
+        query: { type: 'string', description: 'Question or keywords' },
+        brief: { type: 'boolean', description: 'Card titles only' },
         limit: { type: 'number' },
-        scope: { type: 'string', description: 'global, domain, project, task, agent или список через запятую' },
-        project: { type: 'string', description: 'ID проекта; не указывай для текущего' },
+        scope: { type: 'string', description: 'global, domain, project, task, agent or comma-separated list' },
+        project: { type: 'string', description: 'Project ID; do not specify for the current one' },
       },
       required: [],
     },
   },
   {
     name: 'memory_get',
-    description: 'Прочитать одну запись памяти полностью по ID (например m_12).',
+    description: 'Read one memory record fully by ID (e.g. m_12).',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },
@@ -31,7 +31,7 @@ const TOOLS = [
   },
   {
     name: 'history_search',
-    description: 'Поиск по прошлым диалогам и задачам (сырая история). Только когда нужно вспомнить обсуждение.',
+    description: 'Search through past dialogs and tasks (raw history). Only when you need to recall a discussion.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -46,13 +46,13 @@ const TOOLS = [
   },
   {
     name: 'memory_remember',
-    description: 'Сохранить факт, решение, правило или обратную связь пользователя. Не сохраняй секреты.',
+    description: 'Save a fact, decision, rule or user feedback. Do not save secrets.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string' },
-        scope: { type: 'string', description: 'global, domain, project, task или agent' },
-        type: { type: 'string', description: 'preference, decision, fact, rule, feedback, lesson, negative, reference или state' },
+        scope: { type: 'string', description: 'global, domain, project, task or agent' },
+        type: { type: 'string', description: 'preference, decision, fact, rule, feedback, lesson, negative, reference or state' },
         key: { type: 'string' },
         title: { type: 'string' },
         domain: { type: 'string' },
@@ -79,7 +79,7 @@ function callTool(name, args = {}) {
     try {
       const id = parseId(args.id);
       const memory = id ? getMemory(db, id) : null;
-      return memory ? formatMemory(memory, { full: true }) : 'Не найдено.';
+      return memory ? formatMemory(memory, { full: true }) : 'Not found.';
     } finally {
       db.close();
     }
@@ -141,7 +141,7 @@ export function startMcp() {
           const text = callTool(params?.name, params?.arguments ?? {});
           respond(id, { content: [{ type: 'text', text }] });
         } catch (error) {
-          respond(id, { content: [{ type: 'text', text: `Ошибка: ${error.message}` }], isError: true });
+          respond(id, { content: [{ type: 'text', text: `Error: ${error.message}` }], isError: true });
         }
       } else if (id !== undefined) {
         respondError(id, -32601, `Method not found: ${method}`);

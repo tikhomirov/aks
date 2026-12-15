@@ -22,15 +22,15 @@ const SECRET_PATTERNS = [
 
 export function validateSkillContent({ name, description, body }) {
   const errors = [];
-  if (!name || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(name)) errors.push('name: только a-z, 0-9 и дефис, 2–60 символов');
-  if (!description) errors.push('description: обязателен');
-  else if (description.length > SKILL_LIMITS.descriptionChars) errors.push(`description: больше ${SKILL_LIMITS.descriptionChars} символов`);
-  else if (!/Use when|Используй/i.test(description)) errors.push('description: нужен триггер "Use when…" или "Используй…"');
-  if (!body || body.trim().length < 40) errors.push('body: слишком короткое описание процедуры');
+  if (!name || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(name)) errors.push('name: only a-z, 0-9 and hyphen, 2–60 characters');
+  if (!description) errors.push('description: required');
+  else if (description.length > SKILL_LIMITS.descriptionChars) errors.push(`description: more than ${SKILL_LIMITS.descriptionChars} characters`);
+  else if (!/Use when|Используй/i.test(description)) errors.push('description: needs a trigger "Use when…"');
+  if (!body || body.trim().length < 40) errors.push('body: procedure description is too short');
   const text = `${description}\n${body}`;
-  if (SECRET_PATTERNS.some((re) => re.test(text))) errors.push('обнаружен секрет или ключ');
+  if (SECRET_PATTERNS.some((re) => re.test(text))) errors.push('secret or key detected');
   const tokens = Math.ceil(text.length / 4);
-  if (tokens > SKILL_LIMITS.bodyTokens) errors.push(`body: больше ${SKILL_LIMITS.bodyTokens} токенов`);
+  if (tokens > SKILL_LIMITS.bodyTokens) errors.push(`body: more than ${SKILL_LIMITS.bodyTokens} tokens`);
   return errors;
 }
 
@@ -115,7 +115,7 @@ export function learnSkill(db, p, input = {}) {
   if (fm) body = body.slice(fm[0].length).trim();
 
   const errors = [];
-  if (!input.name) errors.push('name: обязателен');
+  if (!input.name) errors.push('name: required');
   errors.push(...validateSkillContent({ name, description, body }));
   const result = { name, errors, created: false, path: null, status: draft ? 'draft' : 'active' };
 
@@ -123,7 +123,7 @@ export function learnSkill(db, p, input = {}) {
 
   const managed = db.prepare('SELECT origin, locked FROM skills WHERE name = ?').get(name);
   if (managed && !['agent', 'user'].includes(managed.origin)) {
-    result.errors.push(`скилл управляется источником (${managed.origin}); измени его в репозитории и выполни aks skills sync`);
+    result.errors.push(`skill is managed by source (${managed.origin}); edit it in the repository and run aks skills sync`);
     return result;
   }
 
@@ -219,7 +219,7 @@ export function moveSkill(db, p, name, toStatus, { dryRun = false } = {}) {
 
 export function auditSkill(file) {
   const parsed = parseSkillFile(file);
-  if (!parsed) return { error: 'unreadable' };
+  if (!parsed) return { errors: [`could not read: ${file}`], scripts: [], files: 0 };
   const errors = validateSkillContent({
     name: parsed.meta.name,
     description: parsed.meta.description ?? '',
@@ -247,7 +247,7 @@ export function auditSkill(file) {
   return {
     name: parsed.meta.name,
     description: parsed.meta.description ?? '',
-    errors: [...errors, ...secretFiles.map((f) => `секрет в файле: ${f}`)],
+    errors: [...errors, ...secretFiles.map((f) => `secret in file: ${f}`)],
     scripts,
     files: files.length,
   };

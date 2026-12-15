@@ -1,14 +1,32 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(here, '../..');
 
+const home = os.homedir();
+const platform = os.platform();
+
+// Application directories per OS:
+// - Linux: XDG (~/.config, ~/.local/share, ~/.local/state, ~/.cache)
+// - macOS: ~/Library/Application Support/AKS (whole tree)
+// - Windows: %APPDATA%\AKS (config/data/state), %LOCALAPPDATA%\AKS\Cache
+function appBase(sub = '') {
+  if (platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'AKS', sub);
+  }
+  if (platform === 'win32') {
+    const env = sub === 'cache' ? 'LOCALAPPDATA' : 'APPDATA';
+    return path.join(process.env[env] || home, 'AKS', sub);
+  }
+  return path.join(home, sub);
+}
+
 function xdg(name, fallback) {
   const base = process.env[name];
-  return base ? path.resolve(base) : path.join(os.homedir(), fallback);
+  return base ? path.resolve(base) : appBase(fallback);
 }
 
 export function paths() {
@@ -44,8 +62,12 @@ export function paths() {
   };
 }
 
+export const DIR_MODE = process.platform === 'win32' ? undefined : 0o700;
+export const FILE_MODE = process.platform === 'win32' ? undefined : 0o600;
+
 export function ensureDirs(p = paths(), { dryRun = false } = {}) {
   if (dryRun) return;
+  const mode = DIR_MODE;
   for (const dir of [
     p.configDir,
     p.dataDir,
@@ -64,13 +86,31 @@ export function ensureDirs(p = paths(), { dryRun = false } = {}) {
     p.logDir,
     p.jobsDir,
   ]) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(dir, { recursive: true, mode });
   }
+}
+
+export function writeFileAtomic(file, content, { mode = FILE_MODE } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: DIR_MODE });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, content, { mode });
+  fs.renameSync(tmp, file);
 }
 
 export function homePath(value) {
   if (!value) return value;
-  if (value === '~') return os.homedir();
-  if (value.startsWith('~/')) return path.join(os.homedir(), value.slice(2));
+  if (value === '~') return home;
+  if (value.startsWith('~/') || value.startsWith('.\\')) {
+    const tail = value.startsWith('~/') ? value.slice(2) : value.slice(2);
+    return path.join(home, tail);
+  }
   return value;
+}
+
+export function isWindows() {
+  return platform === 'win32';
+}
+
+export function isMac() {
+  return platform === 'darwin';
 }

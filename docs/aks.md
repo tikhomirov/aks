@@ -1,112 +1,112 @@
-# AKS: память, история и обучение агентов
+# AKS: agent memory, history and skills
 
-AKS (Agent Knowledge System) — локальный слой поверх SQLite. Он даёт агентам короткие правила, память по запросу, поиск по истории диалогов и управление скиллами. Сеть и внешний LLM для базовой работы не нужны.
+AKS (Agent Knowledge System) is a local layer over SQLite. It gives agents short rules, on-demand memory, dialog history search and skill management. No network or external LLM is needed for basic operation.
 
-## Зачем
+## Why
 
-- Не грузить всю память в каждый промпт: всегда только короткий bootstrap.
-- Не терять решения и предпочтения между сессиями и проектами.
-- Не смешивать факты разных проектов.
-- Хранить историю отдельно от оперативной памяти, чтобы поиск оставался быстрым.
-- Автоматически извлекать кандидатов в факты и скиллы, но не активировать их без проверки.
+- Don't load full memory into every prompt — only a short bootstrap.
+- Don't lose decisions and preferences between sessions and projects.
+- Don't mix facts from different projects.
+- Keep history separate from working memory so search stays fast.
+- Automatically extract candidate facts and skills, but don't activate them without review.
 
-## Установка с нуля
+## Install from scratch
 
 ```bash
 git clone https://github.com/tikhomirov/aks.git
 cd aks
-./install.sh --dry-run     # посмотреть план
-./install.sh               # применить
+./install.sh --dry-run     # show the plan
+./install.sh               # apply
 ```
 
-`install.sh` вызывает `aks init`: настраивает конфиг, политики, SQLite-память, историю, адаптеры и фоновые задачи, синхронизирует скиллы из источников и линкует их агентам. Если репозитория ещё нет, он клонируется в `~/.local/share/aks/repo`.
+`install.sh` runs `aks init`: configures config, policies, SQLite memory, history, agent adapters and background tasks, syncs skills from sources and links them to agents. If the repository doesn't exist yet, it's cloned into `~/.local/share/aks/repo`.
 
-Полезные варианты:
+Useful options:
 
 ```bash
-./install.sh --no-skills                 # только AKS, без источников скиллов
-./install.sh --update-skills             # обновить источники скиллов
-./install.sh --skills-repo <url|path>    # другой репозиторий собственных скиллов
-./install.sh --agents opencode           # только OpenCode
-./install.sh --no-import                 # без старых данных
-./install.sh --no-timers                 # без фоновых задач
-./install.sh --keep-claude-mem           # не отключать claude-mem runtime
-./install.sh --offline                   # без сетевых проверок
+./install.sh --no-skills                 # AKS only, without skill sources
+./install.sh --update-skills             # update skill sources
+./install.sh --skills-repo <url|path>    # another repository of your own skills
+./install.sh --agents opencode           # OpenCode only
+./install.sh --no-import                 # without old data
+./install.sh --no-timers                 # without background tasks
+./install.sh --keep-claude-mem           # don't disable claude-mem runtime
+./install.sh --offline                   # without network checks
 ```
 
-Повторный запуск идемпотентен. `--dry-run` не создаёт даже каталоги.
+Re-running is idempotent. `--dry-run` doesn't even create directories.
 
-## Что создаётся
+## What is created
 
 ```text
 ~/.local/bin/aks                     # CLI
-~/.config/aks/config.json            # настройки
-~/.config/aks/policy/bootstrap.md    # короткие правила для агентов
-~/.config/aks/policy/routing.md      # когда что вызывать
-~/.config/aks/agents/<agent>.json    # манифесты адаптеров
+~/.config/aks/config.json            # settings
+~/.config/aks/policy/bootstrap.md    # short rules for agents
+~/.config/aks/policy/routing.md      # when to call what
+~/.config/aks/agents/<agent>.json    # adapter manifests
 ~/.config/aks/skills/active|drafts|archive/
-~/.cache/aks/sources/                # кэш git-источников скиллов
-~/.local/share/aks/aks.db            # память, проекты, скиллы
-~/.local/share/aks/history.db        # сессии и реплики + FTS5
-~/.local/share/aks/skills.lock.json  # pinned commit и хэши скиллов
+~/.cache/aks/sources/                # git skill source cache
+~/.local/share/aks/aks.db            # memory, projects, skills
+~/.local/share/aks/history.db        # sessions and turns + FTS5
+~/.local/share/aks/skills.lock.json  # pinned commit and skill hashes
 ~/.local/share/aks/backups/
-~/.local/state/aks/                  # логи, состояние, eval
-~/.config/systemd/user/aks-*.timer   # фоновые задачи (или cron)
+~/.local/state/aks/                  # logs, state, eval
+~/.config/systemd/user/aks-*.timer   # background tasks (or cron)
 ```
 
-Агентам добавляется управляемый блок `<!-- aks:managed -->` в их правила. Существующий текст не затирается.
+Agents get a managed block `<!-- aks:managed -->` in their rules. Existing text is not overwritten.
 
-## Уровни контекста
+## Context levels
 
-| Уровень | Что | Когда | Бюджет |
+| Level | What | When | Budget |
 |---|---|---|---:|
-| L0 | Bootstrap: поведение и маршрутизация | Всегда | ≤ 500 токенов |
-| L1 | Рабочая память проекта и задачи | `aks recall` | ≤ 600 токенов |
-| L2 | Знания: проектные факты, domain, скиллы | `aks recall` / `get` | ≤ 800 |
-| L3 | История диалогов | `aks history` | ≤ 800 |
-| L4 | Архив и сырые старые данные | не загружается | 0 |
+| L0 | Bootstrap: behaviour and routing | Always | ≤ 500 tokens |
+| L1 | Project working memory and tasks | `aks recall` | ≤ 600 tokens |
+| L2 | Knowledge: project facts, domain, skills | `aks recall` / `get` | ≤ 800 |
+| L3 | Dialog history | `aks history` | ≤ 800 |
+| L4 | Archive and raw old data | not loaded | 0 |
 
-## Команды
+## Commands
 
-### Память
+### Memory
 
 ```bash
-aks remember "Предпочитаю Pest" --scope global --type preference --key testing.framework
-aks remember "В этом проекте PHPUnit" --scope project --type rule --key testing.runner
-aks remember "Теперь используем Pest" --scope global --key testing.framework --replace
+aks remember "I prefer Pest" --scope global --type preference --key testing.framework
+aks remember "This project uses PHPUnit" --scope project --type rule --key testing.runner
+aks remember "Now we use Pest" --scope global --key testing.framework --replace
 
-aks recall "какой тест-раннер?" --brief
+aks recall "which test runner?" --brief
 aks recall --scope task --brief
-aks recall "laravel" --project all --brief      # явно по всем проектам
+aks recall "laravel" --project all --brief   # explicitly across all projects
 aks get m_12
 aks forget m_12
-aks resolve m_13            # принять кандидата
-aks resolve m_13 --reject   # отклонить
-aks feedback m_12 --helpful # или --wrong
+aks resolve m_13            # accept candidate
+aks resolve m_13 --reject   # reject candidate
+aks feedback m_12 --helpful # or --wrong
 ```
 
-Правила:
+Rules:
 
-- `--scope global` — общие предпочтения;
-- `--scope domain --domain laravel` — опыт по технологии;
-- `--scope project` — факты проекта (по умолчанию вне глобального контекста);
-- `--scope task` — состояние длинной задачи, TTL 7 дней;
-- `--scope agent` — особенности конкретного агента.
+- `--scope global` — general preferences;
+- `--scope domain --domain laravel` — technology experience;
+- `--scope project` — project facts (outside global context by default);
+- `--scope task` — state of a long task, TTL 7 days;
+- `--scope agent` — specifics of a particular agent.
 
-Новое значение по тому же ключу без `--replace` создаёт `proposed`-кандидат и показывает конфликт. Это защита от молчаливой перезаписи.
+A new value for the same key without `--replace` creates a `proposed` candidate and shows a conflict. This protects against silent overwrites.
 
-### История
+### History
 
 ```bash
 aks ingest --all                  # OpenCode + claude-mem
-aks history "что решили по деплою" --brief
-aks history "авторизация" --agent opencode --days 90
+aks history "what did we decide about deploy?" --brief
+aks history "authorization" --agent opencode --days 90
 aks session ses_...
 ```
 
-Сырая история живёт в `history.db`. Память (`aks.db`) остаётся маленькой и быстрой.
+Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
 
-### Проект
+### Project
 
 ```bash
 cd /path/to/project
@@ -116,64 +116,64 @@ aks project info
 aks doctor --project
 ```
 
-`aks project init` — агентский onboarding, а не только создание папок:
+`aks project init` is agent onboarding, not just folder creation:
 
-- код проекта обязателен: ровно три латинские заглавные буквы, уникальные в AKS;
-- определяется стек, версии, пакетные менеджеры, тесты, линтеры, статический анализ, CI, Docker;
-- определяются модули, точки входа, интеграции, проблемы и концепции;
-- создаются `AGENTS.md`, `.ai/{index.md,glossary.md,QUALITY.md,TASKS.md,HANDOFF/,Knowledge/,Reports/}`;
-- `Knowledge/stack.md` пишется как черновик детекции с пометкой «проверить агенту»;
-- `.project-id` не создаётся; код дублируется в `AGENTS.md` строкой `Код проекта: ABC`;
-- подходящий скилл подключается автоматически; при выборе между равнозначными init возвращает рекомендацию и альтернативы — агент задаёт один вопрос человеку и вызывает `aks project skills link <name>`.
+- project code is required: exactly three uppercase Latin letters, unique in AKS;
+- stack, versions, package managers, tests, linters, static analysis, CI, Docker are detected;
+- modules, entry points, integrations, problems and concepts are detected;
+- `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,HANDOFF/,Knowledge/,Reports/}` are created;
+- `Knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
+- `.project-id` is not created; code is duplicated in `AGENTS.md` as `Project code: ABC`;
+- a suitable skill is linked automatically; when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and calls `aks project skills link <name>`.
 
-`--upgrade` аккуратно переносит старые проекты: `.ai/Memory` → `.ai/HANDOFF`, пустой `Proposals` удаляет, непустой сохраняет в `~/.local/share/aks/backups/`, `.project-id` убирает с резервной копией. Без `--upgrade` старые папки не трогаются.
+`--upgrade` carefully migrates old projects: `.ai/Memory` → `.ai/HANDOFF`, empty `Proposals` is removed, non-empty is saved to `~/.local/share/aks/backups/`, `.project-id` is removed with a backup. Without `--upgrade` old folders are not touched.
 
-### Задачи
+### Tasks
 
 ```bash
-aks task start "Починить повторные вебхуки"   # выдаёт ABC-1
+aks task start "Fix duplicate webhooks"   # yields ABC-1
 aks task list
 aks task show ABC-1
 aks task status ABC-1 blocked
 aks task reopen ABC-1
-aks task done ABC-1                            # простая задача
+aks task done ABC-1                            # simple task
 aks task report ABC-2                          # Reports/ABC-2.md
-aks task done ABC-2 --score 8 --report         # сложная задача
-aks task sync                                  # перестроить .ai/TASKS.md
+aks task done ABC-2 --score 8 --report         # complex task
+aks task sync                                  # rebuild .ai/TASKS.md
 ```
 
-- ID: `ABC-{num}`, номер только растёт и не переиспользуется.
-- Описание — одна строка до 100 символов.
-- Статусы: `in_progress` (в работе), `blocked` (заблокирована), `done` (выполнена), `not_done` (не выполнена), `cancelled` (отменена).
-- `done`, `not_done`, `cancelled` — финальные; вернуть в работу можно только `aks task reopen`.
-- `.ai/TASKS.md` — генерируемое зеркало AKS с колонками `ID | Description | Status`; вручную не редактируется.
+- ID: `ABC-{num}`, number only grows and is never reused.
+- Description — one line up to 100 characters.
+- Statuses: `in_progress` (in progress), `blocked` (blocked), `done` (done), `not done` (not done), `cancelled` (cancelled).
+- `done`, `not done`, `cancelled` are final; return to work only via `aks task reopen`.
+- `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
-Сложная задача — это `.ai/HANDOFF/`, отдельный git-worktree, изменение архитектуры/контракта/интеграции/схемы данных, рискованные изменения в проде или явная просьба человека. Для неё обязателен отчёт `Reports/ABC-12.md` с тремя разделами: зачем, что делали и как, итог.
+A complex task is one that uses `.ai/HANDOFF/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `Reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
 
-Оценка ставится по `.ai/QUALITY.md`: `quality-level` (версия критериев), сумма групп 0–10, `pass: 5`. `score < 5` → `not_done`, иначе `done`. Оценка принимается только вместе с отчётом; простая задача закрывается без отчёта и оценки.
+Scoring is per `.ai/quality.yml`: `quality_level` (criteria version), group sum 0–10, `pass: 5`. `score < 5` → `not done`, otherwise `done`. Score is accepted only together with a report; a simple task is closed without a report and score.
 
-### Скиллы
+### Skills
 
 ```bash
-aks skills sync                 # установить/обновить скиллы из источников
-aks skills sync --update        # обновить источники и синхронизировать
-aks skills sync --dry-run       # показать план без записи
-aks skills sync --force         # принять существующие неуправляемые каталоги с резервной копией
-aks skills sources              # источники, pinned commit и скиллы
+aks skills sync                 # install/update skills from sources
+aks skills sync --update        # update sources and sync
+aks skills sync --dry-run       # show plan without writing
+aks skills sync --force         # accept existing unmanaged directories with backup
+aks skills sources              # sources, pinned commit and skills
 aks skills list
-aks skills search "деплой"
-aks skills learn --name deploy-check --description "Используй когда…" --file SKILL.md
+aks skills search "deploy"
+aks skills learn --name deploy-check --description "Use when…" --file SKILL.md
 aks skills promote deploy-check
 aks skills archive old-skill
 aks skills audit
 aks skills curate
 ```
 
-Источники описаны в `skills/sources.json`: внутренние скиллы (`origin: system`, `locked: true`) и внешние git-репозитории с `ref`/`include`/`exclude`. Собственный репозиторий скиллов по умолчанию — `tikhomirov/skills` (переопределяется `--skills-repo` или `AKS_SKILLS_REPO_URL`). Клоны кэшируются в `~/.cache/aks/sources`, pinned commit пишется в `skills.lock.json`. Скиллы из источников нельзя перезаписать через `aks skills learn` — правьте исходный репозиторий и запускайте `aks skills sync`.
+Sources are described in `skills/sources.json`: internal skills (`origin: system`, `locked: true`) and external git repositories with `ref`/`include`/`exclude`. Your own skill repository defaults to `tikhomirov/skills` (overridable via `--skills-repo` or `AKS_SKILLS_REPO_URL`). Clones are cached in `~/.cache/aks/sources`, pinned commit is written to `skills.lock.json`. Skills from sources cannot be overwritten via `aks skills learn` — edit the source repository and run `aks skills sync`.
 
-Черновики не видны агентам. Активируются вручную после проверки. Куратор трогает только скиллы с `origin: agent` и `locked = 0`.
+Drafts are not visible to agents. They are activated manually after review. The curator touches only skills with `origin: agent` and `locked = 0`.
 
-### Обслуживание
+### Maintenance
 
 ```bash
 aks doctor
@@ -186,56 +186,56 @@ aks reflect
 aks timers status
 ```
 
-### MCP (опционально)
+### MCP (optional)
 
-OpenCode получает локальный MCP автоматически. Инструменты: `memory_recall`, `memory_get`, `history_search`, `memory_remember`. Для остальных агентов спецификация лежит в `~/.config/aks/agents/<agent>.json`.
+OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
 
-## Области и изоляция
+## Areas and isolation
 
-Проектные записи видны только своему проекту. Domain-записи — только проектам с этим доменом. Global — всем. `--project all` и `--all-projects` включаются только явно.
+Project records are visible only to their project. Domain records — only to projects with that domain. Global — to everyone. `--project all` and `--all-projects` are enabled only explicitly.
 
-## Точность и рост
+## Accuracy and growth
 
-- один факт — один ключ;
-- источник, дата и уверенность у каждой записи;
-- `proposed` для догадок, `disputed` для конфликтов;
-- `superseded` вместо удаления;
-- TTL задач, квоты, decay, архив;
-- redaction секретов при записи и импорте;
-- FTS5 без эмбеддингов; при необходимости позже можно добавить `sqlite-vec`.
+- one fact — one key;
+- source, date and confidence for every record;
+- `proposed` for guesses, `disputed` for conflicts;
+- `superseded` instead of deletion;
+- task TTL, quotas, decay, archive;
+- redaction of secrets on write and import;
+- FTS5 without embeddings; `sqlite-vec` can be added later if needed.
 
-## Фоновая работа
+## Background work
 
-| Задача | Расписание | Что делает |
+| Task | Schedule | What it does |
 |---|---|---|
-| capture | каждые 15 мин | забирает новые сессии OpenCode/claude-mem |
-| reflect | 03:10 | извлекает кандидатов по паттернам |
-| maintain | 04:10 | дедуп, decay, квоты, reindex |
-| curator | вс 05:10 | архив неиспользуемых скиллов |
-| backup | 02:20 | копии баз, retention 14 |
-| doctor | пн 06:10 | проверка состояния |
+| capture | every 15 min | picks up new OpenCode/claude-mem sessions |
+| reflect | 03:10 | extracts candidates by patterns |
+| maintain | 04:10 | dedup, decay, quotas, reindex |
+| curator | Sun 05:10 | archive unused skills |
+| backup | 02:20 | database copies, retention 14 |
+| doctor | Mon 06:10 | state check |
 
-Reflection по умолчанию детерминированный, без LLM. Если нужен LLM — подключи внешнюю команду отдельно; кандидаты всё равно попадают в `proposed`.
+Reflection is deterministic by default, without LLM. If you need LLM — connect an external command separately; candidates still land in `proposed`.
 
 ## claude-mem
 
-claude-mem используется как источник эпизодической истории. При установке его observations и summaries импортируются в `history.db`. После успешного импорта runtime отключается:
+claude-mem is used as a source of episodic history. On install its observations and summaries are imported into `history.db`. After successful import the runtime is disabled:
 
-- MCP `claude-mem` удаляется из `opencode.json` (с резервной копией);
-- плагин переносится в `plugins/disabled/`;
-- база остаётся read-only архивом.
+- MCP `claude-mem` is removed from `opencode.json` (with backup);
+- plugin is moved to `plugins/disabled/`;
+- database stays as a read-only archive.
 
-Флаг `--keep-claude-mem` сохраняет runtime. Повторный импорт: `aks ingest --claude-mem`.
+`--keep-claude-mem` keeps the runtime. Re-import: `aks ingest --claude-mem`.
 
-## Безопасность
+## Security
 
-- Данные лежат в `~/.local/share/aks`, права `0700`.
-- Секреты вырезаются на входе (`sk-…`, токены, приватные ключи).
-- MCP и CLI не ходят в сеть.
-- Импорт из claude-mem не копирует настройки и ключи, только тексты наблюдений и сводок.
-- `aks uninstall` удаляет адаптеры и таймеры, данные сохраняет. `--purge --yes` удаляет и данные.
+- Data lives in `~/.local/share/aks`, permissions `0700`.
+- Secrets are cut on input (`sk-…`, tokens, private keys).
+- MCP and CLI don't access the network.
+- claude-mem import doesn't copy settings and keys, only observation and summary texts.
+- `aks uninstall` removes adapters and timers, keeps data. `--purge --yes` deletes data too.
 
-## Тесты
+## Tests
 
 ```bash
 make check
@@ -243,21 +243,21 @@ make test
 node --test tests/aks/aks.test.mjs
 ```
 
-Проверяются: установка и dry-run, идемпотентность, жизненный цикл памяти, изоляция проектов, redaction, ingest истории, reflect, импорт Markdown, скиллы и синхронизация источников, проекты и задачи, детекция стека, отчёты и оценки, MCP, backup, uninstall.
+Installation and dry-run, idempotence, memory lifecycle, project isolation, redaction, history ingest, reflect, Markdown import, skills and source sync, projects and tasks, stack detection, reports and scoring, MCP, backup, uninstall are checked.
 
-Поведенческие сценарии: `aks eval list`. Запуск на конкретном агенте:
+Behavioral scenarios: `aks eval list`. Run on a specific agent:
 
 ```bash
 aks eval run --cmd "opencode run" --runs 3
 ```
 
-`--cmd` получает промпт в stdin или вместо `{prompt}`. Отчёт пишется в `~/.local/state/aks/eval.json`.
+`--cmd` receives the prompt via stdin or instead of `{prompt}`. The report is written to `~/.local/state/aks/eval.json`.
 
-## Ограничения v1
+## v1 limitations
 
-- Автоматически настраивается OpenCode; остальные агенты получают манифест и инструкции.
-- Семантический поиск выключен.
-- LLM-reflection не обязателен.
-- Проектный уровень запускается отдельно: `aks project init --code ABC` (обычно через `ai-docs-setup`).
-- Бэклог задач до старта не ведётся: задача создаётся, когда начинается работа.
-- Код проекта после создания не меняется.
+- OpenCode is configured automatically; other agents get a manifest and instructions.
+- Semantic search is off.
+- LLM reflection is not required.
+- Project level is run separately: `aks project init --code ABC` (usually via `ai-docs-setup`).
+- No task backlog before start: a task is created when work begins.
+- Project code cannot be changed after creation.

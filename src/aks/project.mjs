@@ -1,15 +1,15 @@
 import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
-import { execFileSync } from 'node:child_process';
+import path from 'path';
+import os from 'os';
+import { execFileSync } from 'child_process';
 import { paths } from './paths.mjs';
 import { linkSkillsToAgents } from './skills.mjs';
 import { detectProfile, stackLine, stackMarkdown } from './detect.mjs';
-import { now, sha1, slugify, writeFileAtomic, upsertManagedBlock } from './util.mjs';
+import { now, sha1, slugify } from './util.mjs';
 
 const AGENTS_TEMPLATE = new URL('./templates/project-AGENTS.md', import.meta.url);
-const INDEX_TEMPLATE = new URL('./templates/project-index.md', import.meta.url);
-const QUALITY_TEMPLATE = new URL('./templates/project-QUALITY.md', import.meta.url);
+const INDEX_TEMPLATE = new URL('./templates/project-INDEX.md', import.meta.url);
+const QUALITY_TEMPLATE = new URL('./templates/project-quality.yml', import.meta.url);
 const GLOSSARY_TEMPLATE = new URL('./templates/project-glossary.md', import.meta.url);
 
 function readTemplate(url) {
@@ -32,9 +32,15 @@ export function normalizeCode(value) {
 export function validateCode(value) {
   const code = normalizeCode(value);
   if (!/^[A-Z]{3}$/.test(code)) {
-    throw new Error(`Код проекта должен состоять из трёх латинских букв: ABC (получено: ${value ?? '—'})`);
+    throw new Error(`Project code must be exactly three uppercase Latin letters: ABC (got: ${value ?? '—'})`);
   }
   return code;
+}
+
+export function defaultCode(name) {
+  const letters = String(name ?? '').replace(/[^A-Za-z]/g, '');
+  const code = letters.slice(0, 3).toUpperCase();
+  return code.length >= 3 ? code : null;
 }
 
 export function detectRemote(dir) {
@@ -165,17 +171,33 @@ export function listProjects(db) {
   return db.prepare('SELECT * FROM projects ORDER BY last_seen DESC').all();
 }
 
+const CASED = {
+  AGENTS: 'AGENTS.md',
+  INDEX: 'INDEX.md',
+  GLOSSARY: 'glossary.md',
+  QUALITY: 'quality.yml',
+  TASKS: 'TASKS.md',
+};
+
+function aiDir(root) {
+  return path.join(root, '.ai');
+}
+
 function writeIfMissing(file, content, { force = false, dryRun = false } = {}) {
   const exists = fs.existsSync(file);
   if (exists && !force) return { file, action: 'kept' };
-  if (!dryRun) writeFileAtomic(file, content);
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, { mode: 0o600 });
+  }
   return { file, action: exists ? 'replaced' : 'created' };
 }
 
 function backupProjectPath(p, root, source, { dryRun = false } = {}) {
   if (!fs.existsSync(source)) return null;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const target = path.join(p.backupDir, `project-${slugify(path.basename(root))}-${stamp}`, path.relative(root, source));
+  const rel = path.relative(root, source);
+  const target = path.join(p.backupDir, `project-${slugify(path.basename(root))}-${stamp}`, rel);
   if (dryRun) return { from: source, to: target, action: 'would-backup' };
   fs.cpSync(source, target, { recursive: true });
   return { from: source, to: target, action: 'backed-up' };
@@ -183,25 +205,25 @@ function backupProjectPath(p, root, source, { dryRun = false } = {}) {
 
 function upgradeProjectFiles(root, p, { dryRun = false } = {}) {
   const report = [];
-  const aiDir = path.join(root, '.ai');
-  const memoryDir = path.join(aiDir, 'Memory');
-  const handoffDir = path.join(aiDir, 'HANDOFF');
+  const aiDirPath = aiDir(root);
+  const memoryDir = path.join(aiDirPath, 'Memory');
+  const handoffDir = path.join(aiDirPath, 'HANDOFF');
 
   if (fs.existsSync(memoryDir)) {
     if (fs.existsSync(handoffDir)) {
-      report.push({ file: memoryDir, action: 'conflict-skipped', note: 'HANDOFF уже есть; Memory не тронута' });
+      report.push({ file: memoryDir, action: 'conflict-skipped', note: 'HANDOFF already exists; Memory untouched' });
     } else {
       const backup = backupProjectPath(p, root, memoryDir, { dryRun });
       if (backup) report.push(backup);
       if (!dryRun) {
-        fs.mkdirSync(aiDir, { recursive: true });
+        fs.mkdirSync(aiDirPath, { recursive: true });
         fs.renameSync(memoryDir, handoffDir);
       }
       report.push({ file: handoffDir, action: dryRun ? 'would-rename' : 'renamed-from', note: 'Memory → HANDOFF' });
     }
   }
 
-  const proposals = path.join(aiDir, 'Knowledge', 'Proposals');
+  const proposals = path.join(aiDirPath, 'Knowledge', 'Proposals');
   if (fs.existsSync(proposals)) {
     const entries = fs.readdirSync(proposals);
     if (entries.length === 0) {
@@ -226,9 +248,9 @@ function upgradeProjectFiles(root, p, { dryRun = false } = {}) {
 
 function emptyTasks(project) {
   return [
-    `# Задачи проекта ${project.code}`,
+    `# Tasks of project ${project.code}`,
     '',
-    'Синхронизируется с AKS. Не редактировать вручную.',
+    'Generated from AKS. Do not edit manually.',
     '',
     '| ID | Description | Status |',
     '|---|---|---|',
@@ -238,18 +260,42 @@ function emptyTasks(project) {
 
 function ensureAgentCode(file, code, { dryRun = false } = {}) {
   const text = fs.readFileSync(file, 'utf8');
-  if (text.includes(`Код проекта: ${code}`) || text.includes(`Код проекта: \`${code}\``)) {
+  if (text.includes(`Project code: ${code}`) || text.includes(`Project code: \`${code}\``)) {
     return { file, action: 'kept' };
   }
   const body = [
     '## AKS',
     '',
-    `- Код проекта: \`${code}\``,
-    `- Новая задача: \`aks task start "краткое описание"\` → \`${code}-N\``,
-    '- Закрытие: `aks task done <ID>`; сложная задача — отчёт и `--score`',
-    '- `.ai/TASKS.md` — зеркало AKS, не редактировать вручную',
+    `- Project code: \`${code}\``,
+    `- New task: \`aks task start "short description"\` → \`${code}-N\``,
+    '- Close: `aks task done <ID>`; complex task — report and `--score`',
+    '- `.ai/TASKS.md` is a mirror of AKS, do not edit manually',
   ].join('\n');
   return { ...upsertManagedBlock(file, body, { dryRun, backup: true }), action: 'block-added' };
+}
+
+function upsertManagedBlock(file, body, { dryRun = false, backup = true } = {}) {
+  const MANAGED_START = '<!-- aks:managed:start -->';
+  const MANAGED_END = '<!-- aks:managed:end -->';
+  const block = `${MANAGED_START}\n${String(body).trim()}\n${MANAGED_END}`;
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const start = existing.indexOf(MANAGED_START);
+  const end = existing.indexOf(MANAGED_END);
+  let next;
+  if (start >= 0 && end > start) {
+    next = existing.slice(0, start) + block + existing.slice(end + MANAGED_END.length);
+  } else if (existing.trim()) {
+    if (backup && !dryRun) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(file, `${file}.bak-${stamp}`);
+    }
+    next = `${existing.trimEnd()}\n\n${block}\n`;
+  } else {
+    next = `${block}\n`;
+  }
+  if (dryRun) return { file, changed: next !== existing };
+  if (next !== existing) fs.writeFileSync(file, next, { mode: 0o600 });
+  return { file, changed: next !== existing };
 }
 
 function activeSkillNames(db) {
@@ -270,6 +316,34 @@ function selectSkills({ skills, profile, active }) {
   return { names: [...new Set(names)], missing, requested: 'detected' };
 }
 
+function detectExistingDocs(root) {
+  const docs = [];
+  const check = (file) => fs.existsSync(path.join(root, file)) && docs.push(file);
+  check('AGENTS.md');
+  check('README.md');
+  check('.ai/INDEX.md');
+  check('.ai/glossary.md');
+  check('.ai/quality.yml');
+  check('.ai/TASKS.md');
+  check('.ai/HANDOFF');
+  check('.ai/Knowledge');
+  check('.ai/Reports');
+  check('Knowledge');
+  check('docs');
+  return docs;
+}
+
+function askMigrateDocs(docs) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const list = docs.join('\n  ');
+    rl.question(`Existing project docs found:\n  ${list}\nMigrate to AKS structure? (full/partial/none): `, (answer) => {
+      rl.close();
+      resolve(String(answer ?? '').trim().toLowerCase());
+    });
+  });
+}
+
 export function projectInit(db, {
   cwd = process.cwd(),
   name,
@@ -278,6 +352,7 @@ export function projectInit(db, {
   dryRun = false,
   upgrade = false,
   skills = null,
+  migrateDocs = 'none',
 } = {}) {
   const detected = detectProject(cwd) ?? {
     path: normalizePath(cwd),
@@ -298,15 +373,23 @@ export function projectInit(db, {
   if (name) project = { ...project, name };
 
   const requestedCode = code === null || code === true || code === undefined ? null : validateCode(code);
+  if (!requestedCode && !project.code) {
+    const derived = defaultCode(project.name);
+    if (derived) {
+      project = { ...project, code: derived };
+    } else {
+      throw new Error('Project code is required: aks project init --code ABC (three uppercase Latin letters).');
+    }
+  }
   if (project.code && requestedCode && project.code !== requestedCode) {
-    throw new Error(`У проекта уже есть код ${project.code}. Смена кода не поддерживается: ID задач должны оставаться стабильными.`);
+    throw new Error(`Project already has code ${project.code}. Changing code is not supported: task IDs must stay stable.`);
   }
   const finalCode = project.code || requestedCode;
   if (!finalCode) {
-    throw new Error('Нужен код проекта: aks project init --code ABC (три латинские заглавные буквы).');
+    throw new Error('Project code is required: aks project init --code ABC (three uppercase Latin letters).');
   }
   const owner = db.prepare('SELECT * FROM projects WHERE code = ? AND id <> ?').get(finalCode, project.id);
-  if (owner) throw new Error(`Код ${finalCode} уже занят проектом ${owner.name} (${owner.id}).`);
+  if (owner) throw new Error(`Code ${finalCode} is already taken by project ${owner.name} (${owner.id}).`);
 
   if (!dryRun) project = registerProject(db, { ...project, code: finalCode });
   else project = { ...project, code: finalCode };
@@ -315,14 +398,45 @@ export function projectInit(db, {
   if (!existing) report.push({ file: 'project', action: dryRun ? 'would-register' : 'registered', note: project.id });
   if (upgrade) report.push(...upgradeProjectFiles(root, paths(), { dryRun }));
 
-  if (!dryRun) {
-    for (const dir of ['HANDOFF', 'Knowledge', 'Reports']) {
-      fs.mkdirSync(path.join(root, '.ai', dir), { recursive: true, mode: 0o755 });
+  // Existing docs migration offer. Only for a project being registered for the first time;
+  // re-init of an already-AKS project keeps its docs. Decision is made in cli.mjs.
+  const docs = !existing ? detectExistingDocs(root) : [];
+  if (docs.length && migrateDocs === 'ask' && !process.stdout.isTTY) {
+    throw new Error('Existing project docs found. Choose: --migrate-docs full|partial|none');
+  }
+  if (docs.length && migrateDocs === 'ask' && process.stdout.isTTY) {
+    return {
+      ok: true,
+      dryRun,
+      project,
+      code: finalCode,
+      registered: false,
+      migrateDocsRequired: true,
+      docs,
+      detection: null,
+      skills: null,
+      report,
+    };
+  }
+  if (docs.length) {
+    if (migrateDocs === 'full') {
+      report.push({ file: 'docs', action: 'migrate-full', note: docs.join(', ') });
+    } else if (migrateDocs === 'partial') {
+      report.push({ file: 'docs', action: 'migrate-partial', note: docs.join(', ') });
+    } else {
+      report.push({ file: 'docs', action: 'kept-as-is', note: docs.join(', ') });
     }
   }
 
+  if (!dryRun) {
+    for (const dir of ['HANDOFF', 'Knowledge']) {
+      fs.mkdirSync(path.join(root, '.ai', dir), { recursive: true });
+    }
+    fs.mkdirSync(path.join(root, 'Reports'), { recursive: true });
+  }
+
   const profile = detectProfile(root);
-  const agentsFile = path.join(root, 'AGENTS.md');
+  const agentsFile = path.join(root, CASED.AGENTS);
   const agentsContent = readTemplate(AGENTS_TEMPLATE)
     .replaceAll('{{name}}', project.name)
     .replaceAll('{{projectId}}', project.id)
@@ -334,10 +448,10 @@ export function projectInit(db, {
     report.push(writeIfMissing(agentsFile, agentsContent, { force, dryRun }));
   }
 
-  report.push(writeIfMissing(path.join(root, '.ai', 'index.md'), readTemplate(INDEX_TEMPLATE), { force, dryRun }));
-  report.push(writeIfMissing(path.join(root, '.ai', 'glossary.md'), readTemplate(GLOSSARY_TEMPLATE), { dryRun }));
-  report.push(writeIfMissing(path.join(root, '.ai', 'QUALITY.md'), readTemplate(QUALITY_TEMPLATE), { dryRun }));
-  report.push(writeIfMissing(path.join(root, '.ai', 'TASKS.md'), emptyTasks(project), { dryRun }));
+  report.push(writeIfMissing(path.join(root, '.ai', CASED.INDEX), readTemplate(INDEX_TEMPLATE), { force, dryRun }));
+  report.push(writeIfMissing(path.join(root, '.ai', CASED.GLOSSARY), readTemplate(GLOSSARY_TEMPLATE), { dryRun }));
+  report.push(writeIfMissing(path.join(root, '.ai', CASED.QUALITY), readTemplate(QUALITY_TEMPLATE), { dryRun }));
+  report.push(writeIfMissing(path.join(root, '.ai', CASED.TASKS), emptyTasks(project), { dryRun }));
   report.push(writeIfMissing(path.join(root, '.ai', 'Knowledge', 'stack.md'), stackMarkdown(profile), { force, dryRun }));
 
   const active = activeSkillNames(db);
@@ -382,10 +496,10 @@ export function projectInit(db, {
 
 export function projectLinkSkills(db, { cwd = process.cwd(), project = null, names = [], dryRun = false } = {}) {
   const found = project ? projectById(db, project) : currentProject(db, { cwd, create: false });
-  if (!found) throw new Error('Проект не зарегистрирован. Сначала: aks project init --code ABC');
-  if (!found.code) throw new Error(`У проекта ${found.name} нет кода. Выполни: aks project init --code ABC`);
+  if (!found) throw new Error('Project not registered. First: aks project init --code ABC');
+  if (!found.code) throw new Error(`Project ${found.name} has no code. Run: aks project init --code ABC`);
   const list = [...new Set(names.map((name) => slugify(name)).filter(Boolean))];
-  if (!list.length) throw new Error('Нужны имена скиллов: aks project skills link laraway pest-testing');
+  if (!list.length) throw new Error('Need skill names: aks project skills link laraway pest-testing');
   const active = activeSkillNames(db);
   const missing = list.filter((name) => !active.has(name));
   const selected = list.filter((name) => active.has(name));
@@ -404,10 +518,10 @@ export function projectSummary(db, project) {
       total: rows.reduce((sum, row) => sum + Number(row.count), 0),
       byStatus: Object.fromEntries(rows.map((row) => [row.status, Number(row.count)])),
     };
-  } catch { /* старая база без tasks */ }
+  } catch { /* older database without tasks table */ }
   return {
     ...project,
-    domains: JSON.parse(project.domains || '[]'),
+    domains: typeof project.domains === 'string' ? JSON.parse(project.domains || '[]') : (project.domains ?? []),
     memory: Object.fromEntries(counts.map((row) => [row.status, row.count])),
     tasks,
   };

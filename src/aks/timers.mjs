@@ -8,12 +8,12 @@ import { paths } from './paths.mjs';
 const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../bin/aks');
 
 export const JOBS = [
-  { name: 'aks-capture', command: 'ingest --all', calendar: '*-*-* *:05,20,35,50:00', cron: '5,20,35,50 * * * *', description: 'AKS: забрать новые сессии агентов' },
-  { name: 'aks-reflect', command: 'reflect', calendar: '*-*-* 03:10:00', cron: '10 3 * * *', description: 'AKS: извлечь кандидатов в память' },
-  { name: 'aks-maintain', command: 'maintain', calendar: '*-*-* 04:10:00', cron: '10 4 * * *', description: 'AKS: дедуп, decay, квоты, reindex' },
-  { name: 'aks-curator', command: 'skills curate', calendar: 'Sun *-*-* 05:10:00', cron: '10 5 * * 0', description: 'AKS: куратор скиллов' },
-  { name: 'aks-backup', command: 'backup', calendar: '*-*-* 02:20:00', cron: '20 2 * * *', description: 'AKS: backup баз' },
-  { name: 'aks-doctor', command: 'doctor --quiet', calendar: 'Mon *-*-* 06:10:00', cron: '10 6 * * 1', description: 'AKS: проверка состояния' },
+  { name: 'aks-capture', command: 'ingest --all', calendar: '*-*-* *:05,20,35,50:00', cron: '5,20,35,50 * * * *', description: 'AKS: pick up new agent sessions' },
+  { name: 'aks-reflect', command: 'reflect', calendar: '*-*-* 03:10:00', cron: '10 3 * * *', description: 'AKS: extract memory candidates' },
+  { name: 'aks-maintain', command: 'maintain', calendar: '*-*-* 04:10:00', cron: '10 4 * * *', description: 'AKS: dedup, decay, quotas, reindex' },
+  { name: 'aks-curator', command: 'skills curate', calendar: 'Sun *-*-* 05:10:00', cron: '10 5 * * 0', description: 'AKS: skills curator' },
+  { name: 'aks-backup', command: 'backup', calendar: '*-*-* 02:20:00', cron: '20 2 * * *', description: 'AKS: database backup' },
+  { name: 'aks-doctor', command: 'doctor --quiet', calendar: 'Mon *-*-* 06:10:00', cron: '10 6 * * 1', description: 'AKS: state check' },
 ];
 
 export function timersDir(p = paths()) {
@@ -103,7 +103,7 @@ const CRON_END = '# aks:managed:end';
 export function installCronFallback(p = paths(), { dryRun = false } = {}) {
   const current = spawnSync('crontab', ['-l'], { encoding: 'utf8' });
   if (current.error || (current.status !== 0 && !/no crontab/i.test(current.stderr ?? ''))) {
-    return [{ file: 'cron', action: 'skipped', note: 'crontab недоступен; запускай aks вручную или настрой systemd' }];
+    return [{ file: 'cron', action: 'skipped', note: 'crontab unavailable; run aks manually or set up systemd' }];
   }
   const lines = [];
   for (const job of JOBS) {

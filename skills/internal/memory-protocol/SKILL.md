@@ -1,80 +1,80 @@
 ---
 name: memory-protocol
-description: "Use when работаешь с памятью агента: что вспомнить перед задачей, куда записать факт, решение или обратную связь, как не раздувать контекст"
+description: "Use when working with agent memory: what to recall before a task, where to write a fact, decision or feedback, how not to duplicate and not bloat the context"
 version: 2.1.0
 ---
 
-# Протокол памяти
+# Memory protocol
 
-Каноническая оперативная память — локальная SQLite-база AKS. Markdown — для документации, задач, отчётов и обмена. Не загружай всю память в контекст.
+Canonical working memory is the local AKS SQLite database. Markdown is for documentation, tasks, reports and exchange. Don't load all memory into context.
 
-## Порядок работы
+## Order of work
 
-1. В начале сессии уже загружен короткий bootstrap (`~/.config/aks/policy/bootstrap.md`). Этого достаточно для простых задач.
-2. Нужен прошлый факт, решение или предпочтение — `aks recall "<вопрос>" --brief`.
-3. Нужно вспомнить обсуждение или старую задачу — `aks history "<вопрос>" --brief`.
-4. Продолжаешь длинную задачу — `.ai/HANDOFF/NOW.md`, `STATE.md` и `aks recall --scope task --brief`.
-5. Начинаешь новую задачу в проекте — `aks task start "краткое описание"`; ID `ABC-N` выдаёт AKS.
-6. Нужна процедура — скилл. Нет своего — `aks skills search "<тема>"`.
-7. Пользователь поправил или сказал «запомни» — `aks remember`.
-8. Память пуста — честно скажи «не найдено». Не выдумывай прошлое.
+1. At session start a short bootstrap (`~/.config/aks/policy/bootstrap.md`) is already loaded. Enough for simple tasks.
+2. Need a past fact, decision or preference — `aks recall "<question>" --brief`.
+3. Need to recall a discussion or old task — `aks history "<question>" --brief`.
+4. Continuing a long task — `.ai/HANDOFF/NOW.md`, `STATE.md` and `aks recall --scope task --brief`.
+5. Starting a new task in the project — `aks task start "short description"`; ID `ABC-N` is issued by AKS.
+6. Need a procedure — a skill. No own skill — `aks skills search "<topic>"`.
+7. User corrected or said "remember" — `aks remember`.
+8. Memory empty — honestly say "not found". Don't invent the past.
 
-Не вызывай память для простых задач: исправить опечатку, прочитать файл, запустить тест.
+Don't load memory for simple tasks: fix a typo, read a file, run a test.
 
-## Что куда
+## What goes where
 
-| Что | Куда |
+| What | Where |
 |---|---|
-| Общее предпочтение пользователя | `--scope global --type preference` |
-| Опыт по технологии | `--scope domain --domain <tech> --type lesson` |
-| Факт или решение проекта | `--scope project --type decision|fact|rule` |
-| Состояние длинной задачи | `.ai/HANDOFF/` + `--scope task --type state` (TTL 7 дней) |
-| Особенность агента | `--scope agent` |
-| Текущая задача, статус, оценка | AKS: `aks task ...` |
-| Отчёт по сложной задаче | `.ai/Reports/ABC-N.md` для человека |
-| Повторяемая процедура | скилл, не память |
-| Документация проекта | `AGENTS.md`, `.ai/Knowledge/`, ADR |
+| General user preference | `--scope global --type preference` |
+| Technology experience | `--scope domain --domain <tech> --type lesson` |
+| Project fact or decision | `--scope project --type decision\|fact\|rule` |
+| State of a long task | `.ai/HANDOFF/` + `--scope task --type state` (TTL 7 days) |
+| Agent specifics | `--scope agent` |
+| Current task, status, score | AKS: `aks task ...` |
+| Report on complex task | `.ai/Reports/ABC-N.md` for the person |
+| Repeated procedure | a skill, not memory |
+| Project documentation | `AGENTS.md`, `.ai/Knowledge/`, ADR |
 
-Один факт — один ключ: `testing.framework`, `deploy.command`, `auth.strategy`. Повтор с тем же текстом усиливает запись. Новое значение по тому же ключу:
+One fact — one key: `testing.framework`, `deploy.command`, `auth.strategy`. Repeating the same text strengthens the record. New value for the same key:
 
 ```bash
-aks remember "текст" --scope project --key testing.framework --replace
+aks remember "text" --scope project --key testing.framework --replace
 ```
 
-Без `--replace` появится `proposed`-кандидат и конфликт — это нормально, реши его через `aks resolve`.
+Without `--replace` a `proposed` candidate appears and a conflict — this is normal, resolve it via `aks resolve`.
 
-## Задачи
+## Tasks
 
-- Номер выдаётся только AKS и не переиспользуется.
-- `.ai/TASKS.md` — зеркало AKS, не редактируй вручную.
-- Статус меняется через `aks task status` или `aks task done`.
-- Простая задача закрывается без отчёта. Сложная — отчёт `aks task report` и `aks task done --score`, оценка по `.ai/QUALITY.md`.
-- Оценка ниже порога (`pass`, по умолчанию 5) даёт `not_done`.
+- Number is issued only by AKS and never reused.
+- `.ai/TASKS.md` is an AKS mirror; don't edit it manually.
+- Status changes via `aks task status` or `aks task done`.
+- A simple task is closed without a report. Complex — report `aks task report` and `aks task done --score`, scoring per `.ai/quality.yml`.
+- Score below threshold (`pass`, default 5) gives `not_done`.
 
-## Обязанности агента
+## Agent duties
 
-- Писать только проверенное. Догадка — `--status proposed --confidence 0.4`.
-- Указывать источник, если он внешний: `--source docs --source-ref <url>`.
-- Не писать секреты, токены, пароли и приватные ключи. AKS вырезает их, но лучше не передавать.
-- Не переносить проектные факты в global и не читать чужие проекты без явного запроса.
-- При конфликте памяти и живого кода верить коду и обновить память.
-- Не дублировать: сначала `aks recall` по ключу/теме, затем `--replace` или новый ключ.
-- Обратную связь фиксировать: `aks feedback <id> --helpful|--wrong`.
+- Write only verified facts. Guess — `--status proposed --confidence 0.4`.
+- Indicate source if external: `--source docs --source-ref <url>`.
+- Don't write secrets, tokens, passwords and private keys. AKS redacts them, but better not to pass them.
+- Don't move project facts to global and don't read other people's projects without explicit request.
+- On conflict between memory and live code, trust code and update memory.
+- Don't duplicate: first `aks recall` by key/topic, then `--replace` or a new key.
+- Record feedback: `aks feedback <id> --helpful\|--wrong`.
 
-## Markdown-уровень
+## Markdown level
 
-`Memory/` в репозитории скиллов и `.ai/` в проекте — версионируемые знания для людей и других агентов. Это не замена оперативной памяти.
+`Memory/` in the skills repository and `.ai/` in the project are versioned knowledge for people and other agents. Not a replacement for working memory.
 
-- `Memory/MEMORY.md` — индекс проверенных общих фактов; один факт — один файл.
-- `.ai/Knowledge/` — подтверждённые знания проекта; `.ai/Reports/` — отчёты для людей; `.ai/HANDOFF/` — только `NOW.md` и `STATE.md` текущей длинной задачи.
-- `.ai/TASKS.md` — индекс задач, генерируется AKS.
-- Импорт старых заметок: `aks import markdown [файлы...]`.
-- Экспорт: `aks export` (Markdown + JSONL).
+- `Memory/MEMORY.md` — index of verified general facts; one fact — one file.
+- `.ai/Knowledge/` — verified project knowledge; `.ai/Reports/` — reports for people; `.ai/HANDOFF/` — only `NOW.md` and `STATE.md` of the current long task.
+- `.ai/TASKS.md` — task index, generated by AKS.
+- Import old notes: `aks import markdown [files...]`.
+- Export: `aks export` (Markdown + JSONL).
 
-При конфликте: живая инструкция человека → `AGENTS.md` проекта → проектная память AKS → domain → global → дефолты агента.
+On conflict: live person instruction → project `AGENTS.md` → project AKS memory → domain → global → agent defaults.
 
-## Гигиена
+## Hygiene
 
-- Не хранить историю чатов как истину; история ищется отдельно.
-- TTL, квоты, дедупликация и архив выполняются `aks maintain`; куратор скиллов — `aks skills curate`.
-- Перед изменением контракта обновляй документацию и память в одном изменении.
+- Don't store chat history as truth; history is searched separately.
+- TTL, quotas, deduplication and archive run via `aks maintain`; skill curator via `aks skills curate`.
+- Before changing a contract, update documentation and memory in the same change.

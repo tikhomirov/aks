@@ -21,13 +21,13 @@ const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 function preflight() {
   const issues = [];
   const nodeMajor = Number(process.versions.node.split('.')[0]);
-  if (nodeMajor < 20) issues.push(`Node >= 20 требуется, установлен ${process.versions.node}`);
+  if (nodeMajor < 20) issues.push(`Node >= 20 required, installed ${process.versions.node}`);
   try {
     const db = new DatabaseSync(':memory:');
     db.exec('CREATE VIRTUAL TABLE t USING fts5(x)');
     db.close();
   } catch (error) {
-    issues.push(`SQLite FTS5 недоступен: ${error.message}`);
+    issues.push(`SQLite FTS5 unavailable: ${error.message}`);
   }
   return issues;
 }
@@ -43,7 +43,7 @@ function cliSymlink(p, { dryRun = false } = {}) {
       return { file: link, action: 'kept' };
     }
     if (existing && !existing.isSymbolicLink()) {
-      return { file: link, action: 'conflict-skipped', note: 'существующий файл не симлинк' };
+      return { file: link, action: 'conflict-skipped', note: 'existing file is not a symlink' };
     }
     if (dryRun) return { file: link, action: 'would-link', target };
     fs.mkdirSync(dir, { recursive: true });
@@ -123,7 +123,7 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
   const agentNames = requestedAgents ?? detected.map((agent) => agent.name);
   const unknownAgents = agentNames.filter((name) => !defs[name]);
   if (unknownAgents.length) {
-    return { ok: false, dryRun, preflight: preflightResult, error: `Неизвестные агенты: ${unknownAgents.join(', ')}` };
+    return { ok: false, dryRun, preflight: preflightResult, error: `Unknown agents: ${unknownAgents.join(', ')}` };
   }
   const selected = agentNames.map((name) => defs[name]);
 
@@ -159,7 +159,7 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
   let imports = null;
   if (!noImport) {
     if (dryRun) {
-      imports = { dryRun: true, skipped: true, note: 'импорт выполняется после установки' };
+      imports = { dryRun: true, skipped: true, note: 'import runs after installation' };
     } else {
       const memoryDb = openMemory({ p });
       const historyDb = openHistory({ p });
@@ -241,47 +241,47 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
 
 export function runInitCli(result, log = console.log) {
   const lines = [];
-  lines.push(`AKS init ${result.dryRun ? '(dry-run, файлы не записаны)' : ''}`.trim());
+  lines.push(`AKS init ${result.dryRun ? '(dry-run, files not written)' : ''}`.trim());
   if (!result.ok && result.error) {
-    lines.push(`Ошибка: ${result.error}`);
+    lines.push(`Error: ${result.error}`);
     return lines.join('\n');
   }
-  lines.push(`Конфиг: ${result.config.file}`);
-  lines.push(`Агенты: ${result.config.agents.length ? result.config.agents.join(', ') : 'не найдены'}`);
+  lines.push(`Config: ${result.config.file}`);
+  lines.push(`Agents: ${result.config.agents.length ? result.config.agents.join(', ') : 'not found'}`);
   if (result.cli?.file) lines.push(`CLI: ${result.cli.file} (${result.cli.action})`);
   if (result.imports && !result.imports.skipped) {
     const { markdown, opencode, claudeMem } = result.imports;
-    lines.push(`Импорт: markdown ${markdown.imported ?? 0}, opencode ${opencode.sessions ?? 0} сессий / ${opencode.turns ?? 0} реплик, claude-mem ${claudeMem.observations ?? 0} наблюдений / ${claudeMem.summaries ?? 0} сводок`);
+    lines.push(`Import: markdown ${markdown.imported ?? 0}, opencode ${opencode.sessions ?? 0} sessions / ${opencode.turns ?? 0} turns, claude-mem ${claudeMem.observations ?? 0} observations / ${claudeMem.summaries ?? 0} summaries`);
   } else if (result.imports?.dryRun) {
-    lines.push('Импорт: пропущен в dry-run');
+    lines.push('Import: skipped in dry-run');
   }
   if (result.skillsSync?.skipped === true) {
-    lines.push(`Скиллы: пропущены (${result.skillsSync.reason})`);
+    lines.push(`Skills: skipped (${result.skillsSync.reason})`);
   } else if (result.skillsSync) {
     const sync = result.skillsSync;
     const parts = [];
-    if (sync.installed?.length) parts.push(`установлено ${sync.installed.length}`);
-    if (sync.updated?.length) parts.push(`обновлено ${sync.updated.length}`);
-    if (sync.kept?.length) parts.push(`актуально ${sync.kept.length}`);
-    if (sync.conflicts?.length) parts.push(`конфликтов ${sync.conflicts.length}`);
-    if (sync.sources?.some((s) => s.status === 'would-clone')) parts.push(`будет загружено источников ${sync.sources.filter((s) => s.status === 'would-clone').length}`);
-    lines.push(`Скиллы: ${parts.length ? parts.join(', ') : 'нет изменений'}`);
-    if (sync.errors?.length) lines.push(`Скиллы (ошибки): ${sync.errors.join('; ')}`);
+    if (sync.installed?.length) parts.push(`installed ${sync.installed.length}`);
+    if (sync.updated?.length) parts.push(`updated ${sync.updated.length}`);
+    if (sync.kept?.length) parts.push(`actual ${sync.kept.length}`);
+    if (sync.conflicts?.length) parts.push(`conflicts ${sync.conflicts.length}`);
+    if (sync.sources?.some((s) => s.status === 'would-clone')) parts.push(`sources to load ${sync.sources.filter((s) => s.status === 'would-clone').length}`);
+    lines.push(`Skills: ${parts.length ? parts.join(', ') : 'no changes'}`);
+    if (sync.errors?.length) lines.push(`Skills (errors): ${sync.errors.join('; ')}`);
   }
   if (result.timers) {
-    lines.push(`Таймеры: ${result.timers.files.filter((f) => f.action !== 'kept').length} изменено, systemd ${result.timers.enabled ? 'включён' : 'не включён'}${result.timers.fallback ? ' (fallback/cron или пропуск)' : ''}`);
+    lines.push(`Timers: ${result.timers.files.filter((f) => f.action !== 'kept').length} changed, systemd ${result.timers.enabled ? 'enabled' : 'not enabled'}${result.timers.fallback ? ' (fallback/cron or skipped)' : ''}`);
   }
   if (result.claudeMemRuntime) {
     const r = result.claudeMemRuntime;
-    lines.push(`claude-mem runtime: MCP ${r.mcpRemoved ? 'отключён' : 'не найден'}, плагин ${r.disabled.length ? 'отключён' : 'не найден'}`);
+    lines.push(`claude-mem runtime: MCP ${r.mcpRemoved ? 'disabled' : 'not found'}, plugin ${r.disabled.length ? 'disabled' : 'not found'}`);
   }
   if (result.diagnostics?.checks) {
     const errors = result.diagnostics.checks.filter((c) => c.status === 'error');
     const warns = result.diagnostics.checks.filter((c) => c.status === 'warn');
-    lines.push(`Проверка: ошибок ${errors.length}, предупреждений ${warns.length}`);
+    lines.push(`Check: errors ${errors.length}, warnings ${warns.length}`);
     for (const check of [...errors, ...warns]) lines.push(`  ${check.status === 'error' ? '✖' : '!'} ${check.name}: ${check.detail}`);
   }
-  if (result.dryRun) lines.push('Повтори без --dry-run, чтобы применить изменения.');
+  if (result.dryRun) lines.push('Run without --dry-run to apply changes.');
   return lines.join('\n');
 }
 

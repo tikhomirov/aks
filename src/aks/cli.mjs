@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import readline from 'node:readline';
 import { backupDatabases } from './backup.mjs';
 import { doctor } from './doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory } from './db.mjs';
@@ -47,32 +48,32 @@ const VERSION = '1.0.0';
 
 const HELP = `aks — Agent Knowledge System
 
-Память и история для AI-агентов: локально, по запросу, без сети.
+Local memory, dialog history, search and skills for AI agents (OpenCode, Claude Code, Codex, Pi and others). Runs on SQLite, no mandatory network or external LLM.
 
-Основное:
+Main:
   aks init [--dry-run] [--yes] [--agents opencode,claude] [--no-import] [--no-skills] [--update-skills] [--no-timers] [--keep-claude-mem] [--offline]
-  aks remember "текст" [--scope global|domain|project|task|agent] [--type ...] [--key k] [--replace] [--project id]
-  aks recall "вопрос" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]
+  aks remember "text" [--scope global|domain|project|task|agent] [--type ...] [--key k] [--replace] [--project id]
+  aks recall "question" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]
   aks get <id> [--full] [--json]
   aks forget <id> | aks resolve <id> [--reject] | aks feedback <id> --helpful|--wrong
-  aks history "вопрос" [--brief] [--agent opencode] [--days N] [--limit N] [--json]
+  aks history "question" [--brief] [--agent opencode] [--days N] [--limit N] [--json]
   aks session <id>
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
-  aks import markdown [файлы...] [--project id] [--dry-run]
+  aks import markdown [files...] [--project id] [--dry-run]
   aks reflect [--dry-run] | aks maintain [--dry-run] [--vacuum]
-  aks skills list|search <тема>|sync [--update] [--force] [--dry-run]|sources|learn|promote <name>|archive <name>|audit [path]|curate
-  aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run]
-  aks project skills link <name...>   # подключить выбранные скиллы к проекту
+  aks skills list|search <topic>|sync [--update] [--force] [--dry-run]|sources|learn|promote <name>|archive <name>|audit [path]|curate
+  aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]
+  aks project skills link <name...>   # connect selected skills to the project
   aks project list|info|current [--json]
-  aks task start "описание" | list [--status S] | show <ID> | status <ID> <S> | done <ID> [--score N --report] | reopen <ID> | report <ID> | sync
+  aks task start "description" | list [--status S] | show <ID> | status <ID> <S> | done <ID> [--score N --report] | reopen <ID> | report <ID> | sync
   aks policy print [bootstrap|routing] | aks policy sync
   aks doctor [--project] [--quiet] [--json]
   aks backup | aks timers install|remove|status | aks stats
   aks eval list | aks eval run --cmd "..." [--runs 3] [--only id]
   aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version
 
-Память по умолчанию не загружается: сначала короткий bootstrap, остальное — по запросу.
-Данные: ~/.local/share/aks/aks.db и history.db. Конфиг: ~/.config/aks/config.json.
+Memory is not loaded by default: short bootstrap first, the rest on demand.
+Data: ~/.local/share/aks/aks.db and history.db. Config: ~/.config/aks/config.json.
 `;
 
 function output(value, { json = false, text = null } = {}) {
@@ -95,12 +96,12 @@ function readStdin() {
 function requireProjectId(db, value) {
   if (!value) return null;
   const project = projectById(db, value);
-  if (!project) throw new Error(`Проект не найден: ${value}`);
+  if (!project) throw new Error(`Project not found: ${value}`);
   return project.id;
 }
 
 function formatSkill(row) {
-  const usage = row.usage_count ? `исп. ${row.usage_count}` : 'не использовался';
+  const usage = row.usage_count ? `used ${row.usage_count}x` : 'not used';
   return `[${row.status}] ${row.name} (${row.origin}, ${usage}) — ${truncate(row.description ?? '', 100)}`;
 }
 
@@ -113,26 +114,41 @@ function formatProject(row) {
     domains = [];
   }
   const code = row.code ?? '---';
-  return `${code}  ${row.id}  ${row.name}  ${row.path ?? '(нет пути)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
+  return `${code}  ${row.id}  ${row.name}  ${row.path ?? '(no path)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
 }
 
+function askMigrateDocs(docs) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const list = docs.join('\n  ');
+    rl.question(`Existing project docs found:\n  ${list}\nMigrate to AKS structure? (full/partial/none): `, (answer) => {
+      rl.close();
+      resolve(String(answer ?? 'none').trim().toLowerCase());
+    });
+  });
+}
 function runProjectInitText(result) {
-  const lines = [`Проект ${result.project.name} (${result.project.id}), код ${result.code}`];
+  const lines = [`Project ${result.project.name} (${result.project.id}), code ${result.code}`];
   const detection = result.detection;
-  lines.push(`Стек: ${detection.stackLine}`);
-  if (detection.problems.length) lines.push(`Проблемы: ${detection.problems.join('; ')}`);
-  const skills = result.skills;
-  if (skills.selected.length) lines.push(`Скиллы проекта: ${skills.selected.join(', ')}`);
-  if (skills.missing.length) lines.push(`Нет в активных скиллах: ${skills.missing.join(', ')}`);
-  for (const choice of skills.choices) {
-    lines.push(`Выбор скилла (${choice.group}): рекомендуется ${choice.recommended}; альтернативы ${choice.options.filter((name) => name !== choice.recommended).join(', ')}. Спроси человека и выполни aks project skills link <name>.`);
+  if (detection) {
+    lines.push(`Stack: ${detection.stackLine}`);
+    if (detection.problems.length) lines.push(`Problems: ${detection.problems.join('; ')}`);
+    const skills = result.skills;
+    if (skills.selected.length) lines.push(`Project skills: ${skills.selected.join(', ')}`);
+    if (skills.missing.length) lines.push(`Not in active skills: ${skills.missing.join(', ')}`);
+    for (const choice of skills.choices) {
+      lines.push(`Skill choice (${choice.group}): recommended ${choice.recommended}; alternatives ${choice.options.filter((name) => name !== choice.recommended).join(', ')}. Ask the person and run aks project skills link <name>.`);
+    }
+  }
+  if (result.migrateDocsRequired) {
+    lines.push(`Existing docs found: ${result.docs.join(', ')}. Re-run with --migrate-docs full|partial|none.`);
   }
   const changed = result.report.filter((entry) => !['kept'].includes(entry.action));
   if (changed.length) {
-    lines.push('Файлы:');
+    lines.push('Files:');
     for (const entry of changed) lines.push(`  ${entry.action}: ${entry.file}${entry.note ? ` (${entry.note})` : ''}`);
   }
-  if (result.dryRun) lines.push('dry-run: файлы и база не изменены.');
+  if (result.dryRun) lines.push('dry-run: files and database not changed.');
   return lines.join('\n');
 }
 
@@ -166,16 +182,16 @@ function selftest() {
     const memoryDb = openMemory();
     const historyDb = openHistory();
     try {
-      const saved = remember(memoryDb, { scope: 'global', type: 'preference', key: 'selftest.editor', text: 'Проверка: предпочитаю короткие ответы.', title: 'Selftest' });
+      const saved = remember(memoryDb, { scope: 'global', type: 'preference', key: 'selftest.editor', text: 'Check: I prefer short answers.', title: 'Selftest' });
       checks.push({ name: 'remember', ok: saved.action === 'created' });
-      const found = recall(memoryDb, { query: 'короткие ответы', scope: 'global', brief: true });
+      const found = recall(memoryDb, { query: 'short answers', scope: 'global', brief: true });
       checks.push({ name: 'recall', ok: found.items.length > 0 && found.tokens <= 600 });
       const full = getMemory(memoryDb, saved.memory.id);
       checks.push({ name: 'get', ok: Boolean(full?.body) });
       const forgotten = forgetMemory(memoryDb, saved.memory.id);
       checks.push({ name: 'forget', ok: forgotten.status === 'archived' });
       historyDb.prepare(`INSERT INTO sessions(id, agent, created_at) VALUES('selftest','selftest',?)`).run(Date.now());
-      historyDb.prepare(`INSERT INTO turns(session_id, agent, role, text, ts, hash) VALUES('selftest','selftest','user','обсуждали selftest памяти',?,?)`).run(Date.now(), `selftest-${Date.now()}`);
+      historyDb.prepare(`INSERT INTO turns(session_id, agent, role, text, ts, hash) VALUES('selftest','selftest','user','discussed selftest memory',?,?)`).run(Date.now(), `selftest-${Date.now()}`);
       const history = historySearch(historyDb, { query: 'selftest', brief: true });
       checks.push({ name: 'history', ok: history.items.length > 0 });
       checks.push({ name: 'bootstrap', ok: bootstrapTokens() <= 500 });
@@ -209,7 +225,7 @@ function exportMemories({ outDir } = {}) {  const p = paths();
       if (!groups.has(scope)) groups.set(scope, []);
       groups.get(scope).push(row);
     }
-    const lines = ['# MEMORY export', '', `Обновлено: ${new Date().toISOString()}`, ''];
+    const lines = ['# MEMORY export', '', `Updated: ${new Date().toISOString()}`, ''];
     for (const [scope, items] of groups) {
       lines.push(`## ${scope}`, '');
       for (const row of items) lines.push(`- **${row.key}** — ${row.title} (${row.type}, conf ${Number(row.confidence).toFixed(2)})`, '', `  ${row.body.replace(/\n/g, '\n  ')}`, '');
@@ -221,7 +237,7 @@ function exportMemories({ outDir } = {}) {  const p = paths();
   }
 }
 
-export function run(argv = process.argv.slice(2)) {
+export async function run(argv = process.argv.slice(2)) {
   const { positional, flags } = parseArgs(argv);
   const command = flags.version && positional.length === 0 ? 'version' : (positional[0] ?? 'help');
   const json = flags.json === true;
@@ -259,7 +275,7 @@ export function run(argv = process.argv.slice(2)) {
     let text = positional.slice(1).join(' ').trim();
     if (!text && flags.file) text = fs.readFileSync(String(flags.file), 'utf8');
     if (!text) text = readStdin().trim();
-    if (!text) throw new Error('Нет текста. Пример: aks remember "предпочитаю Pest" --scope global');
+    if (!text) throw new Error('No text. Example: aks remember "I prefer Pest" --scope global');
     const scope = flags.scope ?? ((flags.project) ? 'project' : 'global');
     const memoryDb = openMemory({ p });
     try {
@@ -303,7 +319,7 @@ export function run(argv = process.argv.slice(2)) {
         includeProposed: flags['include-proposed'] === true,
         cwd,
       });
-      const tail = result.items.length ? `\n(${result.items.length} карточек, ~${result.tokens} токенов)` : '';
+      const tail = result.items.length ? `\n(${result.items.length} cards, ~${result.tokens} tokens)` : '';
       output(result, { json, text: `${result.text}${tail}` });
       return 0;
     } finally {
@@ -313,11 +329,11 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'get') {
     const id = parseId(positional[1]);
-    if (!id) throw new Error('Нужен ID вида m_12');
+    if (!id) throw new Error('Need ID like m_12');
     const memoryDb = openMemory({ readOnly: true, p });
     try {
       const memory = getMemory(memoryDb, id);
-      if (!memory) throw new Error(`Не найдено: ${positional[1]}`);
+      if (!memory) throw new Error(`Not found: ${positional[1]}`);
       output(memory, { json, text: formatMemory(memory, { full: true }) });
       return 0;
     } finally {
@@ -327,12 +343,12 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'forget') {
     const id = parseId(positional[1]);
-    if (!id) throw new Error('Нужен ID вида m_12');
+    if (!id) throw new Error('Need ID like m_12');
     const memoryDb = openMemory({ p });
     try {
       const memory = forgetMemory(memoryDb, id);
-      if (!memory) throw new Error(`Не найдено: ${positional[1]}`);
-      output({ id, status: memory.status }, { json, text: `m_${id} отправлена в архив (не удалена).` });
+      if (!memory) throw new Error(`Not found: ${positional[1]}`);
+      output({ id, status: memory.status }, { json, text: `m_${id} archived (not deleted).` });
       return 0;
     } finally {
       memoryDb.close();
@@ -341,11 +357,11 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'resolve') {
     const id = parseId(positional[1]);
-    if (!id) throw new Error('Нужен ID вида m_12');
+    if (!id) throw new Error('Need ID like m_12');
     const memoryDb = openMemory({ p });
     try {
       const memory = resolveMemory(memoryDb, id, { accept: flags.reject !== true });
-      output(memory, { json, text: `m_${id}: статус ${memory.status}` });
+      output(memory, { json, text: `m_${id}: status ${memory.status}` });
       return 0;
     } finally {
       memoryDb.close();
@@ -354,12 +370,12 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'feedback') {
     const id = parseId(positional[1]);
-    if (!id) throw new Error('Нужен ID вида m_12');
+    if (!id) throw new Error('Need ID like m_12');
     const helpful = flags.wrong !== true;
     const memoryDb = openMemory({ p });
     try {
       const memory = feedbackMemory(memoryDb, id, { helpful });
-      output(memory, { json, text: `m_${id}: conf ${Number(memory.confidence).toFixed(2)}, статус ${memory.status}` });
+      output(memory, { json, text: `m_${id}: conf ${Number(memory.confidence).toFixed(2)}, status ${memory.status}` });
       return 0;
     } finally {
       memoryDb.close();
@@ -392,7 +408,7 @@ export function run(argv = process.argv.slice(2)) {
     const historyDb = openHistory({ readOnly: true, p });
     try {
       const session = showSession(historyDb, positional[1]);
-      if (!session) throw new Error(`Сессия не найдена: ${positional[1]}`);
+      if (!session) throw new Error(`Session not found: ${positional[1]}`);
       const text = [
         `${session.session.agent} ${session.session.id} ${session.session.started_at ? new Date(session.session.started_at).toISOString() : ''}`,
         session.session.title ?? '',
@@ -416,7 +432,7 @@ export function run(argv = process.argv.slice(2)) {
       if (all || flags['claude-mem'] === true) result.claudeMem = ingestClaudeMem(historyDb, memoryDb, { file: flags['claude-mem-file'], limit: flags.limit ? Number(flags.limit) : 0, dryRun: flags['dry-run'] === true });
       output(result, {
         json,
-        text: Object.entries(result).map(([key, value]) => `${key}: ${value.skipped ? `пропущено (${value.reason})` : JSON.stringify(value)}`).join('\n'),
+        text: Object.entries(result).map(([key, value]) => `${key}: ${value.skipped ? `skipped (${value.reason})` : JSON.stringify(value)}`).join('\n'),
       });
       return 0;
     } finally {
@@ -427,13 +443,13 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'import') {
     const kind = positional[1] ?? 'markdown';
-    if (kind !== 'markdown') throw new Error(`Неизвестный формат: ${kind}`);
+    if (kind !== 'markdown') throw new Error(`Unknown format: ${kind}`);
     const files = positional.slice(2).length ? positional.slice(2) : defaultMarkdownFiles({ cwd });
     const memoryDb = openMemory({ p });
     try {
       const project = requireProjectId(memoryDb, flags.project);
       const result = importMarkdown(memoryDb, { files, projectId: project, dryRun: flags['dry-run'] === true });
-      output(result, { json, text: `Импортировано: ${result.imported} из ${result.total}, пропущено ${result.skipped}${result.dryRun ? ' (dry-run)' : ''}` });
+      output(result, { json, text: `Imported: ${result.imported} of ${result.total}, skipped ${result.skipped}${result.dryRun ? ' (dry-run)' : ''}` });
       return 0;
     } finally {
       memoryDb.close();
@@ -445,7 +461,7 @@ export function run(argv = process.argv.slice(2)) {
     const historyDb = openHistory({ p });
     try {
       const result = reflect(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, limit: flags.limit ? Number(flags.limit) : undefined });
-      output(result, { json, text: `Просмотрено ${result.processed}, создано кандидатов ${result.created}${result.dryRun ? ' (dry-run)' : ''}` });
+      output(result, { json, text: `Reviewed ${result.processed}, candidates created ${result.created}${result.dryRun ? ' (dry-run)' : ''}` });
       return 0;
     } finally {
       memoryDb.close();
@@ -458,7 +474,7 @@ export function run(argv = process.argv.slice(2)) {
     const historyDb = openHistory({ p });
     try {
       const result = maintain(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, vacuum: flags.vacuum === true });
-      output(result, { json, text: `Дедуп ${result.deduped}, decay ${result.decayed}, stale ${result.stale}, архив ${result.archived}${result.dryRun ? ' (dry-run)' : ''}` });
+      output(result, { json, text: `Dedup ${result.deduped}, decay ${result.decayed}, stale ${result.stale}, archived ${result.archived}${result.dryRun ? ' (dry-run)' : ''}` });
       return 0;
     } finally {
       memoryDb.close();
@@ -472,7 +488,7 @@ export function run(argv = process.argv.slice(2)) {
     try {
       if (action === 'list' || action === 'active' || action === 'draft') {
         const rows = action === 'list' ? listSkills(memoryDb) : memoryDb.prepare('SELECT * FROM skills WHERE status = ? ORDER BY name').all(action === 'draft' ? 'draft' : 'active');
-        output(rows, { json, text: rows.length ? rows.map(formatSkill).join('\n') : 'Скиллов нет.' });
+        output(rows, { json, text: rows.length ? rows.map(formatSkill).join('\n') : 'No skills.' });
         return 0;
       }
       if (action === 'search') {
@@ -484,7 +500,7 @@ export function run(argv = process.argv.slice(2)) {
           if (found.output) external = found.output.split('\n').filter(Boolean).slice(0, 20).map((line) => `[skills.sh] ${line.trim()}`);
         }
         const lines = [...local, ...external];
-        output({ local: searchSkills(query, { cwd }), external }, { json, text: lines.length ? lines.join('\n') : 'Ничего не найдено.' });
+        output({ local: searchSkills(query, { cwd }), external }, { json, text: lines.length ? lines.join('\n') : 'Nothing found.' });
         return 0;
       }
       if (action === 'sync') {
@@ -502,14 +518,14 @@ export function run(argv = process.argv.slice(2)) {
           report.linked = targets.flatMap((dir) => linkSkillsToAgents(memoryDb, p, [{ path: dir }], { dryRun: flags['dry-run'] === true }));
         }
         const lines = [];
-        if (report.installed.length) lines.push(`Установлено: ${report.installed.map((s) => s.name).join(', ')}`);
-        if (report.updated.length) lines.push(`Обновлено: ${report.updated.map((s) => s.name).join(', ')}`);
-        if (report.kept.length) lines.push(`Актуально: ${report.kept.length}`);
-        if (report.conflicts.length) lines.push(`Конфликты: ${report.conflicts.map((c) => `${c.name} (${c.reason})`).join(', ')}`);
-        if (report.skipped.length) lines.push(`Пропущено: ${report.skipped.map((s) => `${s.source}: ${s.reason}`).join(', ')}`);
-        if (report.errors.length) lines.push(`Ошибки: ${report.errors.join('; ')}`);
-        if (report.sources.some((s) => s.status === 'would-clone')) lines.push(`Будет загружено источников: ${report.sources.filter((s) => s.status === 'would-clone').length}`);
-        output(report, { json, text: lines.length ? lines.join('\n') : `Скиллы актуальны. Источники: ${report.sources.map((s) => s.name).join(', ')}` });
+        if (report.installed.length) lines.push(`Installed: ${report.installed.map((s) => s.name).join(', ')}`);
+        if (report.updated.length) lines.push(`Updated: ${report.updated.map((s) => s.name).join(', ')}`);
+        if (report.kept.length) lines.push(`Actual: ${report.kept.length}`);
+        if (report.conflicts.length) lines.push(`Conflicts: ${report.conflicts.map((c) => `${c.name} (${c.reason})`).join(', ')}`);
+        if (report.skipped.length) lines.push(`Skipped: ${report.skipped.map((s) => `${s.source}: ${s.reason}`).join(', ')}`);
+        if (report.errors.length) lines.push(`Errors: ${report.errors.join('; ')}`);
+        if (report.sources.some((s) => s.status === 'would-clone')) lines.push(`Sources to load: ${report.sources.filter((s) => s.status === 'would-clone').length}`);
+        output(report, { json, text: lines.length ? lines.join('\n') : `Skills are up to date. Sources: ${report.sources.map((s) => s.name).join(', ')}` });
         return report.ok ? 0 : 1;
       }
       if (action === 'sources') {
@@ -519,14 +535,14 @@ export function run(argv = process.argv.slice(2)) {
           const skills = source.skills?.length ? ` [${source.skills.join(', ')}]` : '';
           return `${source.name} (${source.origin}${lock})${skills || ''} — ${source.url ?? '(internal)'}`;
         });
-        output(report, { json, text: lines.length ? lines.join('\n') : 'Источники скиллов не настроены.' });
+        output(report, { json, text: lines.length ? lines.join('\n') : 'Skill sources are not configured.' });
         return 0;
       }
       if (action === 'learn') {
         let body = flags.body ?? '';
         if (!body && flags.file) body = fs.readFileSync(String(flags.file), 'utf8');
         if (!body) body = readStdin();
-        if (!body) throw new Error('Нужен текст скилла: --file <path> или stdin.');
+        if (!body) throw new Error('Need skill text: --file <path> or stdin.');
         const draft = flags.draft === undefined ? flags.active !== true : String(flags.draft) !== 'false';
         const result = learnSkill(memoryDb, p, {
           name: flags.name ?? positional.slice(2).join(' '),
@@ -538,8 +554,8 @@ export function run(argv = process.argv.slice(2)) {
         output(result, {
           json,
           text: result.errors.length
-            ? `Черновик не создан:\n- ${result.errors.join('\n- ')}`
-            : `Скилл ${result.name}: ${result.errors.length ? 'ошибка' : result.existed ? 'обновлён' : 'создан'} (${result.status})\n${result.path}`,
+            ? `Draft not created:\n- ${result.errors.join('\n- ')}`
+            : `Skill ${result.name}: ${result.errors.length ? 'error' : result.existed ? 'updated' : 'created'} (${result.status})\n${result.path}`,
         });
         return result.errors.length ? 1 : 0;
       }
@@ -553,21 +569,21 @@ export function run(argv = process.argv.slice(2)) {
           const targets = (config.agents ?? []).map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
           linkSkillsToAgents(memoryDb, p, targets.map((dir) => ({ path: dir })));
         }
-        output(moved, { json, text: `${name}: ${action === 'promote' ? 'активирован' : 'в архиве'}` });
+        output(moved, { json, text: `${name}: ${action === 'promote' ? 'activated' : 'archived'}` });
         return 0;
       }
       if (action === 'audit') {
         const target = positional[2];
         if (target) {
-          const file = fs.statSync(target).isDirectory() ? path.join(target, 'SKILL.md') : target;
+          const file = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? path.join(target, 'SKILL.md') : target;
           const report = auditSkill(file);
-          output(report, { json, text: report.errors.length ? `${file}:\n- ${report.errors.join('\n- ')}` : `${file}: ok (${report.files} файлов, скриптов ${report.scripts.length})` });
+          output(report, { json, text: report.errors.length ? `${file}:\n- ${report.errors.join('\n- ')}` : `${file}: ok (${report.files} files, scripts ${report.scripts.length})` });
           return report.errors.length ? 1 : 0;
         }
         const rows = listSkills(memoryDb);
         const reports = rows.filter((row) => fs.existsSync(row.path)).map((row) => ({ name: row.name, ...auditSkill(row.path) }));
         const bad = reports.filter((r) => r.errors?.length);
-        output(reports, { json, text: bad.length ? bad.map((r) => `${r.name}: ${r.errors.join('; ')}`).join('\n') : `Проверено ${reports.length}, проблем нет.` });
+        output(reports, { json, text: bad.length ? bad.map((r) => `${r.name}: ${r.errors.join('; ')}`).join('\n') : `Checked ${reports.length}, no problems.` });
         return bad.length ? 1 : 0;
       }
       if (action === 'curate') {
@@ -575,13 +591,13 @@ export function run(argv = process.argv.slice(2)) {
         try {
           const report = curateSkills(memoryDb, { dryRun: flags['dry-run'] === true });
           const maintenance = maintain(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, vacuum: false });
-          output({ ...report, maintain: maintenance }, { json, text: `Куратор: архив скиллов ${report.archived.length}, память ${JSON.stringify(report.archived.map((s) => s.name))}, обслуживание архив ${maintenance.archived}${report.dryRun ? ' (dry-run)' : ''}` });
+          output({ ...report, maintain: maintenance }, { json, text: `Curator: skills archived ${report.archived.length}, memory ${JSON.stringify(report.archived.map((s) => s.name))}, maintenance archived ${maintenance.archived}${report.dryRun ? ' (dry-run)' : ''}` });
           return 0;
         } finally {
           historyDb.close();
         }
       }
-      throw new Error(`Неизвестная команда skills: ${action}`);
+      throw new Error(`Unknown skills command: ${action}`);
     } finally {
       memoryDb.close();
     }
@@ -592,25 +608,46 @@ export function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     try {
       if (action === 'init') {
-        const result = projectInit(memoryDb, {
-          cwd,
-          name: flags.name,
-          code: flags.code,
-          force: flags.force === true,
-          dryRun: flags['dry-run'] === true,
-          upgrade: flags.upgrade === true,
-          skills: flags.skills === undefined ? null : flags.skills,
-        });
-        if (!result.dryRun) {
-          const synced = syncTasksFile(memoryDb, result.project);
-          if (synced.action !== 'kept') result.report.push({ file: synced.file, action: synced.action });
+        const memoryDb = openMemory({ p });
+        try {
+          const result = projectInit(memoryDb, {
+            cwd,
+            name: flags.name,
+            code: flags.code,
+            force: flags.force === true,
+            dryRun: flags['dry-run'] === true,
+            upgrade: flags.upgrade === true,
+            skills: flags.skills === undefined ? null : flags.skills,
+            migrateDocs: flags['migrate-docs'] === undefined ? 'ask' : flags['migrate-docs'],
+          });
+          if (result.migrateDocsRequired && !result.dryRun && process.stdout.isTTY) {
+            const answer = await askMigrateDocs(result.docs);
+            const second = projectInit(memoryDb, {
+              cwd,
+              name: flags.name,
+              code: flags.code,
+              force: flags.force === true,
+              dryRun: flags['dry-run'] === true,
+              upgrade: flags.upgrade === true,
+              skills: flags.skills === undefined ? null : flags.skills,
+              migrateDocs: answer,
+            });
+            output(second, { json, text: runProjectInitText(second) });
+            return second.ok ? 0 : 1;
+          }
+          if (!result.dryRun) {
+            const synced = syncTasksFile(memoryDb, result.project);
+            if (synced.action !== 'kept') result.report.push({ file: synced.file, action: synced.action });
+          }
+          output(result, { json, text: runProjectInitText(result) });
+          return result.ok ? 0 : 1;
+        } finally {
+          memoryDb.close();
         }
-        output(result, { json, text: runProjectInitText(result) });
-        return 0;
       }
       if (action === 'skills') {
         const sub = positional[2] ?? 'link';
-        if (sub !== 'link') throw new Error(`Неизвестная команда project skills: ${sub}. Доступно: link`);
+        if (sub !== 'link') throw new Error(`Unknown project skills command: ${sub}. Available: link`);
         const result = projectLinkSkills(memoryDb, {
           cwd,
           project: flags.project,
@@ -619,33 +656,33 @@ export function run(argv = process.argv.slice(2)) {
         });
         const linked = result.linked.filter((item) => item.action === 'linked').length;
         const conflicts = result.linked.filter((item) => item.action === 'conflict-skipped').length;
-        const lines = [`Проект ${result.project.code}: подключено ${linked}${conflicts ? `, конфликтов ${conflicts}` : ''}${result.dryRun ? ' (dry-run)' : ''}`];
-        if (result.missing.length) lines.push(`Нет в активных скиллах: ${result.missing.join(', ')}`);
+        const lines = [`Project ${result.project.code}: linked ${linked}${conflicts ? `, conflicts ${conflicts}` : ''}${result.dryRun ? ' (dry-run)' : ''}`];
+        if (result.missing.length) lines.push(`Not in active skills: ${result.missing.join(', ')}`);
         output(result, { json, text: lines.join('\n') });
         return result.missing.length ? 1 : 0;
       }
       if (action === 'list') {
         const rows = listProjects(memoryDb);
-        output(rows, { json, text: rows.length ? rows.map(formatProject).join('\n') : 'Проектов нет.' });
+        output(rows, { json, text: rows.length ? rows.map(formatProject).join('\n') : 'No projects.' });
         return 0;
       }
       if (action === 'current') {
         const project = currentProject(memoryDb, { cwd, create: false });
-        output(project, { json, text: project ? formatProject(project) : 'Текущий каталог не зарегистрирован: aks project init --code ABC' });
+        output(project, { json, text: project ? formatProject(project) : 'Current directory is not registered: aks project init --code ABC' });
         return 0;
       }
       if (action === 'info') {
         const project = flags.project ? projectById(memoryDb, flags.project) : currentProject(memoryDb, { cwd, create: false });
-        if (!project) throw new Error('Проект не найден.');
+        if (!project) throw new Error('Project not found.');
         const summary = projectSummary(memoryDb, project);
         const tasks = summary.tasks.total
           ? `${summary.tasks.total} (${Object.entries(summary.tasks.byStatus).map(([status, count]) => `${TASK_STATUSES[status] ?? status}:${count}`).join(', ')})`
           : '0';
-        const text = `${formatProject(summary)}\nПамять: ${JSON.stringify(summary.memory)}\nЗадачи: ${tasks}\nДомены: ${summary.domains.join(', ') || '—'}`;
+        const text = `${formatProject(summary)}\nMemory: ${JSON.stringify(summary.memory)}\nTasks: ${tasks}\nDomains: ${summary.domains.join(', ') || '—'}`;
         output(summary, { json, text });
         return 0;
       }
-      throw new Error(`Неизвестная команда project: ${action}`);
+      throw new Error(`Unknown project command: ${action}`);
     } finally {
       memoryDb.close();
     }
@@ -664,27 +701,27 @@ export function run(argv = process.argv.slice(2)) {
         const description = positional.slice(2).join(' ') || flags.description;
         const task = startTask(memoryDb, { project, description });
         const synced = sync();
-        output({ task, tasksFile: synced }, { json, text: `Создана задача ${task.id}: ${task.description} (${TASK_STATUSES[task.status]})${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        output({ task, tasksFile: synced }, { json, text: `Task created ${task.id}: ${task.description} (${TASK_STATUSES[task.status]})${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
       }
       if (action === 'list') {
         const rows = listTasks(memoryDb, project, { status: flags.status ?? null });
-        output(rows, { json, text: rows.length ? rows.map(formatTask).join('\n') : 'Задач нет.' });
+        output(rows, { json, text: rows.length ? rows.map(formatTask).join('\n') : 'No tasks.' });
         return 0;
       }
       if (action === 'show') {
         const task = getTask(memoryDb, project, positional[2]);
-        const lines = [formatTask(task), `Создана: ${new Date(task.created_at).toISOString()}`, `Обновлена: ${new Date(task.updated_at).toISOString()}`];
-        if (task.report_path) lines.push(`Отчёт: ${task.report_path}`);
+        const lines = [formatTask(task), `Created: ${new Date(task.created_at).toISOString()}`, `Updated: ${new Date(task.updated_at).toISOString()}`];
+        if (task.report_path) lines.push(`Report: ${task.report_path}`);
         if (task.quality_level) lines.push(`quality-level: ${task.quality_level}`);
-        if (task.score_breakdown) lines.push(`Критерии: ${task.score_breakdown}`);
+        if (task.score_breakdown) lines.push(`Criteria: ${task.score_breakdown}`);
         if (task.events.length) lines.push('', ...task.events.map((event) => `- ${event.action}${event.to_status ? ` → ${event.to_status}` : ''}${event.note ? ` (${event.note})` : ''}`));
         output(task, { json, text: lines.join('\n') });
         return 0;
       }
       if (action === 'status') {
         const status = positional[3];
-        if (!status) throw new Error(`Нужен статус: ${Object.keys(TASK_STATUSES).join(', ')}`);
+        if (!status) throw new Error(`Need status: ${Object.keys(TASK_STATUSES).join(', ')}`);
         const task = setTaskStatus(memoryDb, { project, taskId: positional[2], status, note: flags.note ?? null });
         const synced = sync();
         output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
@@ -693,20 +730,20 @@ export function run(argv = process.argv.slice(2)) {
       if (action === 'done') {
         let score = null;
         if (flags.score !== undefined) {
-          if (flags.score === true) throw new Error('Укажи оценку: --score 0..10');
+          if (flags.score === true) throw new Error('Specify score: --score 0..10');
           score = Number(flags.score);
         }
         const report = flags.report === undefined ? null : (flags.report === true ? true : String(flags.report));
         const task = completeTask(memoryDb, { project, taskId: positional[2], score, report, breakdown: flags.breakdown ?? null });
         const synced = sync();
-        const extra = task.score === null ? '' : `, оценка ${task.score}/10`;
+        const extra = task.score === null ? '' : `, score ${task.score}/10`;
         output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${extra}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
       }
       if (action === 'reopen') {
         const task = reopenTask(memoryDb, { project, taskId: positional[2], note: flags.note ?? null });
         const synced = sync();
-        output({ task, tasksFile: synced }, { json, text: `${task.id}: снова ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        output({ task, tasksFile: synced }, { json, text: `${task.id}: again ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
       }
       if (action === 'report') {
@@ -724,7 +761,7 @@ export function run(argv = process.argv.slice(2)) {
         output(result, { json, text: `${result.action}: ${result.file}` });
         return 0;
       }
-      throw new Error(`Неизвестная команда task: ${action}`);
+      throw new Error(`Unknown task command: ${action}`);
     } finally {
       memoryDb.close();
     }
@@ -743,7 +780,7 @@ export function run(argv = process.argv.slice(2)) {
       output(report, { json, text: report.map((r) => `${r.action}: ${r.file}`).join('\n') });
       return 0;
     }
-    throw new Error(`Неизвестная команда policy: ${action}`);
+    throw new Error(`Unknown policy command: ${action}`);
   }
 
   if (command === 'doctor') {
@@ -761,10 +798,10 @@ export function run(argv = process.argv.slice(2)) {
     output(result, {
       json,
       text: [
-        `Память: ${result.memory.total} (${result.memory.byScope.map((r) => `${r.scope}/${r.status}:${r.count}`).join(', ')})`,
-        `История: ${result.history.sessions} сессий, ${result.history.turns} реплик (${result.history.agents.map((a) => `${a.agent}:${a.count}`).join(', ') || '—'})`,
-        `Проекты: ${result.projects}; скиллы: ${result.skills.map((s) => `${s.status}:${s.count}`).join(', ') || '—'}`,
-        `Размер: память ${Math.round(result.sizes.memory / 1024)} КБ, история ${Math.round(result.sizes.history / 1024)} КБ`,
+        `Memory: ${result.memory.total} (${result.memory.byScope.map((r) => `${r.scope}/${r.status}:${r.count}`).join(', ')})`,
+        `History: ${result.history.sessions} sessions, ${result.history.turns} turns (${result.history.agents.map((a) => `${a.agent}:${a.count}`).join(', ') || '—'})`,
+        `Projects: ${result.projects}; skills: ${result.skills.map((s) => `${s.status}:${s.count}`).join(', ') || '—'}`,
+        `Size: memory ${Math.round(result.sizes.memory / 1024)} KB, history ${Math.round(result.sizes.history / 1024)} KB`,
       ].join('\n'),
     });
     return 0;
@@ -785,7 +822,7 @@ export function run(argv = process.argv.slice(2)) {
     }
     if (action === 'remove') {
       const removed = removeTimers(p, { dryRun: flags['dry-run'] === true });
-      output(removed, { json, text: removed.length ? removed.join('\n') : 'Таймеры не установлены.' });
+      output(removed, { json, text: removed.length ? removed.join('\n') : 'Timers are not installed.' });
       return 0;
     }
     const rows = timerStatus(p);
@@ -795,7 +832,7 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'export') {
     const result = exportMemories({ outDir: flags.out });
-    output(result, { json, text: `Экспортировано ${result.memories} в ${result.out}` });
+    output(result, { json, text: `Exported ${result.memories} to ${result.out}` });
     return 0;
   }
 
@@ -815,7 +852,7 @@ export function run(argv = process.argv.slice(2)) {
       });
       return report.passRate >= 0.9 ? 0 : 1;
     }
-    throw new Error(`Неизвестная команда eval: ${action}`);
+    throw new Error(`Unknown eval command: ${action}`);
   }
 
   if (command === 'selftest') {
@@ -826,7 +863,7 @@ export function run(argv = process.argv.slice(2)) {
 
   if (command === 'uninstall') {
     const purge = flags.purge === true;
-    if (purge && flags.yes !== true) throw new Error('Для удаления данных добавь --yes: aks uninstall --purge --yes');
+    if (purge && flags.yes !== true) throw new Error('To delete data add --yes: aks uninstall --purge --yes');
     const dryRun = flags['dry-run'] === true;
     const removed = [];
     removed.push(...removeTimers(p, { dryRun }));
@@ -847,18 +884,20 @@ export function run(argv = process.argv.slice(2)) {
       if (p.override) fs.rmSync(p.override, { recursive: true, force: true });
       else for (const dir of [p.configDir, p.dataDir, p.stateDir]) fs.rmSync(dir, { recursive: true, force: true });
     }
-    output({ removed, purged: purge, dryRun }, { json, text: `${dryRun ? 'Будет удалено' : 'Удалено'}: ${removed.length}${purge ? '; данные удалены' : '; данные сохранены (--purge для удаления)'}` });
+    const removedText = dryRun ? 'Will be removed' : 'Removed';
+    const purgeText = purge ? '; data deleted' : '; data kept (--purge to delete data)';
+    output({ removed, purged: purge, dryRun }, { json, text: `${removedText}: ${removed.length}${purgeText}` });
     return 0;
   }
 
-  throw new Error(`Неизвестная команда: ${command}. Смотри aks --help.`);
+  throw new Error(`Unknown command: ${command}. See aks --help.`);
 }
 
-export function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2)) {
   try {
-    return run(argv);
+    return await run(argv);
   } catch (error) {
-    process.stderr.write(`Ошибка: ${error.message}\n`);
+    process.stderr.write(`Error: ${error.message}\n`);
     return 1;
   }
 }
