@@ -11,17 +11,40 @@ A skill is a procedure ("how to do"). Memory is facts ("this is how it works in 
 ## Layout
 
 ```text
-AGENTS.md              # rules, stack, commands, code map and documentation
+AGENTS.md              # rules, stack, commands, code map and documentation (for people)
 .ai/
-  INDEX.md             # .ai/ map: `path.md — why read`
+  INDEX.md             # .ai/ map: `path.md — why read` (for people)
   glossary.md          # project terms
   quality.yml          # scoring criteria for complex tasks
-  TASKS.md             # AKS task mirror, for people only
+  TASKS.md             # AKS task mirror, generated, for people only
   HANDOFF/             # current long task: NOW.md — now, STATE.md — snapshot
-  Knowledge/           # verified project knowledge
-  Reports/             # reports for people: ABC-12.md
+  Knowledge/           # verified project knowledge (for people)
+  reports/             # reports for people on complex tasks: abc-12.md
 .agents/skills/        # links to project skills
 ```
+
+## File naming convention
+
+Index files are UPPER CASE; everything else is lower case:
+
+- `AGENTS.md` — agent rules (upper case)
+- `.ai/INDEX.md` — `.ai/` map (upper case)
+- `.ai/TASKS.md` — task mirror (upper case)
+- `.ai/quality.yml` — scoring criteria (lower case)
+- `.ai/glossary.md` — terms (lower case)
+- `reports/abc-12.md` — task report (lower case directory and file)
+- `Knowledge/stack.md` — stack draft (lower case)
+
+Index files are the only ones addressed to services/agents by name. All other files and directories are written with lowercase letters.
+
+## For people and for agents
+
+Files are split by audience:
+
+- **For people:** `AGENTS.md`, `.ai/INDEX.md`, `Knowledge/`, `reports/`. These are human-readable rules, knowledge maps, verified knowledge and task reports. A person can open any of them and see what was decided, what the stack is and what the agent delivered.
+- **For agents:** the AKS SQLite database (`aks.db`, `history.db`), addressed via `aks recall` / `aks history` / `aks task`. Agents do not read documentation files as working memory; they recall only what is needed, on demand.
+
+This separation lets people control the agent's work and keeps the agent from getting lost in human rules: what the person decided (rules, stack, reports) stays in files, and what the agent does (memory, tasks, history) stays in AKS.
 
 - `.ai/Memory` is no longer used: long task state is `.ai/HANDOFF`.
 - `Proposals/` does not exist. Hypothesis — `aks remember --status proposed` or discussion/report.
@@ -52,7 +75,7 @@ A complex task if at least one holds:
 
 For a complex task:
 
-1. `aks task report ABC-12` — create `Reports/ABC-12.md`.
+1. `aks task report ABC-12` — create `reports/abc-12.md`.
 2. Fill in three sections: why; what we did and how; result.
 3. Score per `.ai/quality.yml` (group sum 0–10, `pass`).
 4. `aks task done ABC-12 --score 7 --report`.
@@ -72,7 +95,7 @@ The person sets basic settings; the agent does the rest.
 
 Don't ask the person to run `aks ...`. The agent calls the CLI itself; the person answers only what cannot be determined from the project: code, goal and boundaries, choice between equivalent skills, access.
 
-**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `HANDOFF/`, `Knowledge/`, `Reports/` exist; skill links live; project facts in project scope, not global.
+**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `HANDOFF/`, `Knowledge/`, `reports/` exist; skill links live; project facts in project scope, not global.
 
 ## Source priority
 
@@ -91,15 +114,15 @@ On conflict between same-named project and global skill, the project skill wins.
 2. `.ai/TASKS.md` — current tasks; for details `aks task show <ID>`.
 3. `.ai/HANDOFF/` — only for the current long task: `NOW.md`, `STATE.md`.
 4. `Knowledge/` — only needed files per `.ai/INDEX.md`.
-5. `Reports/` — only on person's request or for context of a similar task.
+5. `reports/` — only on person's request or for context of a similar task.
 6. Past decisions — `aks recall "<question>" --brief`, not rereading all documentation.
 
 ## Writing protocol
 
-- Rules are changed by the person; the agent writes `Knowledge/`, `Reports/` and AKS memory.
+- Rules are changed by the person; the agent writes `Knowledge/`, `reports/` and AKS memory.
 - To memory — only verified facts; guess — `--status proposed --confidence 0.4`.
 - Stack, team or structure changed — update `AGENTS.md` in the same change.
-- Don't silently rewrite rules; don't lose decision history (Reports, AKS versions).
+- Don't silently rewrite rules; don't lose decision history (reports, AKS versions).
 - Don't write secrets and tokens to files or memory.
 
 ## Budgets

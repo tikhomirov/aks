@@ -6,7 +6,7 @@
 | `HANDOFF/` | Current long task only: `NOW.md` — now, `STATE.md` — snapshot |
 | `quality.yml` | Criteria for scoring complex tasks |
 | `Knowledge/` | Verified project knowledge |
-| `Reports/` | Reports for people on complex tasks: `ABC-12.md` |
+| `reports/` | Reports for people on complex tasks: `abc-12.md` |
 | `glossary.md` | Project terms and abbreviations |
 
 Procedures are stored in skills, not in `Knowledge/`.

@@ -18,7 +18,7 @@
 - Project code: `{{code}}`
 - A task gets ID `{{code}}-N`; the number is issued by AKS and never reused.
 - Start a new task with `aks task start "short description"`, close it with `aks task done <ID>`.
-- Close a complex task with a report: `aks task report <ID>`, then `aks task done <ID> --score N --report`.
+- Close a complex task with a report: `aks task report <ID>`, then `aks task done <ID> --score N --report`. Report file: `reports/<ID>.md`.
 - Status changes only through AKS; `.ai/TASKS.md` is not edited manually.
 - Do not silently rewrite rules.
 

@@ -2,20 +2,55 @@
 
 # AKS — Agent Knowledge System
 
-Local memory, dialog history, search and skill management for AI agents (OpenCode, Claude Code, Codex, Pi and others). Runs on SQLite, no mandatory network or external LLM.
+AKS (Agent Knowledge System) is a local layer over SQLite that gives AI agents short rules, on-demand memory, dialog-history search and skill management. It runs locally, needs no network or external LLM for basic operation, and works with OpenCode, Claude Code, Codex, Pi and other agents.
 
-> Simple and reliable like AKS — the folding Kalashnikov automatic.
+## Why AKS exists
 
-## What it does
+Agents working on long projects face the same problems every time:
 
-- **On-demand memory**: bootstrap ≤ 500 tokens, `aks recall` ≤ 600 tokens on 5 cards, history ≤ 800 tokens and only on request.
-- **Accuracy control**: keys, versions, `superseded` instead of deletion, source/date/confidence, statuses `proposed/disputed/stale/archived`, task TTL, quotas and secret redaction.
-- **Project isolation**: scopes `global`, `domain`, `project`, `task`, `agent`; project facts are not mixed.
-- **Projects and tasks**: code `ABC`, tasks `ABC-N` with statuses, `.ai/TASKS.md` as AKS mirror, reports and scoring per `.ai/quality.yml`.
-- **History**: separate `history.db` with FTS5; OpenCode and claude-mem import (claude-mem is disabled after import and remains an archive).
-- **Skills**: internal system skills (`memory-protocol`, `ai-docs-setup`) and external sources from git repositories with pinned commit; drafts, audit, curator and active skill limit.
-- **Background**: systemd user timers (cron fallback) for capture, reflect, maintain, curator, backup, doctor.
-- **MCP (optional)**: `memory_recall`, `memory_get`, `history_search`, `memory_remember`.
+- **Context is lost between sessions.** Decisions, preferences and project facts disappear when the conversation ends.
+- **Memory is mixed with history.** Everything is loaded into every prompt, making it slow and noisy.
+- **Facts from different projects get mixed.** There is no isolation, so one project's rules leak into another.
+- **There is no task score.** You cannot tell whether the agent actually solved the task or just looked busy.
+- **People and agents use the same files.** It is hard to see what the human decided and what the agent did.
+
+AKS solves this by separating **working memory** (for the agent, on demand) from **documentation** (for people and agents, in files), keeping per-project isolation, and scoring every complex task the agent completes.
+
+## What AKS does
+
+### Memory system — memory
+On-demand, scoped memory in a local SQLite database. A short bootstrap (≤ 500 tokens) is always loaded; the rest is recalled only when requested (`aks recall`, `aks history`). Scopes: `global`, `domain`, `project`, `task`, `agent`. One fact — one key, with source, date and confidence. Secrets are redacted on write.
+
+### Task system — tasks (like Jira, but simple)
+Tasks get IDs `ABC-N`; numbers only grow and are never reused. Statuses: `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`.
+
+### Skill management — skills
+Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. The curator only touches unlocked agent skills. Only project-relevant skills are linked into a project.
+
+### Knowledge base — knowledge
+Documentation split by audience: files for people (`AGENTS.md`, `.ai/INDEX.md`, `Knowledge/`, `reports/`) and working memory for agents (the AKS database). This lets people control what agents do and keeps agents from getting lost in human rules.
+
+## How an agent works with AKS
+
+```text
+Person asks
+    ↓
+Agent reads AGENTS.md + .ai/TASKS.md + .ai/HANDOFF/ (current long task)
+    ↓
+Agent recalls facts: aks recall "<question>" --brief
+    ↓
+Agent starts a task: aks task start "description"  →  ABC-N
+    ↓
+Agent works, writes verified facts to AKS memory
+    ↓
+Complex task: agent writes reports/ABC-N.md (why / what / result)
+    ↓
+Agent scores: aks task done ABC-N --score 7 --report
+    ↓
+Result: the person sees the report and the score; the project keeps isolated knowledge
+```
+
+The result is an agent that does not lose context, does not mix projects, can be evaluated by score, and whose work is visible to people in separate, human-readable files.
 
 ## Installation
 
@@ -74,7 +109,7 @@ Then, on every work session:
 aks recall "<question>" --brief          # what did we decide?
 aks task start "short description"       # begin work, ID is EXS-N
 aks task done EXS-N                      # close simple task
-aks task report EXS-2                    # Reports/EXS-2.md (complex task)
+aks task report EXS-2                    # reports/EXS-2.md (complex task)
 aks task done EXS-2 --score 7 --report   # close complex task with score
 aks doctor                               # project health check
 ```
@@ -106,6 +141,13 @@ One candidate is linked automatically during `aks project init`. When choosing b
 
 Drafts are not visible to agents. They are activated manually after review. The curator touches only skills with `origin: agent` and `locked = 0`.
 
+### Built-in skills
+
+- `ai-docs-setup` — project memory and tasks: layout, `AGENTS.md`, `.ai/`, scoring, project code, reading/writing protocols.
+- `memory-protocol` — agent memory: recall/remember rules, where to write facts, tasks, agent duties, markdown level.
+- `task-protocol` — project tasks: start, track, close, score and report tasks.
+- `skills-protocol` — work with skills themselves: sync from sources, link to projects, draft, audit, curate, archive.
+
 ## Documentation
 
 - [docs/aks.md](docs/aks.md) — full guide: commands, context levels, background, claude-mem, security.
@@ -113,27 +155,18 @@ Drafts are not visible to agents. They are activated manually after review. The 
 
 ## Advantages and comparison
 
-| | AKS | Long-term chat memory | Vector memory / RAG | Full contract engines |
-|---|---|---|---|---|
-| Setup | Zero-config, local SQLite | Requires external service | Embeddings + DB | Heavy, complex |
-| Network | Not required | Required | Often required | Optional |
-| Project isolation | Built-in scopes | Weak | Manual | Built-in |
-| Tasks + scoring | `ABC-N`, `quality.yml` | No | No | Yes, but heavy |
-| Skills | Drafts → active, pinned commit | No | No | Yes |
-| History | Separate FTS5 DB | Mixed with memory | Semantic only | Yes |
-| Secrets | Redaction on input | No | No | Partial |
+| | AKS | Chat memory | Vector memory / RAG | Contract engines | Cloud memory |
+|---|---|---|---|---|---|
+| Setup | Zero-config, local SQLite | External service | Embeddings + DB | Heavy, complex | Third-party account |
+| Network | Not required | Required | Often required | Optional | Required |
+| Project isolation | Built-in scopes | Weak | Manual | Built-in | Per-account |
+| Tasks + scoring | `ABC-N`, `quality.yml` | No | No | Yes, heavy | No |
+| Skills | Drafts → active, pinned commit | No | No | Yes | No |
+| History | Separate FTS5 DB | Mixed with memory | Semantic only | Yes | Vendor-locked |
+| Secrets | Redaction on input | No | No | Partial | Vendor |
+| Replaces | — | built-in chat memory | Pinecone / Weaviate | hlv contract engine | Mem0 / cloud memory |
 
-## File naming convention
-
-Index files are UPPER CASE, everything else is lower case:
-
-- `AGENTS.md` — agent rules (upper case)
-- `.ai/INDEX.md` — `.ai/` map (upper case)
-- `.ai/TASKS.md` — task mirror (upper case)
-- `.ai/quality.yml` — scoring criteria (lower case)
-- `.ai/glossary.md` — terms (lower case)
-- `Knowledge/stack.md`, `HANDOFF/NOW.md`, `STATE.md` (lower case)
-- `Reports/ABC-12.md` (lower case directory, task-ID file)
+AKS can replace cloud memory services (for example Mem0 or similar), simple vector RAG setups, and heavy contract engines — while keeping data local and under your control.
 
 ## Development
 

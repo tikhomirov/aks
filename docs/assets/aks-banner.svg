@@ -17,7 +17,7 @@
     <path d="M 0 100 L 40 130 L 80 100 L 120 130 L 160 100" stroke="#22d3ee" stroke-width="14" fill="none" stroke-linecap="round" opacity="0.35"/>
   </g>
   <text x="90" y="300" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800" fill="#ffffff" letter-spacing="-0.5">AKS — Agent Knowledge System</text>
-  <text x="90" y="365" font-family="ui-monospace, SFMono-Regular, monospace" font-size="22" fill="#94a3b8">Local memory · Tasks · Skills · SQLite</text>
+  <text x="90" y="365" font-family="ui-monospace, SFMono-Regular, monospace" font-size="22" fill="#94a3b8">Memory · Tasks · Skills · Knowledge</text>
   <text x="90" y="435" font-family="system-ui, -apple-system, sans-serif" font-size="24" fill="#cbd5e1">Simple and reliable like the folding Kalashnikov automatic.</text>
   <rect x="90" y="475" width="420" height="1" stroke="#334155" fill="none"/>
   <text x="90" y="515" font-family="ui-monospace, SFMono-Regular, monospace" font-size="18" fill="#94a3b8">tikhomirov/aks · Node 22+ · MIT</text>
