@@ -17,8 +17,8 @@ AGENTS.md              # rules, stack, commands, code map and documentation (for
   glossary.md          # project terms
   quality.yml          # scoring criteria for complex tasks
   TASKS.md             # AKS task mirror, generated, for people only
-  HANDOFF/             # current long task: NOW.md — now, STATE.md — snapshot
-  Knowledge/           # verified project knowledge (for people)
+  handoff/             # current long task: NOW.md — now, STATE.md — snapshot
+  knowledge/           # verified project knowledge (for people)
   reports/             # reports for people on complex tasks: abc-12.md
 .agents/skills/        # links to project skills
 ```
@@ -33,7 +33,7 @@ Index files are UPPER CASE; everything else is lower case:
 - `.ai/quality.yml` — scoring criteria (lower case)
 - `.ai/glossary.md` — terms (lower case)
 - `reports/abc-12.md` — task report (lower case directory and file)
-- `Knowledge/stack.md` — stack draft (lower case)
+- `knowledge/stack.md` — stack draft (lower case)
 
 Index files are the only ones addressed to services/agents by name. All other files and directories are written with lowercase letters.
 
@@ -41,12 +41,12 @@ Index files are the only ones addressed to services/agents by name. All other fi
 
 Files are split by audience:
 
-- **For people:** `AGENTS.md`, `.ai/INDEX.md`, `Knowledge/`, `reports/`. These are human-readable rules, knowledge maps, verified knowledge and task reports. A person can open any of them and see what was decided, what the stack is and what the agent delivered.
+- **For people:** `AGENTS.md`, `.ai/INDEX.md`, `knowledge/`, `reports/`. These are human-readable rules, knowledge maps, verified knowledge and task reports. A person can open any of them and see what was decided, what the stack is and what the agent delivered.
 - **For agents:** the AKS SQLite database (`aks.db`, `history.db`), addressed via `aks recall` / `aks history` / `aks task`. Agents do not read documentation files as working memory; they recall only what is needed, on demand.
 
 This separation lets people control the agent's work and keeps the agent from getting lost in human rules: what the person decided (rules, stack, reports) stays in files, and what the agent does (memory, tasks, history) stays in AKS.
 
-- `.ai/Memory` is no longer used: long task state is `.ai/HANDOFF`.
+- `.ai/Memory` is no longer used: long task state is `.ai/handoff`.
 - `Proposals/` does not exist. Hypothesis — `aks remember --status proposed` or discussion/report.
 - `.project-id` does not exist. Project identity is code `ABC` and internal `p_...` in AKS.
 
@@ -68,7 +68,7 @@ This separation lets people control the agent's work and keeps the agent from ge
 
 A complex task if at least one holds:
 
-- `.ai/HANDOFF/` or a separate git-worktree is used;
+- `.ai/handoff/` or a separate git-worktree is used;
 - architecture, contract, integration or data schema changes;
 - changes risky for production;
 - the person explicitly asked for a report.
@@ -88,21 +88,21 @@ The person sets basic settings; the agent does the rest.
 
 1. Run `aks project init --code ABC` from the project root.
 2. Read the result: stack, versions, tools, problems, concepts, skill candidates.
-3. Verify detection against live configs and README; add to `AGENTS.md` and `Knowledge/stack.md`, remove incorrect items.
-4. Fill in `glossary.md`, `Knowledge/`, run and check commands.
+3. Verify detection against live configs and README; add to `AGENTS.md` and `knowledge/stack.md`, remove incorrect items.
+4. Fill in `glossary.md`, `knowledge/`, run and check commands.
 5. Skills: one candidate — already linked; when choosing between equivalent ones — ask the person one question with a recommendation and run `aks project skills link <name>`.
 6. Check `aks doctor --project`.
 
 Don't ask the person to run `aks ...`. The agent calls the CLI itself; the person answers only what cannot be determined from the project: code, goal and boundaries, choice between equivalent skills, access.
 
-**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `HANDOFF/`, `Knowledge/`, `reports/` exist; skill links live; project facts in project scope, not global.
+**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `handoff/`, `knowledge/`, `reports/` exist; skill links live; project facts in project scope, not global.
 
 ## Source priority
 
 1. Live instruction from the person in the current chat.
 2. Project `AGENTS.md` (and `.ai/project-rules.md` if present).
 3. Tasks and AKS memory (`aks recall`, `aks task show`).
-4. `Knowledge/` per `.ai/INDEX.md`.
+4. `knowledge/` per `.ai/INDEX.md`.
 5. Global skills and domain/global memory.
 6. Agent defaults.
 
@@ -112,14 +112,14 @@ On conflict between same-named project and global skill, the project skill wins.
 
 1. `AGENTS.md` — in full.
 2. `.ai/TASKS.md` — current tasks; for details `aks task show <ID>`.
-3. `.ai/HANDOFF/` — only for the current long task: `NOW.md`, `STATE.md`.
-4. `Knowledge/` — only needed files per `.ai/INDEX.md`.
+3. `.ai/handoff/` — only for the current long task: `NOW.md`, `STATE.md`.
+4. `knowledge/` — only needed files per `.ai/INDEX.md`.
 5. `reports/` — only on person's request or for context of a similar task.
 6. Past decisions — `aks recall "<question>" --brief`, not rereading all documentation.
 
 ## Writing protocol
 
-- Rules are changed by the person; the agent writes `Knowledge/`, `reports/` and AKS memory.
+- Rules are changed by the person; the agent writes `knowledge/`, `reports/` and AKS memory.
 - To memory — only verified facts; guess — `--status proposed --confidence 0.4`.
 - Stack, team or structure changed — update `AGENTS.md` in the same change.
 - Don't silently rewrite rules; don't lose decision history (reports, AKS versions).
@@ -131,7 +131,7 @@ On conflict between same-named project and global skill, the project skill wins.
 |------|-------|
 | `AGENTS.md` | up to ~100 lines |
 | `.ai/project-rules.md` | only additions to AGENTS, not a copy |
-| `HANDOFF/NOW.md`, `STATE.md` | short, with date |
+| `handoff/NOW.md`, `STATE.md` | short, with date |
 | `TASKS.md` | generated, not edited |
 
 On conflict between `AGENTS.md` and `project-rules.md`, `AGENTS.md` wins.

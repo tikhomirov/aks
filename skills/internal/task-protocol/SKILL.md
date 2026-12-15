@@ -52,7 +52,7 @@ A simple task is closed without a report and without a score.
 
 A task is complex if at least one holds:
 
-- `.ai/HANDOFF/` or a separate git-worktree is used;
+- `.ai/handoff/` or a separate git-worktree is used;
 - architecture, contract, integration or data schema changes;
 - changes risky for production;
 - the person explicitly asked for a report.
@@ -96,7 +96,7 @@ AKS does not only store what the agent did — it also scores it. The score lets
 
 - Close every task you start; do not leave `in_progress` tasks behind.
 - Record task state in AKS via `aks task ...`, not in chat history.
-- For a long task keep `.ai/HANDOFF/NOW.md` and `.ai/HANDOFF/STATE.md` up to date.
+- For a long task keep `.ai/handoff/NOW.md` and `.ai/handoff/STATE.md` up to date.
 - Write only verified facts to AKS memory while working on a task.
 
 ## Working memory vs task files

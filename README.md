@@ -28,14 +28,14 @@ Tasks get IDs `ABC-N`; numbers only grow and are never reused. Statuses: `in_pro
 Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. The curator only touches unlocked agent skills. Only project-relevant skills are linked into a project.
 
 ### Knowledge base — knowledge
-Documentation split by audience: files for people (`AGENTS.md`, `.ai/INDEX.md`, `Knowledge/`, `reports/`) and working memory for agents (the AKS database). This lets people control what agents do and keeps agents from getting lost in human rules.
+Documentation split by audience: files for people (`AGENTS.md`, `.ai/INDEX.md`, `knowledge/`, `reports/`) and working memory for agents (the AKS database). This lets people control what agents do and keeps agents from getting lost in human rules.
 
 ## How an agent works with AKS
 
 ```text
 Person asks
     ↓
-Agent reads AGENTS.md + .ai/TASKS.md + .ai/HANDOFF/ (current long task)
+Agent reads AGENTS.md + .ai/TASKS.md + .ai/handoff/ (current long task)
     ↓
 Agent recalls facts: aks recall "<question>" --brief
     ↓
@@ -97,7 +97,7 @@ aks task done NEW-1                      # simple task, no report
 
 ```bash
 cd /path/to/existing-system
-aks project init --code EXS --upgrade    # migrates .ai/Memory → .ai/HANDOFF, removes .project-id
+aks project init --code EXS --upgrade    # migrates .ai/Memory → .ai/handoff, removes .project-id
 # migrate old docs if you want:
 # aks project init --code EXS --migrate-docs full|partial|none
 aks task start "Adopt AKS on the legacy codebase"

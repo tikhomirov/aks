@@ -121,12 +121,12 @@ aks doctor --project
 - project code is required: exactly three uppercase Latin letters, unique in AKS;
 - stack, versions, package managers, tests, linters, static analysis, CI, Docker are detected;
 - modules, entry points, integrations, problems and concepts are detected;
-- `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,HANDOFF/,Knowledge/,reports/}` are created;
-- `Knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
+- `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,handoff/,knowledge/,reports/}` are created;
+- `knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
 - `.project-id` is not created; code is duplicated in `AGENTS.md` as `Project code: ABC`;
 - a suitable skill is linked automatically; when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and calls `aks project skills link <name>`.
 
-`--upgrade` carefully migrates old projects: `.ai/Memory` → `.ai/HANDOFF`, empty `Proposals` is removed, non-empty is saved to `~/.local/share/aks/backups/`, `.project-id` is removed with a backup. Without `--upgrade` old folders are not touched.
+`--upgrade` carefully migrates old projects: `.ai/Memory` → `.ai/handoff`, empty `Proposals` is removed, non-empty is saved to `~/.local/share/aks/backups/`, `.project-id` is removed with a backup. Without `--upgrade` old folders are not touched.
 
 ### Tasks
 
@@ -148,7 +148,7 @@ aks task sync                                  # rebuild .ai/TASKS.md
 - `done`, `not done`, `cancelled` are final; return to work only via `aks task reopen`.
 - `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
-A complex task is one that uses `.ai/HANDOFF/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
+A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
 
 Scoring is per `.ai/quality.yml`: `quality_level` (criteria version), group sum 0–10, `pass: 5`. `score < 5` → `not done`, otherwise `done`. Score is accepted only together with a report; a simple task is closed without a report and score.
 
