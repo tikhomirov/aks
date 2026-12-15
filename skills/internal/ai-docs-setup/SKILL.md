@@ -17,7 +17,7 @@ AGENTS.md              # rules, stack, commands, code map and documentation (for
   glossary.md          # project terms
   quality.yml          # scoring criteria for complex tasks
   TASKS.md             # AKS task mirror, generated, for people only
-  handoff/             # current long task: NOW.md — now, STATE.md — snapshot
+  handoff/             # current long task: now.md — now, state.md — snapshot
   knowledge/           # verified project knowledge (for people)
   reports/             # reports for people on complex tasks: abc-12.md
 .agents/skills/        # links to project skills
@@ -112,7 +112,7 @@ On conflict between same-named project and global skill, the project skill wins.
 
 1. `AGENTS.md` — in full.
 2. `.ai/TASKS.md` — current tasks; for details `aks task show <ID>`.
-3. `.ai/handoff/` — only for the current long task: `NOW.md`, `STATE.md`.
+3. `.ai/handoff/` — only for the current long task: `now.md`, `state.md`.
 4. `knowledge/` — only needed files per `.ai/INDEX.md`.
 5. `reports/` — only on person's request or for context of a similar task.
 6. Past decisions — `aks recall "<question>" --brief`, not rereading all documentation.
@@ -131,7 +131,7 @@ On conflict between same-named project and global skill, the project skill wins.
 |------|-------|
 | `AGENTS.md` | up to ~100 lines |
 | `.ai/project-rules.md` | only additions to AGENTS, not a copy |
-| `handoff/NOW.md`, `STATE.md` | short, with date |
+| `handoff/now.md`, `state.md` | short, with date |
 | `TASKS.md` | generated, not edited |
 
 On conflict between `AGENTS.md` and `project-rules.md`, `AGENTS.md` wins.

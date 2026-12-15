@@ -15,8 +15,8 @@ AGENTS.md
   quality.yml        # критерии оценки сложных задач
   TASKS.md          # зеркало задач из AKS, только для людей
   handoff/
-    NOW.md          # текущая длинная задача
-    STATE.md        # снимок состояния
+    now.md          # текущая длинная задача
+    state.md        # снимок состояния
   knowledge/        # подтверждённые знания проекта
   reports/          # отчёты для людей: abc-12.md
 .agents/skills/     # ссылки на скиллы
@@ -199,7 +199,7 @@ aks task sync
 - `score < 5` → `not_done`, `>= 5` → `done`; оценка только с отчётом.
 - `TASKS.md` содержит три колонки и русские статусы.
 - Детекция Laravel/Node/Python на фикстурах; выбор скиллов.
-- `.ai/handoff/NOW.md` импортируется как `scope: task`, `reports/` — нет.
+- `.ai/handoff/now.md` импортируется как `scope: task`, `reports/` — нет.
 - `--upgrade` переносит `Memory` → `handoff` с резервной копией.
 
 ## 7. Вне рамок

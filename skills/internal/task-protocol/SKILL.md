@@ -96,7 +96,7 @@ AKS does not only store what the agent did — it also scores it. The score lets
 
 - Close every task you start; do not leave `in_progress` tasks behind.
 - Record task state in AKS via `aks task ...`, not in chat history.
-- For a long task keep `.ai/handoff/NOW.md` and `.ai/handoff/STATE.md` up to date.
+- For a long task keep `.ai/handoff/now.md` and `.ai/handoff/state.md` up to date.
 - Write only verified facts to AKS memory while working on a task.
 
 ## Working memory vs task files
