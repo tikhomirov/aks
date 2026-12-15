@@ -194,6 +194,7 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     assert.match(mirror, /\| ID \| Description \| Status \|/);
     assert.match(mirror, /in progress/);
     assert.match(mirror, /ABC-3/);
+    assert.match(mirror, /\|---\|---\|---\|\n\| ABC-1 \|/, 'table rows must directly follow the header (no blank line)');
 
     s.json(['task', 'status', 'ABC-1', 'blocked']);
     mirror = fs.readFileSync(tasksFile, 'utf8');

@@ -254,7 +254,6 @@ function emptyTasks(project) {
     '',
     '| ID | Description | Status |',
     '|---|---|---|',
-    '',
   ].join('\n');
 }
 

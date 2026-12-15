@@ -242,7 +242,6 @@ export function renderTasks(project, tasks) {
     '',
     '| ID | Description | Status |',
     '|---|---|---|',
-    '',
   ];
   for (const task of tasks) {
     const description = String(task.description).replace(/\|/g, '\\|');
