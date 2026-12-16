@@ -54,6 +54,8 @@ function migrate(db) {
     ['projects', 'code', 'TEXT'],
     ['memories', 'success_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'failure_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['memories', 'task_id', 'TEXT'],
+    ['memories', 'agent_id', 'TEXT'],
   ];
   for (const [table, column, definition] of columns) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -66,16 +68,16 @@ function migrate(db) {
 }
 
 function open(file, schema, { readOnly = false } = {}) {
-  // WAL databases can't be reliably opened readOnly: FTS search needs -shm.
-  // So open normally, but for readOnly enable query_only and still apply the
-  // idempotent schema so an empty database doesn't fail on missing tables.
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file, { readOnly });
+  if (readOnly) {
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;');
+    return db;
+  }
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(fs.readFileSync(schema, 'utf8'));
   migrate(db);
-  if (readOnly) db.exec('PRAGMA query_only = ON;');
   return db;
 }
 

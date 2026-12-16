@@ -44,16 +44,18 @@ function addEvent(db, memoryId, action, actor, note = null) {
     .run(memoryId, action, actor, note, now());
 }
 
-function findExisting(db, { scope, projectId, domain, key }) {
+function findExisting(db, { scope, projectId, domain, key, taskId, agentId }) {
   return db.prepare(`
     SELECT * FROM memories
     WHERE scope = ?
       AND COALESCE(project_id, '') = COALESCE(?, '')
       AND COALESCE(domain, '') = COALESCE(?, '')
       AND key = ?
+      AND COALESCE(task_id, '') = COALESCE(?, '')
+      AND COALESCE(agent_id, '') = COALESCE(?, '')
       AND status IN ('active', 'proposed', 'disputed')
     ORDER BY id DESC LIMIT 1
-  `).get(scope, projectId, domain, key);
+  `).get(scope, projectId, domain, key, taskId, agentId);
 }
 
 export function remember(db, input = {}) {
@@ -63,7 +65,7 @@ export function remember(db, input = {}) {
   if (!TYPES.includes(type)) throw new Error(`Unknown type: ${type}`);
 
   let project = null;
-  if (scope === 'project' || scope === 'task') {
+  if (scope === 'project' || scope === 'task' || (scope === 'agent' && input.project)) {
     project = input.project ? projectById(db, input.project) : currentProject(db, { cwd: input.cwd });
     if (!project) throw new Error('No project detected. Run inside a project or pass --project.');
   }
@@ -86,9 +88,34 @@ export function remember(db, input = {}) {
   const sourceRef = input.sourceRef || input['source-ref'] || null;
   const timestamp = now();
   const expiresAt = expiry(input.expires);
+  const taskId = scope === 'task' ? input.taskId ?? null : null;
+  const agentId = scope === 'agent' ? input.agentId ?? null : null;
+  const requestHash = hashText(JSON.stringify({
+    scope, projectId: project?.id ?? null, domain, type, key, title, body, confidence,
+    status, source, sourceRef, expiresAt, taskId, agentId, replace: !!input.replace,
+    expectedRevision: input.expectedRevision ?? null, metadata: input.metadata ?? null,
+  }));
 
   return transaction(db, () => {
-    const existing = findExisting(db, { scope, projectId: project?.id ?? null, domain, key });
+    if (input.operationId) {
+      const previous = db.prepare('SELECT * FROM memory_operations WHERE id = ?').get(input.operationId);
+      if (previous) {
+        if (previous.request_hash !== requestHash) throw new Error('Operation ID already used with a different request');
+        return JSON.parse(previous.result);
+      }
+    }
+    const finish = (result) => {
+      const plain = { ...result, memory: { ...result.memory } };
+      if (input.operationId) {
+        db.prepare('INSERT INTO memory_operations(id, request_hash, result, created_at) VALUES(?,?,?,?)')
+          .run(input.operationId, requestHash, JSON.stringify(plain), timestamp);
+      }
+      return plain;
+    };
+    const existing = findExisting(db, { scope, projectId: project?.id ?? null, domain, key, taskId, agentId });
+    if (input.expectedRevision !== undefined && existing?.revision !== input.expectedRevision) {
+      throw new Error('Revision conflict: read the current record before replacing');
+    }
 
     if (existing && existing.hash === hash) {
       db.prepare(`
@@ -96,7 +123,7 @@ export function remember(db, input = {}) {
         WHERE id = ?
       `).run(timestamp, timestamp, confidence, existing.id);
       addEvent(db, existing.id, 'reinforced', input.actor || 'cli');
-      return { action: 'reinforced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id) };
+      return finish({ action: 'reinforced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id) });
     }
 
     if (existing && input.replace) {
@@ -108,14 +135,14 @@ export function remember(db, input = {}) {
         WHERE id = ?
       `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(input.metadata) : existing.metadata, existing.id);
       addEvent(db, existing.id, 'replaced', input.actor || 'cli', input.note ?? null);
-      return { action: 'replaced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id), replaced: existing.id };
+      return finish({ action: 'replaced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id), replaced: existing.id });
     }
 
     const insertStatus = existing ? 'proposed' : status;
     const result = db.prepare(`
       INSERT INTO memories(scope, project_id, domain, type, key, title, body, status, confidence, evidence_count,
-        source, source_ref, created_at, updated_at, verified_at, expires_at, supersedes_id, hash, metadata)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        source, source_ref, created_at, updated_at, verified_at, expires_at, supersedes_id, hash, metadata, task_id, agent_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(
       scope,
       project?.id ?? null,
@@ -136,14 +163,16 @@ export function remember(db, input = {}) {
       existing?.id ?? null,
       hash,
       input.metadata ? JSON.stringify(input.metadata) : null,
+      taskId,
+      agentId,
     );
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(Number(result.lastInsertRowid));
     addEvent(db, memory.id, existing ? 'conflict' : 'created', input.actor || 'cli', existing ? `supersedes ${existing.id}` : null);
-    return { action: existing ? 'conflict' : 'created', memory, conflictWith: existing?.id ?? null };
+    return finish({ action: existing ? 'conflict' : 'created', memory, conflictWith: existing?.id ?? null });
   });
 }
 
-function scopeClause(scope, project, domains, allProjects) {
+function scopeClause(scope, project, domains, allProjects, input) {
   if (scope === 'global') return { sql: "m.scope = 'global'", args: [] };
   if (scope === 'project') {
     if (allProjects) return { sql: "m.scope = 'project'", args: [] };
@@ -152,10 +181,10 @@ function scopeClause(scope, project, domains, allProjects) {
   }
   if (scope === 'task') {
     if (!project) return null;
-    return { sql: "(m.scope = 'task' AND m.project_id = ?)", args: [project.id] };
+    return { sql: "(m.scope = 'task' AND m.project_id = ? AND m.task_id IS ?)", args: [project.id, input.taskId ?? null] };
   }
   if (scope === 'agent') {
-    return { sql: "m.scope = 'agent'", args: [] };
+    return { sql: "(m.scope = 'agent' AND m.agent_id IS ? AND m.project_id IS ?)", args: [input.agentId ?? null, project?.id ?? null] };
   }
   if (scope === 'domain') {
     if (!domains.length) return null;
@@ -193,7 +222,7 @@ export function recall(db, input = {}) {
   const clauses = [];
   const args = [];
   for (const scope of scopes) {
-    const part = scopeClause(scope, project, domains, allProjects);
+    const part = scopeClause(scope, project, domains, allProjects, input);
     if (part) {
       clauses.push(part.sql);
       args.push(...part.args);
@@ -283,12 +312,13 @@ export function getMemory(db, id) {
   return { ...memory, metadata: memory.metadata ? JSON.parse(memory.metadata) : null, versions, links };
 }
 
-export function forgetMemory(db, id, { actor = 'cli', note = null } = {}) {
+export function forgetMemory(db, id, { actor = 'cli', note = null, expectedRevision } = {}) {
   return transaction(db, () => {
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
     if (!memory) return null;
+    if (expectedRevision !== undefined && memory.revision !== expectedRevision) throw new Error('Revision conflict');
     saveVersion(db, memory, actor, note ?? 'forget');
-    db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), id);
+    db.prepare("UPDATE memories SET status = 'archived', updated_at = ?, revision = revision + 1 WHERE id = ?").run(now(), id);
     addEvent(db, id, 'archived', actor, note);
     return db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
   });

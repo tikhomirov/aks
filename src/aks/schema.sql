@@ -7,6 +7,20 @@ CREATE TABLE IF NOT EXISTS meta (
   v TEXT
 );
 
+CREATE TABLE IF NOT EXISTS integration_projects (
+  server_id TEXT NOT NULL,
+  external_project_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  PRIMARY KEY (server_id, external_project_id)
+);
+
+CREATE TABLE IF NOT EXISTS memory_operations (
+  id TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL,
+  result TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   path TEXT UNIQUE,

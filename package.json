@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Agent Knowledge System: local memory, history and skills for AI agents.",
   "type": "module",
+  "exports": {
+    ".": "./src/aks/api.mjs"
+  },
   "engines": {
     "node": ">=22"
   },

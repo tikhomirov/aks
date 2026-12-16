@@ -29,8 +29,9 @@ function xdg(name, fallback) {
   return base ? path.resolve(base) : appBase(fallback);
 }
 
-export function paths() {
-  const override = process.env.AKS_HOME ? path.resolve(process.env.AKS_HOME) : null;
+export function paths({ home: explicitHome } = {}) {
+  const selectedHome = explicitHome ?? process.env.AKS_HOME;
+  const override = selectedHome ? path.resolve(selectedHome) : null;
   const configDir = override ? path.join(override, 'config') : path.join(xdg('XDG_CONFIG_HOME', '.config'), 'aks');
   const dataDir = override ? path.join(override, 'data') : path.join(xdg('XDG_DATA_HOME', '.local/share'), 'aks');
   const stateDir = override ? path.join(override, 'state') : path.join(xdg('XDG_STATE_HOME', '.local/state'), 'aks');

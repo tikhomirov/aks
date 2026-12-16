@@ -10,17 +10,18 @@ export function maintain(memoryDb, historyDb, { dryRun = false, vacuum = false }
   const stats = { deduped: 0, decayed: 0, stale: 0, archived: 0, reindexed: false, vacuumed: false };
 
   const groups = memoryDb.prepare(`
-    SELECT scope, COALESCE(project_id, '') AS project_id, COALESCE(domain, '') AS domain, key, COUNT(*) AS count
+    SELECT scope, COALESCE(project_id, '') AS project_id, COALESCE(domain, '') AS domain, task_id, agent_id, key, COUNT(*) AS count
     FROM memories WHERE status = 'active'
-    GROUP BY scope, COALESCE(project_id, ''), COALESCE(domain, ''), key
+    GROUP BY scope, COALESCE(project_id, ''), COALESCE(domain, ''), task_id, agent_id, key
     HAVING COUNT(*) > 1
   `).all();
   for (const group of groups) {
     const rows = memoryDb.prepare(`
       SELECT * FROM memories
       WHERE scope = ? AND COALESCE(project_id, '') = ? AND COALESCE(domain, '') = ? AND key = ? AND status = 'active'
+        AND task_id IS ? AND agent_id IS ?
       ORDER BY confidence DESC, updated_at DESC, id DESC
-    `).all(group.scope, group.project_id, group.domain, group.key);
+    `).all(group.scope, group.project_id, group.domain, group.key, group.task_id, group.agent_id);
     for (const row of rows.slice(1)) {
       stats.deduped += 1;
       if (!dryRun) archive(memoryDb, row.id, 'maintain', `duplicate of ${rows[0].id}`);
