@@ -16,19 +16,29 @@ import { feedbackMemory, forgetMemory, formatMemory, getMemory, memoryStats, rec
 import { paths } from './paths.mjs';
 import { bootstrapTokens, writePolicy } from './policy.mjs';
 import { currentProject, listProjects, projectById, projectInit, projectLinkSkills, projectSummary } from './project.mjs';
-import { reflect } from './reflect.mjs';
+import { reflect, suggestRules } from './reflect.mjs';
 import {
   completeTask,
   createReport,
   formatTask,
   getTask,
   listTasks,
+  recordCoverage,
+  recordMutation,
+  recordRepair,
+  recordTest,
+  qualitySettings,
   reopenTask,
+  retro,
+  setTaskDor,
   setTaskStatus,
   startTask,
   syncTasksFile,
   TASK_STATUSES,
   taskProject,
+  tddStatus,
+  unblockTask,
+  verifyTask,
 } from './tasks.mjs';
 import {
   auditSkill,
@@ -60,12 +70,16 @@ Main:
   aks session <id>
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
   aks import markdown [files...] [--project id] [--dry-run]
-  aks reflect [--dry-run] | aks maintain [--dry-run] [--vacuum]
+  aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum]
   aks skills list|search <topic>|sync [--update] [--force] [--dry-run]|sources|learn|promote <name>|archive <name>|audit [path]|curate
   aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]
   aks project skills link <name...>   # connect selected skills to the project
   aks project list|info|current [--json]
-  aks task start "description" | list [--status S] | show <ID> | status <ID> <S> | done <ID> [--score N --report] | reopen <ID> | report <ID> | sync
+  aks task start "description" [--tag code] [--require-failing-test] | list [--status S] | show <ID> | status <ID> <S>
+  aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
+  aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] | tdd-status --task <ID>
+  aks test record --task <ID> --status failing|passing --name <name> | repair --task <ID> [--error text]
+  aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>
   aks policy print [bootstrap|routing] | aks policy sync
   aks doctor [--project] [--quiet] [--json]
   aks backup | aks timers install|remove|status | aks stats
@@ -115,6 +129,21 @@ function formatProject(row) {
   }
   const code = row.code ?? '---';
   return `${code}  ${row.id}  ${row.name}  ${row.path ?? '(no path)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
+}
+
+function formatTddStatus(status) {
+  return [
+    `TDD status ${status.task_id}${status.required ? ' (required)' : ''}`,
+    `failing_test_exists: ${status.failing_test_exists}`,
+    `tests_pass: ${status.tests_pass}`,
+    `mutation_score: ${status.mutation_score ?? '—'}`,
+    `coverage_percent: ${status.coverage_percent ?? '—'}`,
+    `repair_attempts: ${status.repair_attempts}`,
+    `verifier: ${status.verifier?.status ?? '—'}`,
+    `score_penalty: ${status.score_penalty}`,
+    `adjusted_score: ${status.adjusted_score}`,
+    `issues: ${status.issues.length ? status.issues.join('; ') : 'none'}`,
+  ].join('\n');
 }
 
 function askMigrateDocs(docs) {
@@ -463,6 +492,28 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'reflect') {
+    if (flags['suggest-rules'] === true) {
+      const memoryDb = openMemory({ p });
+      try {
+        const project = flags.project
+          ? projectById(memoryDb, flags.project)
+          : currentProject(memoryDb, { cwd, create: false });
+        if (!project) throw new Error('Project not registered. Run inside a project or pass --project.');
+        const quality = qualitySettings(project.path ?? null);
+        const result = suggestRules(memoryDb, {
+          project,
+          pass: quality.pass,
+          dryRun: flags['dry-run'] === true,
+        });
+        output(result, {
+          json,
+          text: `Lessons suggested: ${result.created}${result.relative ? ` → ${result.relative}` : ''}${result.dryRun ? ' (dry-run)' : ''}`,
+        });
+        return 0;
+      } finally {
+        memoryDb.close();
+      }
+    }
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
@@ -472,6 +523,27 @@ export async function run(argv = process.argv.slice(2)) {
     } finally {
       memoryDb.close();
       historyDb.close();
+    }
+  }
+
+  if (command === 'retro') {
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const result = retro(memoryDb, project);
+      const lines = [
+        `Retro ${result.project}: tasks ${result.tasks}`,
+        `TDD adherence: ${result.tdd.adherence === null ? '—' : `${Math.round(result.tdd.adherence * 100)}%`} (${result.tdd.adherent}/${result.tdd.required}, min ${Math.round(result.tdd.min_adherence * 100)}%)`,
+        `Average score: ${result.average_score ?? '—'}`,
+        `Rework: ${result.rework.count} reopened, ${result.rework.not_done.length} not_done`,
+        `Blocked reasons: ${result.blockedReasons.length ? result.blockedReasons.map((item) => `${item.reason} x${item.count}`).join('; ') : '—'}`,
+        'Improvements:',
+        ...result.improvements.map((item) => `- ${item}`),
+      ];
+      output(result, { json, text: lines.join('\n') });
+      return 0;
+    } finally {
+      memoryDb.close();
     }
   }
 
@@ -704,8 +776,29 @@ export async function run(argv = process.argv.slice(2)) {
         return result.action === 'kept' ? null : result;
       };
       if (action === 'start') {
-        const description = positional.slice(2).join(' ') || flags.description;
-        const task = startTask(memoryDb, { project, description });
+        let taskId = flags.task ?? null;
+        let description = flags.description ?? null;
+        if (!taskId && /^[A-Za-z]{3}-\d+$/.test(String(positional[2] ?? '')) && positional.length === 3) {
+          taskId = positional[2];
+        } else if (!description) {
+          description = positional.slice(2).join(' ') || null;
+        }
+        const tags = [flags.tag, flags.tags].filter(Boolean).join(',');
+        let requireFailingTest;
+        if (flags['require-failing-test'] !== undefined) {
+          const raw = flags['require-failing-test'];
+          if (raw === true || raw === 'true' || raw === '1') requireFailingTest = true;
+          else if (raw === 'false' || raw === '0') requireFailingTest = false;
+          else throw new Error('--require-failing-test must be boolean');
+        }
+        let requireDor;
+        if (flags['require-dor'] !== undefined) {
+          const raw = flags['require-dor'];
+          if (raw === true || raw === 'true' || raw === '1') requireDor = true;
+          else if (raw === 'false' || raw === '0') requireDor = false;
+        }
+        const started = startTask(memoryDb, { project, description, tags, taskId, requireFailingTest, requireDor });
+        const task = getTask(memoryDb, project, started.id);
         const synced = sync();
         output({ task, tasksFile: synced }, { json, text: `Task created ${task.id}: ${task.description} (${TASK_STATUSES[task.status]})${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
@@ -716,8 +809,11 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       if (action === 'show') {
-        const task = getTask(memoryDb, project, positional[2]);
+        const task = getTask(memoryDb, project, positional[2] ?? flags.task);
         const lines = [formatTask(task), `Created: ${new Date(task.created_at).toISOString()}`, `Updated: ${new Date(task.updated_at).toISOString()}`];
+        if (task.tags.length) lines.push(`Tags: ${task.tags.join(', ')}`);
+        if (Object.values(task.dor).some(Boolean)) lines.push(`DoR: ${JSON.stringify(task.dor)}`);
+        lines.push(`TDD: failing_test_exists=${task.tdd.failing_test_exists}, tests_pass=${task.tdd.tests_pass}, mutation_score=${task.tdd.mutation_score ?? '—'}, repair_attempts=${task.tdd.repair_attempts}, penalty=${task.tdd.score_penalty}, verifier=${task.tdd.verifier?.status ?? '—'}`);
         if (task.report_path) lines.push(`Report: ${task.report_path}`);
         if (task.quality_level) lines.push(`quality-level: ${task.quality_level}`);
         if (task.score_breakdown) lines.push(`Criteria: ${task.score_breakdown}`);
@@ -728,7 +824,7 @@ export async function run(argv = process.argv.slice(2)) {
       if (action === 'status') {
         const status = positional[3];
         if (!status) throw new Error(`Need status: ${Object.keys(TASK_STATUSES).join(', ')}`);
-        const task = setTaskStatus(memoryDb, { project, taskId: positional[2], status, note: flags.note ?? null });
+        const task = setTaskStatus(memoryDb, { project, taskId: positional[2] ?? flags.task, status, note: flags.note ?? null });
         const synced = sync();
         output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
@@ -740,22 +836,65 @@ export async function run(argv = process.argv.slice(2)) {
           score = Number(flags.score);
         }
         const report = flags.report === undefined ? null : (flags.report === true ? true : String(flags.report));
-        const task = completeTask(memoryDb, { project, taskId: positional[2], score, report, breakdown: flags.breakdown ?? null });
+        const expectedRevision = flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined;
+        const task = completeTask(memoryDb, {
+          project,
+          taskId: positional[2] ?? flags.task,
+          score,
+          report,
+          breakdown: flags.breakdown ?? null,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision,
+        });
         const synced = sync();
         const extra = task.score === null ? '' : `, score ${task.score}/10`;
         output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${extra}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
         return 0;
       }
       if (action === 'reopen') {
-        const task = reopenTask(memoryDb, { project, taskId: positional[2], note: flags.note ?? null });
+        const task = reopenTask(memoryDb, { project, taskId: positional[2] ?? flags.task, note: flags.note ?? null });
         const synced = sync();
         output({ task, tasksFile: synced }, { json, text: `${task.id}: again ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'unblock') {
+        const task = unblockTask(memoryDb, { project, taskId: flags.task ?? positional[2], note: flags.note ?? null });
+        const synced = sync();
+        output({ task, tasksFile: synced }, { json, text: `${task.id}: ${TASK_STATUSES[task.status]}${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
+        return 0;
+      }
+      if (action === 'set-dor') {
+        const taskId = flags.task ?? positional[2];
+        const field = flags.field ?? positional[3];
+        const value = flags.value ?? positional.slice(4).join(' ');
+        const task = setTaskDor(memoryDb, { project, taskId, field, value });
+        output({ task: getTask(memoryDb, project, task.id) }, { json, text: `DoR ${field}: set for ${task.id}` });
+        return 0;
+      }
+      if (action === 'verify') {
+        const taskId = flags.task ?? positional[2];
+        const expectedRevision = flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined;
+        const result = verifyTask(memoryDb, {
+          project,
+          taskId,
+          fail: flags.fail === true,
+          note: flags.note ?? null,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision,
+          role: flags.role ?? 'verifier',
+        });
+        output(result, { json, text: `${result.verification.role} ${result.verification.status}: ${result.task.id}` });
+        return 0;
+      }
+      if (action === 'tdd-status') {
+        const task = getTask(memoryDb, project, flags.task ?? positional[2]);
+        output(task.tdd, { json, text: formatTddStatus(task.tdd) });
         return 0;
       }
       if (action === 'report') {
         const result = createReport(memoryDb, {
           project,
-          taskId: positional[2],
+          taskId: positional[2] ?? flags.task,
           force: flags.force === true,
           dryRun: flags['dry-run'] === true,
         });
@@ -768,6 +907,69 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       throw new Error(`Unknown task command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'test') {
+    const action = positional[1] ?? 'status';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const taskId = flags.task ?? positional[2];
+      if (action === 'record') {
+        const result = recordTest(memoryDb, {
+          project,
+          taskId,
+          name: flags.name ?? flags.test ?? positional[3],
+          status: flags.status,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        output(result, { json, text: `Test ${result.test.name}: ${result.test.status} recorded for ${result.task.id}` });
+        return 0;
+      }
+      if (action === 'repair') {
+        const result = recordRepair(memoryDb, {
+          project,
+          taskId,
+          error: flags.error ?? null,
+          limit: flags.limit ? Number(flags.limit) : undefined,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        output(result, { json, text: result.message });
+        return 0;
+      }
+      if (action === 'coverage') {
+        const result = recordCoverage(memoryDb, {
+          project,
+          taskId,
+          percent: flags.percent ?? flags.coverage,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        output(result, { json, text: `Coverage ${result.coverage_percent}% recorded for ${result.task.id}` });
+        return 0;
+      }
+      if (action === 'mutation') {
+        const result = recordMutation(memoryDb, {
+          project,
+          taskId,
+          score: flags.score,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        output(result, { json, text: `Mutation score ${result.mutation_score} recorded for ${result.task.id}` });
+        return 0;
+      }
+      if (action === 'status') {
+        const task = getTask(memoryDb, project, taskId);
+        output(task.tdd, { json, text: formatTddStatus(task.tdd) });
+        return 0;
+      }
+      throw new Error(`Unknown test command: ${action}`);
     } finally {
       memoryDb.close();
     }

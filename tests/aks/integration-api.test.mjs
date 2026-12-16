@@ -165,3 +165,47 @@ test('public memory roundtrip preserves redaction and full-record versions', (t)
   store.remember(context, { key: 'secret', text: 'Use environment credentials', replace: true, expectedRevision: 1 });
   assert.equal(store.get(context, saved.memory.id).versions.length, 1);
 });
+
+test('public API exposes TDD status, blocks done without green tests and deduplicates task operations', (t) => {
+  const { home, store, context } = fixture(t);
+  const ts = Date.now();
+  let db = openMemory({ p: paths({ home }) });
+  try {
+    db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
+      VALUES('TST-1', ?, 1, 'API TDD task', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
+      .run(context.projectId, ts, ts);
+  } finally { db.close(); }
+
+  let status = store.tddStatus(context, { taskId: 'TST-1' });
+  assert.equal(status.failing_test_exists, false);
+  assert.equal(status.tests_pass, false);
+  assert.equal(status.mutation_score, null);
+  assert.equal(status.repair_attempts, 0);
+  assert.throws(() => store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1' }), /tests_pass|failing_test_exists/);
+
+  const first = store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'failing', operationId: 'rec-1' });
+  const retried = store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'failing', operationId: 'rec-1' });
+  assert.equal(retried.test.status, 'failing');
+  assert.equal(first.tdd.failing_test_exists, true);
+  assert.equal(store.tddStatus(context, { taskId: 'TST-1' }).tests_pass, false);
+
+  store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'passing', operationId: 'rec-2' });
+  status = store.tddStatus(context, { taskId: 'TST-1' });
+  assert.equal(status.failing_test_exists, true);
+  assert.equal(status.tests_pass, true);
+  db = openMemory({ p: paths({ home }) });
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM task_tests WHERE task_id = 'TST-1'").get().c, 1, 'no duplicate test rows');
+  } finally { db.close(); }
+
+  const done = store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1' });
+  assert.equal(done.status, 'done');
+  const again = store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1' });
+  assert.equal(again.status, 'done');
+  db = openMemory({ p: paths({ home }) });
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM task_events WHERE task_id = 'TST-1' AND action = 'status:done'").get().c, 1, 'done event must not be duplicated');
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM task_operations WHERE id LIKE ?").get('%').c >= 1, true);
+  } finally { db.close(); }
+  assert.throws(() => store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1', score: 5, report: true }), /operation/i);
+});

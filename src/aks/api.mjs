@@ -3,6 +3,7 @@ import { paths } from './paths.mjs';
 import { registerProject, projectById } from './project.mjs';
 import { remember, recall, getMemory, forgetMemory, formatMemory } from './memory.mjs';
 import { historySearch } from './history.mjs';
+import { completeTask, getTask, recordCoverage, recordMutation, recordRepair, recordTest, verifyTask } from './tasks.mjs';
 import { hashText, parseId } from './util.mjs';
 
 export const API_VERSION = 1;
@@ -16,6 +17,12 @@ function allowKeys(input, keys) {
   for (const key of Object.keys(input)) {
     if (!keys.includes(key)) throw new Error(`Unsupported parameter: ${key}`);
   }
+}
+
+function taskOperationId(context, operationId) {
+  if (operationId === undefined || operationId === null) return null;
+  required(operationId, 'Operation ID');
+  return hashText(JSON.stringify([context.source ?? 'api', context.projectId ?? null, operationId]));
 }
 
 function validateBounds(input) {
@@ -128,6 +135,83 @@ export function createKnowledgeStore({ home } = {}) {
       const own = project(context);
       history ??= openHistory({ p });
       return historySearch(history, { ...input, project: own.id });
+    },
+    tddStatus(context, input = {}) {
+      allowKeys(input, ['taskId']);
+      const own = project(context);
+      return getTask(db, own, required(input.taskId, 'Task ID')).tdd;
+    },
+    taskRecordTest(context, input = {}) {
+      allowKeys(input, ['taskId', 'name', 'status', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordTest(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        name: input.name,
+        status: input.status,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskRepair(context, input = {}) {
+      allowKeys(input, ['taskId', 'error', 'limit', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordRepair(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        error: input.error ?? null,
+        limit: input.limit,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskVerify(context, input = {}) {
+      allowKeys(input, ['taskId', 'fail', 'note', 'role', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return verifyTask(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        fail: input.fail === true,
+        note: input.note ?? null,
+        role: input.role ?? 'verifier',
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskCoverage(context, input = {}) {
+      allowKeys(input, ['taskId', 'percent', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordCoverage(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        percent: input.percent,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskMutation(context, input = {}) {
+      allowKeys(input, ['taskId', 'score', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordMutation(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        score: input.score,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskDone(context, input = {}) {
+      allowKeys(input, ['taskId', 'score', 'report', 'breakdown', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return completeTask(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        score: input.score ?? null,
+        report: input.report ?? null,
+        breakdown: input.breakdown ?? null,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
     },
   };
 }

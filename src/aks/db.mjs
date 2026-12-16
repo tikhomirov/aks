@@ -49,13 +49,85 @@ export function ensureConfig(p = paths()) {
   return loadConfig(p);
 }
 
+const TASKS_COLUMNS_SQL = `
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('planned', 'in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
+  score INTEGER CHECK (score IS NULL OR (score >= 0 AND score <= 10)),
+  quality_level INTEGER,
+  score_breakdown TEXT,
+  report_path TEXT,
+  tags TEXT NOT NULL DEFAULT '[]',
+  tdd_required INTEGER,
+  dor TEXT NOT NULL DEFAULT '{}',
+  repair_attempts INTEGER NOT NULL DEFAULT 0,
+  coverage_percent REAL,
+  mutation_score REAL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  UNIQUE (project_id, number),
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+`;
+
+function migrateTasksStatus(db) {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get();
+  if (!row || String(row.sql).includes("'planned'")) return;
+  const names = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((column) => column.name));
+  const select = (name, fallback) => (names.has(name) ? name : fallback);
+  const columns = [
+    'id', 'project_id', 'number', 'description', 'status', 'score', 'quality_level', 'score_breakdown',
+    'report_path', 'tags', 'tdd_required', 'dor', 'repair_attempts', 'coverage_percent', 'mutation_score', 'revision',
+    'created_at', 'updated_at', 'closed_at',
+  ];
+  const expressions = {
+    tags: select('tags', "'[]'"),
+    tdd_required: select('tdd_required', 'NULL'),
+    dor: select('dor', "'{}'"),
+    repair_attempts: select('repair_attempts', '0'),
+    coverage_percent: select('coverage_percent', 'NULL'),
+    mutation_score: select('mutation_score', 'NULL'),
+    revision: select('revision', '1'),
+  };
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE tasks_migrated (${TASKS_COLUMNS_SQL})`);
+      db.exec(`INSERT INTO tasks_migrated (${columns.join(', ')})
+        SELECT ${columns.map((name) => expressions[name] ?? name).join(', ')} FROM tasks`);
+      db.exec('DROP TABLE tasks');
+      db.exec('ALTER TABLE tasks_migrated RENAME TO tasks');
+      db.exec('CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks(project_id, number)');
+      db.exec('CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks(status, updated_at)');
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw error;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
 function migrate(db) {
+  migrateTasksStatus(db);
   const columns = [
     ['projects', 'code', 'TEXT'],
     ['memories', 'success_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'failure_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'task_id', 'TEXT'],
     ['memories', 'agent_id', 'TEXT'],
+    ['tasks', 'tags', "TEXT NOT NULL DEFAULT '[]'"],
+    ['tasks', 'tdd_required', 'INTEGER'],
+    ['tasks', 'dor', "TEXT NOT NULL DEFAULT '{}'"],
+    ['tasks', 'repair_attempts', 'INTEGER NOT NULL DEFAULT 0'],
+    ['tasks', 'coverage_percent', 'REAL'],
+    ['tasks', 'mutation_score', 'REAL'],
+    ['tasks', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
   ];
   for (const [table, column, definition] of columns) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all();

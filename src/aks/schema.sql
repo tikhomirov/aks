@@ -37,11 +37,18 @@ CREATE TABLE IF NOT EXISTS tasks (
   project_id TEXT NOT NULL,
   number INTEGER NOT NULL,
   description TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
+  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('planned', 'in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
   score INTEGER CHECK (score IS NULL OR (score >= 0 AND score <= 10)),
   quality_level INTEGER,
   score_breakdown TEXT,
   report_path TEXT,
+  tags TEXT NOT NULL DEFAULT '[]',
+  tdd_required INTEGER,
+  dor TEXT NOT NULL DEFAULT '{}',
+  repair_attempts INTEGER NOT NULL DEFAULT 0,
+  coverage_percent REAL,
+  mutation_score REAL,
+  revision INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
@@ -51,6 +58,51 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks(project_id, number);
 CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks(status, updated_at);
+
+CREATE TABLE IF NOT EXISTS task_tests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('failing', 'passing')),
+  ever_failed INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (task_id, name),
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_tests_task_idx ON task_tests(task_id, name);
+
+CREATE TABLE IF NOT EXISTS test_repairs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS test_repairs_task_idx ON test_repairs(task_id, attempt);
+
+CREATE TABLE IF NOT EXISTS task_verifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pass', 'fail')),
+  note TEXT,
+  actor TEXT,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_verifications_task_idx ON task_verifications(task_id, id);
+
+CREATE TABLE IF NOT EXISTS task_operations (
+  id TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL,
+  result TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS task_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

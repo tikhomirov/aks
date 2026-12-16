@@ -38,3 +38,53 @@ groups:
     levels:
       "0": Not checked or not applicable
       "1": Scenarios checked; for UI — required resolutions, states and accessibility
+
+# TDD gates. Applied by default to tasks tagged `code` (and any tag listed in
+# applies_to). The red phase must be recorded before implementation starts.
+tdd:
+  required: true
+  applies_to: [code]
+  failing_test_exists: true
+  tests_pass: true
+  mutation_score_min: 60
+  min_adherence: 0.8
+  penalties:
+    failing_test_exists: 2
+    tests_pass: 3
+    mutation_score: 1
+
+test:
+  coverage: 80
+  mutation_score: 60
+
+# Definition of Ready: required fields before a gated task can start.
+dor:
+  applies_to: [code]
+  required:
+    - acceptance_criteria
+    - test_plan
+    - dependencies
+    - constraints
+
+# Definition of Done: operational gates before a gated task can close as done.
+dod:
+  applies_to: [code]
+  require_tests: true
+  coverage_min: 80
+  require_report: true
+  require_verifier: true
+
+# Automatic checks that must pass before a gated task can be closed as done.
+quality_gates:
+  - failing_test_exists
+  - tests_pass
+  - coverage
+  - report_filled
+  - verifier
+  - tdd_cycle
+
+# Task tags from this list require an explicit human approval before done.
+human_review_required_for:
+  - security
+  - payments
+  - data_migrations
