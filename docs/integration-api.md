@@ -56,6 +56,18 @@ try {
   the revision. Foreign records and stale revisions are rejected.
 - `history(context, input)` searches only the bound project's external
   history. BB conversations remain owned and searched by BB.
+- `tddStatus(context, { taskId })` returns `failing_test_exists`, `tests_pass`,
+  `mutation_score`, `repair_attempts`, coverage, verifier/human review, score
+  penalty, adjusted score and issues for a task in the bound project.
+- Task TDD hooks use `operationId` deduplication and optional
+  `expectedRevision` guards: `taskRecordTest`, `taskRepair`, `taskCoverage`,
+  `taskMutation`, `taskVerify` (`role: 'verifier' | 'human'`) and
+  `taskDone`. Reusing an operation ID with different input is rejected; a
+  stale revision is rejected before any change.
+- `taskDone` enforces TDD/DoR/DoD gates from `.ai/quality.yml`; it rejects
+  incomplete work with the list of unmet checks and returns the closed task
+  when gates pass. Code tasks without a quality file still require a recorded
+  TDD cycle.
 - `close()` releases the SQLite handles. Dispose a store with its host worker.
 
 Search limits: 1–50 records, 1–4000 estimated tokens. Retrieval returns
@@ -75,8 +87,9 @@ CLI equivalents accept `--task-id`, `--agent-id`, `--operation-id`, and
 `--expected-revision`. CLI and MCP writes now default to project scope.
 Scripts intentionally writing global facts must use `--scope global`.
 
-The BB adapter, task evaluation, skills publication, and live deployment are
-separate deliverables; this API alone does not install a BB plugin.
+The BB adapter (including `aks_tdd_status` and gated `aks_task_done` tools),
+skill publication, and live deployment are separate deliverables; this API
+alone does not install a BB plugin.
 
 ## Verification
 

@@ -134,18 +134,31 @@ aks doctor --project
 aks task start "Fix duplicate webhooks"   # yields ABC-1
 aks task list
 aks task show ABC-1
-aks task status ABC-1 blocked
+aks task status ABC-1 blocked --note "waiting for access"
+aks task unblock --task ABC-1
 aks task reopen ABC-1
 aks task done ABC-1                            # simple task
-aks task report ABC-2                          # reports/ABC-2.md
+aks task report ABC-2                          # Reports/ABC-2.md
 aks task done ABC-2 --score 8 --report         # complex task
 aks task sync                                  # rebuild .ai/TASKS.md
 ```
 
 - ID: `ABC-{num}`, number only grows and is never reused.
 - Description — one line up to 100 characters.
-- Statuses: `in_progress` (in progress), `blocked` (blocked), `done` (done), `not done` (not done), `cancelled` (cancelled).
+- Statuses: `planned`, `in_progress` (in progress), `blocked` (blocked), `done` (done), `not done` (not done), `cancelled` (cancelled).
 - `done`, `not done`, `cancelled` are final; return to work only via `aks task reopen`.
+
+### TDD, DoR and DoD gates
+
+Code tasks (`aks task start "..." --tag code`) are gated by `.ai/quality.yml`:
+
+- DoR fields (`acceptance_criteria`, `test_plan`, `dependencies`, `constraints`) are required before start: `aks task set-dor --task ABC-N --field <name> --value <value>`.
+- A recorded failing test is required before start: `aks test record --task ABC-N --status failing --name <test>`; otherwise `aks task start` keeps the task `blocked` with `TDD violation`.
+- RED/GREEN tests, coverage and mutation are recorded via `aks test record|coverage|mutation`; `aks test repair` allows 3 attempts, then blocks and writes `Reports/ABC-N.md`; `aks task unblock` returns a started task to work.
+- Definition of Done checks tests, coverage, filled report with RED/GREEN confirmation, independent verifier (`aks task verify --task ABC-N`) and human approval for tags in `review.human_required` (`--role human`).
+- Roles live in internal skills: `tdd-protocol`, `tdd-test-writer`, `tdd-implementer`, `verifier`, `quality-gate` (order: test writer → implementer → verifier).
+- `aks retro` shows TDD adherence, average score, rework and blocked reasons; `aks reflect --suggest-rules` writes `skills/lessons.md`.
+- Full reference: [docs/dod.md](dod.md).
 - `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
 A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `Reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
@@ -182,7 +195,8 @@ aks stats
 aks backup
 aks export
 aks maintain
-aks reflect
+aks reflect [--suggest-rules]
+aks retro
 aks timers status
 ```
 

@@ -22,7 +22,7 @@ AKS solves this by separating **working memory** (for the agent, on demand) from
 On-demand, scoped memory in a local SQLite database. A short bootstrap (≤ 500 tokens) is always loaded; the rest is recalled only when requested (`aks recall`, `aks history`). Scopes: `global`, `domain`, `project`, `task`, `agent`. One fact — one key, with source, date and confidence. Secrets are redacted on write.
 
 ### Task system — tasks (like Jira, but simple)
-Tasks get IDs `ABC-N` with an immutable three-letter project code, just like simple Jira keys; numbers only grow and are never reused. Statuses: `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`Reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`. Criteria groups, their levels and the pass threshold are configurable per project in `.ai/quality.yml` (`quality_level`, `max`, `pass`, `groups`), and the report template uses the configured threshold.
+Tasks get IDs `ABC-N` with an immutable three-letter project code, just like simple Jira keys; numbers only grow and are never reused. Statuses: `planned`, `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`Reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`. Criteria groups, their levels and the pass threshold are configurable per project in `.ai/quality.yml` (`quality_level`, `max`, `pass`, `groups`), and the report template uses the configured threshold. Code tasks (`--tag code`) pass executable gates: DoR fields before start, a recorded failing test (RED) before implementation, bounded repair (`aks test repair`, 3 attempts then `blocked` and `aks task unblock`), test/coverage/mutation records, independent verifier approval, and a filled report with explicit RED/GREEN confirmation before `aks task done`. `aks retro` reports TDD adherence, scores, rework and blocked reasons; `aks reflect --suggest-rules` writes lessons to `skills/lessons.md`. See [docs/dod.md](docs/dod.md).
 
 ### Skill management — skills
 Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. Agents can list, search, read and draft skills through the CLI and MCP tools (`skills_list`, `skills_search`, `skills_get`, `skills_learn`); online skills.sh search returns suggestions only and never installs silently. The curator only touches unlocked agent skills. Global active skills are linked into agent directories; only project-relevant skills are linked into a project (`.agents/skills`).
@@ -149,12 +149,15 @@ Drafts are not visible to agents. They are activated manually after review. The 
 
 - `ai-docs-setup` — project memory and tasks: layout, `AGENTS.md`, `.ai/`, scoring, project code, reading/writing protocols.
 - `memory-protocol` — agent memory: recall/remember rules, where to write facts, tasks, agent duties, markdown level.
-- `task-protocol` — project tasks: start, track, close, score and report tasks.
+- `task-protocol` — project tasks: DoR, vertical slices, TDD roles, start, track, close, score and report tasks.
+- `tdd-protocol` — executable RED → GREEN → REFACTOR cycle with DoR/TDD/DoD hooks.
+- `tdd-test-writer` / `tdd-implementer` / `verifier` / `quality-gate` — role-separated TDD workflow and quality gates.
 - `skills-protocol` — work with skills themselves: sync from sources, link to projects, draft, audit, curate, archive.
 
 ## Documentation
 
 - [docs/aks.md](docs/aks.md) — full guide: commands, context levels, background, claude-mem, security.
+- [docs/dod.md](docs/dod.md) — Definition of Ready/Done, TDD hooks, quality gates and retrospective.
 - `aks --help` — brief CLI help.
 
 ## Advantages and comparison
