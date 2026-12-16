@@ -1,4 +1,4 @@
-![AKS banner — simple and reliable like the folding Kalashnikov automatic](docs/assets/aks-banner.svg)
+![AKS — Agent Knowledge System for AI agents, including memory, task management, conversation history, skills and AI documentation](docs/assets/aks-banner.svg)
 
 # AKS — Agent Knowledge System
 
