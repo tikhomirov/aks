@@ -228,7 +228,7 @@ export function startMcp() {
         respond(id, {
           protocolVersion: params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'aks', version: '1.0.0' },
+          serverInfo: { name: 'aks', version: '1.1.0' },
         });
       } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
         // notification: no response

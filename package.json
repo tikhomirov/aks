@@ -1,7 +1,7 @@
 {
   "name": "@tikhomirov/aks",
-  "version": "1.0.0",
-  "description": "Agent Knowledge System: local memory, history and skills for AI agents.",
+  "version": "1.1.0",
+  "description": "Agent Knowledge System: local memory, tasks, history, skills and knowledge for AI agents.",
   "type": "module",
   "exports": {
     ".": "./src/aks/api.mjs"
@@ -32,7 +32,9 @@
     "codex",
     "opencode",
     "sqlite",
-    "mcp"
+    "mcp",
+    "tasks",
+    "knowledge"
   ],
   "author": "Aleksei Tikhomirov",
   "license": "MIT",
