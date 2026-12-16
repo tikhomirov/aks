@@ -218,6 +218,8 @@ export function createReport(db, { project, taskId, force = false, dryRun = fals
   const relative = path.posix.join('Reports', `${task.id}.md`);
   const exists = fs.existsSync(file);
   if (exists && !force) return { file, relative, action: 'kept' };
+  const quality = qualitySettings(project.path);
+  const criteriaFile = path.relative(project.path, quality.file).split(path.sep).join('/');
   const content = `# ${task.id}. ${task.description}
 
 ## 1. Why
@@ -228,7 +230,7 @@ What we changed, where the edits are (files, commits), how we verified.
 
 ## 3. Result
 What we got, what remains, where to see the result.
-Score: —/10. Pass threshold: 5.
+Score: —/${quality.max}. Pass threshold: ${quality.pass}. Criteria: ${criteriaFile}.
 `;
   if (!dryRun) writeFileAtomic(file, content);
   return { file, relative, action: exists ? 'replaced' : 'created', dryRun };

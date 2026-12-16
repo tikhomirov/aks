@@ -276,7 +276,7 @@ export async function run(argv = process.argv.slice(2)) {
     if (!text && flags.file) text = fs.readFileSync(String(flags.file), 'utf8');
     if (!text) text = readStdin().trim();
     if (!text) throw new Error('No text. Example: aks remember "I prefer Pest" --scope global');
-    const scope = flags.scope ?? ((flags.project) ? 'project' : 'global');
+    const scope = flags.scope ?? 'project';
     const memoryDb = openMemory({ p });
     try {
       const result = remember(memoryDb, {
@@ -286,6 +286,10 @@ export async function run(argv = process.argv.slice(2)) {
         key: flags.key,
         title: flags.title,
         domain: flags.domain,
+        taskId: flags['task-id'],
+        agentId: flags['agent-id'],
+        operationId: flags['operation-id'],
+        expectedRevision: flags['expected-revision'] === undefined ? undefined : Number(flags['expected-revision']),
         project: requireProjectId(memoryDb, flags.project) ?? undefined,
         replace: flags.replace === true,
         status: flags.status,
@@ -309,6 +313,8 @@ export async function run(argv = process.argv.slice(2)) {
       const result = recall(memoryDb, {
         query,
         scope: flags.scope,
+        taskId: flags['task-id'],
+        agentId: flags['agent-id'],
         project: flags.project,
         allProjects: flags['all-projects'] === true,
         domain: flags.domain,
@@ -540,7 +546,7 @@ export async function run(argv = process.argv.slice(2)) {
       }
       if (action === 'learn') {
         let body = flags.body ?? '';
-        if (!body && flags.file) body = fs.readFileSync(String(flags.file), 'utf8');
+        if (!body && flags.file && String(flags.file) !== '-') body = fs.readFileSync(String(flags.file), 'utf8');
         if (!body) body = readStdin();
         if (!body) throw new Error('Need skill text: --file <path> or stdin.');
         const draft = flags.draft === undefined ? flags.active !== true : String(flags.draft) !== 'false';

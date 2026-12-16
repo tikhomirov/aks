@@ -74,6 +74,13 @@ function skillDirFor(p, status, name) {
 }
 
 export function detectSkillSource(cwd = process.cwd()) {
+  const safeReaddir = (dir) => {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+  };
   for (const base of [cwd, path.join(cwd, 'skills'), repoRoot, path.join(repoRoot, 'skills')]) {
     if (!fs.existsSync(base)) continue;
     const found = [];
@@ -84,7 +91,7 @@ export function detectSkillSource(cwd = process.cwd()) {
         if (parsed?.meta?.name) found.push({ ...parsed.meta, dir });
         return;
       }
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      for (const entry of safeReaddir(dir)) {
         if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'in-dev') continue;
         visit(path.join(dir, entry.name), depth + 1);
       }

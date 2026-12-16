@@ -1,7 +1,10 @@
 import readline from 'node:readline';
+import fs from 'node:fs';
 import { openHistory, openMemory } from './db.mjs';
 import { historySearch } from './history.mjs';
 import { formatMemory, getMemory, recall, remember } from './memory.mjs';
+import { paths } from './paths.mjs';
+import { learnSkill, listSkills, officialSkillsSearch, parseSkillFile } from './skills.mjs';
 import { parseId } from './util.mjs';
 
 const TOOLS = [
@@ -16,6 +19,8 @@ const TOOLS = [
         limit: { type: 'number' },
         scope: { type: 'string', description: 'global, domain, project, task, agent or comma-separated list' },
         project: { type: 'string', description: 'Project ID; do not specify for the current one' },
+        taskId: { type: 'string', description: 'Task identity for task-scoped recall' },
+        agentId: { type: 'string', description: 'Agent identity for agent-scoped recall' },
       },
       required: [],
     },
@@ -58,8 +63,57 @@ const TOOLS = [
         domain: { type: 'string' },
         project: { type: 'string' },
         replace: { type: 'boolean' },
+        taskId: { type: 'string' },
+        agentId: { type: 'string' },
+        operationId: { type: 'string' },
+        expectedRevision: { type: 'integer', minimum: 1 },
       },
       required: ['text'],
+    },
+  },
+  {
+    name: 'skills_list',
+    description: 'List active AKS skills available across agents and projects. Use before creating a new skill to avoid duplicates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional filter by name or description' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'skills_search',
+    description: 'Search active AKS skills and optionally online skills.sh suggestions. Online results are only suggestions; ask the person before installing anything.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        online: { type: 'boolean', description: 'Also query skills.sh (may use network)' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'skills_get',
+    description: 'Read one active AKS skill by name (procedure text).',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'skills_learn',
+    description: 'Create a draft skill (not active until a person promotes it) after a repeatable multi-step procedure. Use a name, a "Use when …" description, and the procedure body.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        description: { type: 'string' },
+        body: { type: 'string' },
+      },
+      required: ['name', 'description', 'body'],
     },
   },
 ];
@@ -95,8 +149,54 @@ function callTool(name, args = {}) {
   if (name === 'memory_remember') {
     const db = openMemory();
     try {
-      const result = remember(db, { ...args, scope: args.scope ?? 'global', source: 'mcp' });
+      const result = remember(db, { ...args, scope: args.scope ?? 'project', source: 'mcp' });
       return `${result.action}: ${formatMemory(result.memory, { brief: true })}`;
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'skills_list' || name === 'skills_search') {
+    const db = openMemory({ readOnly: true });
+    try {
+      const query = String(args.query ?? '').trim().toLowerCase();
+      const rows = listSkills(db).filter((row) => row.status === 'active');
+      const local = rows.filter((row) => !query || `${row.name} ${row.description ?? ''}`.toLowerCase().includes(query));
+      const text = local.length
+        ? local.map((row) => `${row.name}: ${row.description}`).join('\n')
+        : 'No active skills found.';
+      if (name === 'skills_list' || args.online !== true) return text;
+      const found = officialSkillsSearch(args.query);
+      if (found.output) return `${text}\n\nOnline suggestions (ask the person before installing):\n${found.output}`;
+      if (found.error) return `${text}\n\nOnline search unavailable: ${found.error}`;
+      return text;
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'skills_get') {
+    const db = openMemory({ readOnly: true });
+    try {
+      const row = db.prepare("SELECT * FROM skills WHERE name = ? AND status = 'active'").get(String(args.name ?? ''));
+      if (!row || !fs.existsSync(row.path)) return 'Skill not found.';
+      const parsed = parseSkillFile(row.path);
+      const text = parsed?.raw ?? fs.readFileSync(row.path, 'utf8');
+      return text.length > 12000 ? `${text.slice(0, 12000)}\n… truncated` : text;
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'skills_learn') {
+    const db = openMemory();
+    try {
+      const result = learnSkill(db, paths(), {
+        name: args.name,
+        description: args.description,
+        body: args.body,
+        draft: true,
+        source: 'mcp',
+      });
+      if (result.errors.length) return `Draft not created: ${result.errors.join('; ')}`;
+      return `Skill ${result.name}: draft ${result.existed ? 'updated' : 'created'} at ${result.path}. A person must review and promote it.`;
     } finally {
       db.close();
     }

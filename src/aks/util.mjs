@@ -74,7 +74,7 @@ export function parseArgs(argv) {
       } else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('-')) {
+        if (next !== undefined && (!next.startsWith('-') || next === '-')) {
           flags[key] = next;
           i += 1;
         } else {

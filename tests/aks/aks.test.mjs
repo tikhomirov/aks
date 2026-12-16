@@ -588,7 +588,16 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
     assert.equal(mcp.status, 0, mcp.stderr);
     const responses = mcp.stdout.trim().split('\n').map((line) => JSON.parse(line));
     assert.equal(responses[0].result.serverInfo.name, 'aks');
-    assert.deepEqual(responses[1].result.tools.map((t) => t.name), ['memory_recall', 'memory_get', 'history_search', 'memory_remember']);
+    assert.deepEqual(responses[1].result.tools.map((t) => t.name), [
+      'memory_recall',
+      'memory_get',
+      'history_search',
+      'memory_remember',
+      'skills_list',
+      'skills_search',
+      'skills_get',
+      'skills_learn',
+    ]);
     assert.match(responses[2].result.content[0].text, /Docker/);
 
     const uninstalled = s.json(['uninstall']);
@@ -598,6 +607,95 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
     const purged = s.json(['uninstall', '--purge', '--yes']);
     assert.equal(purged.purged, true);
     assert.equal(fs.existsSync(s.aksHome), false);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('skills learn accepts stdin via --file -, report uses custom quality threshold', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const body = '# Release check\n1. Run tests.\n2. Check the changelog and tag the release.\n';
+    const learned = spawnSync(
+      process.execPath,
+      [bin, 'skills', 'learn', '--name', 'release-check', '--description', 'Use when preparing a release.', '--file', '-', '--json'],
+      { cwd: s.project, env: s.env, input: body, encoding: 'utf8' },
+    );
+    assert.equal(learned.status, 0, learned.stderr);
+    const result = JSON.parse(learned.stdout);
+    assert.equal(result.status, 'draft');
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/drafts/release-check/SKILL.md')));
+
+    s.json(['project', 'init', '--code', 'REL', '--migrate-docs', 'none']);
+    const quality = path.join(s.project, '.ai', 'quality.yml');
+    fs.writeFileSync(quality, [
+      'quality_level: 2',
+      'max: 10',
+      'pass: 7',
+      'groups:',
+      '  - name: Result',
+      '    max: 10',
+      '    levels:',
+      '      "0": "not done"',
+      '      "10": "done"',
+      '',
+    ].join('\n'));
+    const task = s.json(['task', 'start', 'Check release flow']);
+    const report = s.json(['task', 'report', task.task.id, '--force']);
+    const reportText = fs.readFileSync(report.file, 'utf8');
+    assert.match(reportText, /Score: —\/10\. Pass threshold: 7\. Criteria: \.ai\/quality\.yml\./);
+
+    const low = s.json(['task', 'done', task.task.id, '--score', '6', '--report']);
+    assert.equal(low.task.status, 'not_done');
+    s.json(['task', 'reopen', task.task.id]);
+    const high = s.json(['task', 'done', task.task.id, '--score', '8', '--report']);
+    assert.equal(high.task.status, 'done');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('MCP exposes skills list/search/get/draft tools', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'skills_learn',
+          arguments: {
+            name: 'deploy-check',
+            description: 'Use when verifying a deployment.',
+            body: '1. Check the deployed health endpoint.\n2. Verify the version and rollback plan.',
+          },
+        },
+      },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'skills_list', arguments: {} } },
+    ].map((line) => JSON.stringify(line)).join('\n') + '\n';
+    const result = spawnSync(process.execPath, [bin, 'mcp'], {
+      cwd: s.project,
+      env: s.env,
+      input: messages,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const responses = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    const tools = responses.find((r) => r.id === 2).result.tools.map((tool) => tool.name);
+    assert.ok(tools.includes('skills_list'));
+    assert.ok(tools.includes('skills_search'));
+    assert.ok(tools.includes('skills_get'));
+    assert.ok(tools.includes('skills_learn'));
+    const learned = responses.find((r) => r.id === 3).result.content[0].text;
+    assert.match(learned, /draft created|draft updated/);
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/drafts/deploy-check/SKILL.md')));
+    const listed = responses.find((r) => r.id === 4).result.content[0].text;
+    assert.equal(listed, 'No active skills found.', 'drafts must not be exposed as active skills');
   } finally {
     s.cleanup();
   }

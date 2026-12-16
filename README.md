@@ -22,10 +22,10 @@ AKS solves this by separating **working memory** (for the agent, on demand) from
 On-demand, scoped memory in a local SQLite database. A short bootstrap (≤ 500 tokens) is always loaded; the rest is recalled only when requested (`aks recall`, `aks history`). Scopes: `global`, `domain`, `project`, `task`, `agent`. One fact — one key, with source, date and confidence. Secrets are redacted on write.
 
 ### Task system — tasks (like Jira, but simple)
-Tasks get IDs `ABC-N`; numbers only grow and are never reused. Statuses: `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`.
+Tasks get IDs `ABC-N` with an immutable three-letter project code, just like simple Jira keys; numbers only grow and are never reused. Statuses: `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`Reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`. Criteria groups, their levels and the pass threshold are configurable per project in `.ai/quality.yml` (`quality_level`, `max`, `pass`, `groups`), and the report template uses the configured threshold.
 
 ### Skill management — skills
-Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. The curator only touches unlocked agent skills. Only project-relevant skills are linked into a project.
+Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. Agents can list, search, read and draft skills through the CLI and MCP tools (`skills_list`, `skills_search`, `skills_get`, `skills_learn`); online skills.sh search returns suggestions only and never installs silently. The curator only touches unlocked agent skills. Global active skills are linked into agent directories; only project-relevant skills are linked into a project (`.agents/skills`).
 
 ### Knowledge base — knowledge
 Documentation split by audience: files for people (`AGENTS.md`, `.ai/INDEX.md`, `knowledge/`, `reports/`) and working memory for agents (the AKS database). This lets people control what agents do and keeps agents from getting lost in human rules.
@@ -51,6 +51,10 @@ Result: the person sees the report and the score; the project keeps isolated kno
 ```
 
 The result is an agent that does not lose context, does not mix projects, can be evaluated by score, and whose work is visible to people in separate, human-readable files.
+
+## Working across agents
+
+AKS is shared between OpenCode, Claude Code, Codex, Pi and other agents on the same machine: they read and write the same SQLite memory, use the same active skills linked into their skill directories, and follow the same versioned `.ai/` docs (`AGENTS.md`, `TASKS.md`, `quality.yml`, `knowledge/`, `handoff/`, `Reports/`). A task, report or project fact created by one agent is visible to another; `aks history` covers imported OpenCode and claude-mem sessions, while project docs and memory carry the rest. The SQLite database is a local file with WAL locking; keep it on one machine (one memory host) — do not share one database file across independent servers over a network filesystem.
 
 ## Installation
 

@@ -11,13 +11,16 @@ export const BOOTSTRAP = `# AKS: memory and work
 - Need to remember what was discussed or done earlier: \`aks history "question" --brief\`.
 - Continuing an old task in the project: \`aks recall --scope task --brief\`.
 - Repeated procedure: use a skill; if you don't have one — \`aks skills search "topic"\`.
+- Before creating a skill: check active skills with \`aks skills list\` / \`aks skills search\` so you do not duplicate an existing one.
+- End of a task with a repeatable multi-step procedure not covered by an active skill: create a draft with \`printf '%s\\n' "<procedure>" | aks skills learn --name <slug> --description "Use when …" --file -\`. Drafts are not active until a person promotes them; never promote a skill yourself.
+- Online search results are suggestions only: ask the person before installing an external skill or adding a new skill source.
+- Skills and memory are shared across agents working in the same project: use AKS skills instead of copying them into chat history.
 - User corrected or said «remember»: \`aks remember "text" --scope global|project|domain --type preference|decision|rule|feedback|negative\`. New value for the same key: \`--key <key> --replace\`.
 - Do not write secrets, tokens and passwords into memory.
 - Live code and instructions are more important than memory. On conflict, trust the repository and update memory.
 - Project knowledge: \`AGENTS.md\` and \`.ai/INDEX.md\`.
 - New task in project: \`aks task start "description"\` → \`ABC-N\`; close: \`aks task done <ID>\`. Complex task — report \`aks task report\` and \`--score\` per \`.ai/quality.yml\`.
 - Run AKS commands yourself. Ask the person only what cannot be determined from the project.
-- Repeatable action at the end of a task: \`aks skills learn --name <name> --draft\` (creates only a draft).
 `;
 
 export const ROUTING = `# AKS: routing
@@ -32,6 +35,8 @@ export const ROUTING = `# AKS: routing
 | New task | \`aks task start "description"\`; ID and status managed by AKS |
 | Task finished | \`aks task done <ID>\`; complex task — report and \`--score\` |
 | Repeated procedure | Skill; if missing — \`aks skills search\` |
+| New repeatable procedure | Draft skill: \`aks skills learn --name <slug> --description "Use when …" --file -\` |
+| Online skill result found | Show source to the person; ask before installing |
 | Unknown tool | Official documentation / internet |
 | User corrected | \`aks remember ...\` |
 | Memory empty | Say «not found», do not invent |

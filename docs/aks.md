@@ -148,9 +148,9 @@ aks task sync                                  # rebuild .ai/TASKS.md
 - `done`, `not done`, `cancelled` are final; return to work only via `aks task reopen`.
 - `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
-A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
+A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `Reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
 
-Scoring is per `.ai/quality.yml`: `quality_level` (criteria version), group sum 0–10, `pass: 5`. `score < 5` → `not done`, otherwise `done`. Score is accepted only together with a report; a simple task is closed without a report and score.
+Scoring is per `.ai/quality.yml`: `quality_level` (criteria version), `max` (score range 0–10, default 10), `pass` (pass threshold, default 5) and `groups` with custom `levels` describing your criteria. `score < pass` → `not done`, otherwise `done`; the report template uses the configured `pass` and `max`. Score is accepted only together with a report; a simple task is closed without a report and score.
 
 ### Skills
 
@@ -171,7 +171,7 @@ aks skills curate
 
 Sources are described in `skills/sources.json`: internal skills (`origin: system`, `locked: true`) and external git repositories with `ref`/`include`/`exclude`. Your own skill repository defaults to `tikhomirov/skills` (overridable via `--skills-repo` or `AKS_SKILLS_REPO_URL`). Clones are cached in `~/.cache/aks/sources`, pinned commit is written to `skills.lock.json`. Skills from sources cannot be overwritten via `aks skills learn` — edit the source repository and run `aks skills sync`.
 
-Drafts are not visible to agents. They are activated manually after review. The curator touches only skills with `origin: agent` and `locked = 0`.
+Drafts are not visible to agents until promoted. Agents can list, search, read and create drafts through the CLI and through MCP tools (`skills_list`, `skills_search`, `skills_get`, `skills_learn`); `skills_learn` always creates a draft. `aks skills search` can query skills.sh online, but online results are suggestions only — AKS never installs arbitrary internet skills silently; add a trusted Git source or the person's own skill repository and run `aks skills sync`. The curator touches only skills with `origin: agent` and `locked = 0`.
 
 ### Maintenance
 
