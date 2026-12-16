@@ -57,14 +57,11 @@
   </g>
 
   <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <rect x="336" y="120" width="452" height="44" rx="22" fill="#7c3aed" fill-opacity="0.28" stroke="#8b7bd8" stroke-opacity="0.7"/>
-    <text x="360" y="149" font-size="19" font-weight="600" letter-spacing="1.5" fill="#c9b8ff">AGENT KNOWLEDGE SYSTEM · LOCAL-FIRST</text>
+    <text x="336" y="208" font-size="96" font-weight="800" letter-spacing="-1" fill="#ffffff">AKS</text>
+    <text x="336" y="268" font-size="44" font-weight="700" fill="#a78bfa">Agent Knowledge System</text>
 
-    <text x="336" y="244" font-size="96" font-weight="800" letter-spacing="-1" fill="#ffffff">AKS</text>
-    <text x="336" y="308" font-size="44" font-weight="700" fill="#a78bfa">Agent Knowledge System</text>
-
-    <text x="336" y="352" font-size="24" fill="#b8bfd0">Memory · tasks · history · skills · knowledge for AI agents</text>
-    <text x="336" y="386" font-size="22" fill="#8f96ad">Simple and reliable like the folding Kalashnikov automatic.</text>
+    <text x="336" y="312" font-size="24" fill="#b8bfd0">Memory · tasks · history · skills · knowledge for AI agents</text>
+    <text x="336" y="346" font-size="22" fill="#8f96ad">Simple and reliable like the folding Kalashnikov automatic.</text>
 
     <g font-size="20" fill="#e5e9f2">
       <rect x="336" y="420" width="235" height="44" rx="22" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.14"/>
@@ -78,6 +75,6 @@
       <text x="880" y="449">OpenCode · Claude Code · Codex</text>
     </g>
 
-    <text x="336" y="532" font-family="ui-monospace, SFMono-Regular, monospace" font-size="18" fill="#8b93a7">github.com/tikhomirov/aks · Node 22+ · MIT</text>
+    <text x="336" y="508" font-family="ui-monospace, SFMono-Regular, monospace" font-size="18" fill="#8b93a7">github.com/tikhomirov/aks · Node 22+ · MIT</text>
   </g>
 </svg>
