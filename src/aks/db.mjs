@@ -54,6 +54,9 @@ const TASKS_COLUMNS_SQL = `
   project_id TEXT NOT NULL,
   number INTEGER NOT NULL,
   description TEXT NOT NULL,
+  role TEXT,
+  assignee TEXT,
+  kind TEXT,
   status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('planned', 'in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
   score INTEGER CHECK (score IS NULL OR (score >= 0 AND score <= 10)),
   quality_level INTEGER,
@@ -79,11 +82,14 @@ function migrateTasksStatus(db) {
   const names = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((column) => column.name));
   const select = (name, fallback) => (names.has(name) ? name : fallback);
   const columns = [
-    'id', 'project_id', 'number', 'description', 'status', 'score', 'quality_level', 'score_breakdown',
+    'id', 'project_id', 'number', 'description', 'role', 'assignee', 'kind', 'status', 'score', 'quality_level', 'score_breakdown',
     'report_path', 'tags', 'tdd_required', 'dor', 'repair_attempts', 'coverage_percent', 'mutation_score', 'revision',
     'created_at', 'updated_at', 'closed_at',
   ];
   const expressions = {
+    role: select('role', 'NULL'),
+    assignee: select('assignee', 'NULL'),
+    kind: select('kind', 'NULL'),
     tags: select('tags', "'[]'"),
     tdd_required: select('tdd_required', 'NULL'),
     dor: select('dor', "'{}'"),
@@ -117,10 +123,14 @@ function migrate(db) {
   migrateTasksStatus(db);
   const columns = [
     ['projects', 'code', 'TEXT'],
+    ['projects', 'archived_at', 'INTEGER'],
     ['memories', 'success_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'failure_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['memories', 'task_id', 'TEXT'],
     ['memories', 'agent_id', 'TEXT'],
+    ['tasks', 'role', 'TEXT'],
+    ['tasks', 'assignee', 'TEXT'],
+    ['tasks', 'kind', 'TEXT'],
     ['tasks', 'tags', "TEXT NOT NULL DEFAULT '[]'"],
     ['tasks', 'tdd_required', 'INTEGER'],
     ['tasks', 'dor', "TEXT NOT NULL DEFAULT '{}'"],

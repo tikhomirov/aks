@@ -47,8 +47,8 @@ test('TDD start hook blocks implementation without a failing test and allows tag
     assert.match(quality, /tests_pass:\s*true/);
     assert.match(quality, /mutation_score_min:\s*60/);
 
-    const plain = s.json(['task', 'start', 'Plain task without code tag']);
-    assert.equal(plain.task.status, 'in_progress', 'tasks without code tag must not be blocked');
+    const plain = s.json(['task', 'start', 'Plain task without code tag', '--tag', 'docs']);
+    assert.equal(plain.task.status, 'in_progress', 'explicit docs tag must not be blocked by code gates');
 
     const blocked = s.run(['task', 'start', 'Add feature hook', '--require-failing-test']);
     assert.equal(blocked.status, 1);
@@ -58,9 +58,11 @@ test('TDD start hook blocks implementation without a failing test and allows tag
 
     const shownPlanned = s.json(['task', 'show', id]);
     assert.equal(shownPlanned.status, 'blocked', 'blocked start keeps task blocked with a reason');
+    assert.ok(shownPlanned.tags.includes('code'), 'untagged task in a gated project defaults to code tag');
     assert.equal(shownPlanned.tdd.failing_test_exists, false);
     assert.equal(shownPlanned.tdd.tests_pass, false);
 
+    setDor(s, id);
     const recorded = s.json(['test', 'record', '--task', id, '--status', 'failing', '--name', 'feature.test']);
     assert.equal(recorded.test.status, 'failing');
 
@@ -161,7 +163,7 @@ test('bounded repair loop blocks after 3 attempts, writes report and unblock res
   const s = sandbox();
   try {
     s.init();
-    const started = s.json(['task', 'start', 'Repair loop task']);
+    const started = s.json(['task', 'start', 'Repair loop task', '--tag', 'docs']);
     const id = started.task.id;
     const first = s.run(['test', 'repair', '--task', id, '--error', 'assertion A failed']);
     assert.equal(first.status, 0, first.stderr);
@@ -320,7 +322,7 @@ test('reflect --suggest-rules writes rules with source task for failed tasks and
   const s = sandbox();
   try {
     s.init();
-    const blocked = s.json(['task', 'start', 'Blocked task for lessons']);
+    const blocked = s.json(['task', 'start', 'Blocked task for lessons', '--tag', 'docs']);
     const id = blocked.task.id;
     s.json(['task', 'status', id, 'blocked', '--note', 'waiting for external API credentials']);
     const suggested = s.json(['reflect', '--suggest-rules']);
@@ -357,7 +359,7 @@ test('aks retro aggregates TDD adherence, score, rework and blocked reasons', ()
     s.json(['task', 'verify', '--task', doneId]);
     s.json(['task', 'done', doneId, '--score', '8', '--report']);
 
-    const plain = s.json(['task', 'start', 'Blocked plain task']);
+    const plain = s.json(['task', 'start', 'Blocked plain task', '--tag', 'docs']);
     s.json(['task', 'status', plain.task.id, 'blocked', '--note', 'waiting for external API credentials']);
 
     s.json(['task', 'reopen', doneId]);
@@ -375,6 +377,45 @@ test('aks retro aggregates TDD adherence, score, rework and blocked reasons', ()
     assert.ok(retro.blockedReasons.some((item) => /external API credentials/.test(item.reason)));
     assert.ok(Array.isArray(retro.improvements));
     assert.ok(retro.improvements.length >= 1 && retro.improvements.length <= 2);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('aks retro warns when there are no gated tasks instead of claiming the process is stable', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    s.json(['task', 'start', 'Documentation only task', '--tag', 'docs']);
+    const retro = s.json(['retro']);
+    assert.equal(retro.gatedTasks, 0);
+    assert.equal(retro.ungatedTasks, 1);
+    assert.match(retro.warning, /No gated tasks/);
+    assert.ok(!retro.improvements.some((item) => /Process is stable/.test(item)));
+    const text = s.run(['retro']);
+    assert.equal(text.status, 0, text.stderr);
+    assert.match(text.stdout, /Gated tasks: 0, ungated\/legacy: 1/);
+    assert.match(text.stdout, /Warning: No gated tasks/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('default gating tags untagged tasks as code and explicit non-code tag disables it', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const blocked = s.run(['task', 'start', 'Untagged default gate']);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /DoR incomplete for task TDD-\d+/);
+    assert.match(blocked.stderr, /TDD violation: no failing test recorded/);
+    const id = taskIdFromError(blocked.stderr);
+    const task = s.json(['task', 'show', id]);
+    assert.equal(task.status, 'blocked');
+    assert.ok(task.tags.includes('code'));
+    const nonCode = s.json(['task', 'start', 'Explicit non code task', '--tag', 'non-code']);
+    assert.equal(nonCode.task.status, 'in_progress');
+    assert.ok(!nonCode.task.tags.includes('code'));
   } finally {
     s.cleanup();
   }

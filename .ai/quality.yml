@@ -1,0 +1,90 @@
+quality_level: 1
+max: 10
+pass: 5
+
+about: >
+  Score is set only for complex tasks and only together with a report.
+  Sum of groups — score 0–10. `score < pass` → `not done`, otherwise `done`.
+  `quality_level` is the criteria version (like PHPStan level). Start at 1.
+  Raising the level is a manual decision when the project is ready for stricter
+  requirements; it is not changed automatically.
+
+# Task completion criteria. Each group has levels 0..max; the score is the sum
+# of the chosen levels across all groups.
+groups:
+  - name: Result
+    max: 4
+    levels:
+      "0": No changes or task not solved
+      "1": Partially, main scenario does not work
+      "2": Main scenario works, criteria partially met
+      "3": Criteria met, edge cases checked
+      "4": "Fully: criteria, backward compatibility, migrations and docs if needed"
+  - name: Tests
+    max: 3
+    levels:
+      "0": Tests not run and not written
+      "1": Existing tests pass
+      "2": Unit or integration tests added or updated
+      "3": E2E, contract or mutation tests on risky spots, if applicable
+  - name: Project tools
+    max: 2
+    levels:
+      "0": Not run
+      "1": Linter, formatter or type checker run
+      "2": Static analysis, build and other mandatory project checks pass
+  - name: Manual check and UX
+    max: 1
+    levels:
+      "0": Not checked or not applicable
+      "1": Scenarios checked; for UI — required resolutions, states and accessibility
+
+# TDD gates. Applied by default to tasks tagged `code` (and any tag listed in
+# applies_to). The red phase must be recorded before implementation starts.
+tdd:
+  required: true
+  applies_to: [code]
+  failing_test_exists: true
+  tests_pass: true
+  mutation_score_min: 60
+  min_adherence: 0.8
+  penalties:
+    failing_test_exists: 2
+    tests_pass: 3
+    mutation_score: 1
+
+test:
+  coverage: 80
+  mutation_score: 60
+
+# Definition of Ready: required fields before a gated task can start.
+dor:
+  applies_to: [code]
+  required:
+    - acceptance_criteria
+    - test_plan
+    - dependencies
+    - constraints
+
+# Definition of Done: operational gates before a gated task can close as done.
+dod:
+  applies_to: [code]
+  require_tests: true
+  coverage_min: 80
+  require_report: true
+  require_verifier: true
+
+# Automatic checks that must pass before a gated task can be closed as done.
+quality_gates:
+  - failing_test_exists
+  - tests_pass
+  - coverage
+  - report_filled
+  - verifier
+  - tdd_cycle
+
+# Task tags from this list require an explicit human approval before done.
+human_review_required_for:
+  - security
+  - payments
+  - data_migrations

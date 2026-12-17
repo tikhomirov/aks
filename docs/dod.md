@@ -2,7 +2,9 @@
 
 AKS turns `.ai/quality.yml` into executable gates. Existing `quality_level`,
 `max`, `pass` and `groups` remain compatible; new sections are optional and
-apply by default to tasks tagged `code` (`--tag code`).
+apply by default to tasks tagged `code`. In a project with configured
+`tdd`/`dor`/`dod` sections, untagged tasks get `code` automatically; explicit
+`--tag docs` or `--tag non-code` opts out.
 
 ## Configuration
 
@@ -95,7 +97,8 @@ After three failed `aks test repair` attempts the task becomes `blocked`,
 
 ## Retrospective and lessons
 
-`aks retro` aggregates TDD adherence against `tdd.min_adherence`, average score
+`aks retro` aggregates gated/ungated tasks, TDD adherence against
+`tdd.min_adherence`, average score
 and score by breakdown group, rework (reopened tasks), not_done tasks, typical
 blocked reasons and 1–2 process improvements. `aks reflect --suggest-rules`
 writes rules learned from not_done, blocked and low-score tasks to

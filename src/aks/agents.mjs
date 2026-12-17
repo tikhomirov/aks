@@ -58,7 +58,7 @@ export function agentDefinitions(home = os.homedir()) {
     bb: {
       name: 'bb',
       label: 'BB',
-      detect: [],
+      detect: [path.join(home, '.bb')],
       rules: path.join(home, '.bb/AGENTS.md'),
       config: null,
       skills: [path.join(home, '.bb/skills')],

@@ -15,6 +15,41 @@
       "ref": "main",
       "origin": "external",
       "own": true
+    },
+    {
+      "name": "mattpocock/skills",
+      "type": "git",
+      "url": "https://github.com/mattpocock/skills.git",
+      "ref": "main",
+      "origin": "external",
+      "include": [
+        "ask-matt",
+        "codebase-design",
+        "code-review",
+        "diagnosing-bugs",
+        "domain-modeling",
+        "implement",
+        "implement-spec",
+        "improve-codebase-architecture",
+        "prototype",
+        "pr",
+        "research",
+        "retro",
+        "tdd",
+        "to-spec",
+        "to-tickets",
+        "triage",
+        "wizard",
+        "handoff",
+        "writing-for-agents"
+      ],
+      "exclude": [
+        "grilling",
+        "wayfinder",
+        "grill-me",
+        "grill-with-docs",
+        "setup-matt-pocock-skills"
+      ]
     }
   ]
 }

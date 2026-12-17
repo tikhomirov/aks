@@ -1,9 +1,44 @@
-import { openMemory, openHistory, transaction } from './db.mjs';
+import { openMemory, openHistory } from './db.mjs';
 import { paths } from './paths.mjs';
-import { registerProject, projectById } from './project.mjs';
+import {
+  bindIntegrationProject,
+  findProjectByNormalizedPath,
+  projectById,
+  projectStatus as buildProjectStatus,
+  projectsByRemote,
+  rebindIntegrationProject,
+  resolveCanonicalProject,
+} from './project.mjs';
 import { remember, recall, getMemory, forgetMemory, formatMemory } from './memory.mjs';
 import { historySearch } from './history.mjs';
-import { completeTask, getTask, recordCoverage, recordMutation, recordRepair, recordTest, verifyTask } from './tasks.mjs';
+import {
+  projectSkillDraft,
+  projectSkillGet,
+  projectSkillsList,
+  projectSkillTransition,
+  syncProjectSkills,
+} from './project-skills.mjs';
+import {
+  completeTask,
+  createReport,
+  getTask,
+  listTasks,
+  normalizeTags,
+  qualitySettings,
+  recordCoverage,
+  recordMutation,
+  recordRepair,
+  recordTest,
+  reopenTask,
+  retro as computeRetro,
+  setTaskDor,
+  startTask,
+  taskAssign,
+  taskDor,
+  taskTags,
+  unblockTask,
+  verifyTask,
+} from './tasks.mjs';
 import { hashText, parseId } from './util.mjs';
 
 export const API_VERSION = 1;
@@ -19,10 +54,22 @@ function allowKeys(input, keys) {
   }
 }
 
+function optionalBoolean(value, label) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`${label} must be a boolean`);
+  return value;
+}
+
 function taskOperationId(context, operationId) {
   if (operationId === undefined || operationId === null) return null;
   required(operationId, 'Operation ID');
-  return hashText(JSON.stringify([context.source ?? 'api', context.projectId ?? null, operationId]));
+  return hashText(JSON.stringify([
+    context.source ?? 'api',
+    context.projectId ?? null,
+    context.taskId ?? null,
+    context.agentId ?? null,
+    operationId,
+  ]));
 }
 
 function validateBounds(input) {
@@ -39,7 +86,7 @@ export function createKnowledgeStore({ home } = {}) {
   const db = openMemory({ p });
   let history;
   const project = (context) => {
-    const found = context.projectId ? projectById(db, context.projectId) : null;
+    const found = context?.projectId ? projectById(db, context.projectId) : null;
     if (!found) throw new Error('A registered project context is required');
     return found;
   };
@@ -69,26 +116,61 @@ export function createKnowledgeStore({ home } = {}) {
         .get(required(serverId, 'Server ID'), required(externalProjectId, 'External project ID'));
       return row ? projectById(db, row.project_id) : null;
     },
-    bindProject({ serverId, externalProjectId, aksProjectId, name }) {
-      required(serverId, 'Server ID');
-      required(externalProjectId, 'External project ID');
-      required(name, 'Project name');
-      return transaction(db, () => {
-        const existing = this.resolveProject({ serverId, externalProjectId });
-        const target = aksProjectId ? projectById(db, aksProjectId) : null;
-        if (aksProjectId && !target) throw new Error('Unknown AKS project');
-        if (existing) {
-          if (target && target.id !== existing.id) throw new Error('Project binding already exists');
-          return existing;
+    resolveProjectContext(input = {}) {
+      allowKeys(input, ['serverId', 'externalProjectId', 'path', 'remote', 'aksProjectId']);
+      if (input.serverId && input.externalProjectId) {
+        const row = db.prepare('SELECT project_id FROM integration_projects WHERE server_id=? AND external_project_id=?')
+          .get(String(input.serverId), String(input.externalProjectId));
+        if (row) return projectById(db, row.project_id);
+      }
+      if (input.aksProjectId) {
+        const found = projectById(db, input.aksProjectId);
+        if (found) return found;
+        if (typeof input.aksProjectId === 'string' && (input.aksProjectId.includes('/') || input.aksProjectId.startsWith('.'))) {
+          return findProjectByNormalizedPath(db, input.aksProjectId);
         }
-        const found = target ?? registerProject(db, {
-          id: `bb_${hashText(JSON.stringify([serverId, externalProjectId])).slice(0, 24)}`,
-          name, path: null, domains: [],
-        });
-        db.prepare('INSERT INTO integration_projects(server_id, external_project_id, project_id) VALUES(?,?,?)')
-          .run(serverId, externalProjectId, found.id);
-        return found;
+        return null;
+      }
+      if (input.path) {
+        const found = findProjectByNormalizedPath(db, input.path);
+        if (found) return found;
+      }
+      if (input.remote) {
+        const matches = projectsByRemote(db, input.remote);
+        if (matches.length === 1) return matches[0];
+        if (matches.length > 1) {
+          throw new Error(`Multiple AKS projects share remote ${input.remote}: ${matches.map((row) => `${row.id} (${row.name})`).join(', ')}. Specify aksProjectId explicitly.`);
+        }
+      }
+      return null;
+    },
+    bindProject(input = {}) {
+      allowKeys(input, ['serverId', 'externalProjectId', 'aksProjectId', 'name', 'path', 'remote', 'code', 'domains']);
+      return bindIntegrationProject(db, input);
+    },
+    rebindProject(input = {}) {
+      allowKeys(input, ['serverId', 'externalProjectId', 'aksProjectId', 'dryRun', 'mergeFrom']);
+      const serverId = required(input.serverId, 'Server ID');
+      const externalProjectId = required(input.externalProjectId, 'External project ID');
+      const aksProjectId = required(input.aksProjectId, 'AKS project ID');
+      const dryRun = optionalBoolean(input.dryRun, 'dryRun') === true;
+      const target = resolveCanonicalProject(db, { aksProjectId });
+      const mergeFrom = input.mergeFrom === undefined || input.mergeFrom === null
+        ? null
+        : required(input.mergeFrom, 'mergeFrom');
+      return rebindIntegrationProject(db, {
+        serverId,
+        externalProjectId,
+        targetProjectId: target.id,
+        mergeFrom,
+        dryRun,
+        actor: 'api',
       });
+    },
+    projectStatus(context) {
+      const own = project(context);
+      const quality = qualitySettings(own.path ?? null);
+      return buildProjectStatus(db, own, { quality });
     },
     remember(context, input) {
       allowKeys(input, ['text', 'scope', 'type', 'key', 'title', 'domain', 'replace', 'expectedRevision',
@@ -136,10 +218,159 @@ export function createKnowledgeStore({ home } = {}) {
       history ??= openHistory({ p });
       return historySearch(history, { ...input, project: own.id });
     },
+    projectSkillsList(context, input = {}) {
+      allowKeys(input, ['all']);
+      const all = optionalBoolean(input.all, 'all') === true;
+      const own = project(context);
+      return projectSkillsList(db, own, { all, p });
+    },
+    projectSkillGet(context, input = {}) {
+      allowKeys(input, ['name']);
+      const own = project(context);
+      return projectSkillGet(db, own, { name: required(input.name, 'Skill name'), p });
+    },
+    projectSkillDraft(context, input = {}) {
+      allowKeys(input, ['name', 'description', 'body', 'source']);
+      const own = project(context);
+      if (typeof input.body !== 'string') throw new Error('body is required');
+      return projectSkillDraft(db, own, {
+        name: input.name,
+        description: input.description,
+        body: input.body,
+        source: input.source === undefined ? 'agent' : String(input.source),
+        p,
+      });
+    },
+    projectSkillTransition(context, input = {}) {
+      allowKeys(input, ['name', 'action']);
+      const own = project(context);
+      return projectSkillTransition(db, own, {
+        name: required(input.name, 'Skill name'),
+        action: input.action,
+        p,
+      });
+    },
+    projectSkillsSync(context, input = {}) {
+      allowKeys(input, []);
+      const own = project(context);
+      return syncProjectSkills(db, own, { p });
+    },
     tddStatus(context, input = {}) {
       allowKeys(input, ['taskId']);
       const own = project(context);
       return getTask(db, own, required(input.taskId, 'Task ID')).tdd;
+    },
+    taskStart(context, input = {}) {
+      allowKeys(input, ['description', 'tags', 'taskId', 'requireFailingTest', 'requireDor', 'kind',
+        'role', 'assignee', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      if (input.description !== undefined && input.description !== null && typeof input.description !== 'string') {
+        throw new Error('description must be a string');
+      }
+      if (input.taskId !== undefined && input.taskId !== null) required(input.taskId, 'Task ID');
+      const requireFailingTest = optionalBoolean(input.requireFailingTest, 'requireFailingTest');
+      const requireDor = optionalBoolean(input.requireDor, 'requireDor');
+      const tags = normalizeTags([
+        ...normalizeTags(input.tags),
+        ...normalizeTags(input.kind),
+      ]);
+      const started = startTask(db, {
+        project: own,
+        description: input.description ?? null,
+        tags,
+        taskId: input.taskId ?? null,
+        requireFailingTest,
+        requireDor,
+        role: input.role ?? null,
+        assignee: input.assignee ?? null,
+        kind: input.kind ?? null,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+      return getTask(db, own, started.id);
+    },
+    taskSetDor(context, input = {}) {
+      allowKeys(input, ['taskId', 'field', 'value', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      const task = setTaskDor(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        field: input.field,
+        value: input.value,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+      return getTask(db, own, task.id);
+    },
+    taskUnblock(context, input = {}) {
+      allowKeys(input, ['taskId', 'note', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      const task = unblockTask(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        note: input.note ?? null,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+      return getTask(db, own, task.id);
+    },
+    taskReopen(context, input = {}) {
+      allowKeys(input, ['taskId', 'note', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      const task = reopenTask(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        note: input.note ?? null,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+      return getTask(db, own, task.id);
+    },
+    taskReport(context, input = {}) {
+      allowKeys(input, ['taskId', 'force', 'dryRun', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      const force = optionalBoolean(input.force, 'force') === true;
+      const dryRun = optionalBoolean(input.dryRun, 'dryRun') === true;
+      return createReport(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        force,
+        dryRun,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskAssign(context, input = {}) {
+      allowKeys(input, ['taskId', 'role', 'assignee', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      const task = taskAssign(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        role: input.role,
+        assignee: input.assignee,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+      return getTask(db, own, task.id);
+    },
+    taskGet(context, input = {}) {
+      allowKeys(input, ['taskId']);
+      const own = project(context);
+      return getTask(db, own, required(input.taskId, 'Task ID'));
+    },
+    taskList(context, input = {}) {
+      allowKeys(input, ['status']);
+      const own = project(context);
+      return listTasks(db, own, { status: input.status ?? null }).map((task) => ({
+        ...task,
+        tags: taskTags(task),
+        dor: taskDor(task),
+      }));
+    },
+    retro(context, input = {}) {
+      allowKeys(input, []);
+      const own = project(context);
+      return computeRetro(db, own);
     },
     taskRecordTest(context, input = {}) {
       allowKeys(input, ['taskId', 'name', 'status', 'operationId', 'expectedRevision']);
@@ -168,12 +399,19 @@ export function createKnowledgeStore({ home } = {}) {
     taskVerify(context, input = {}) {
       allowKeys(input, ['taskId', 'fail', 'note', 'role', 'operationId', 'expectedRevision']);
       const own = project(context);
+      const role = input.role === undefined || input.role === null ? 'verifier' : String(input.role).trim().toLowerCase();
+      if (role !== 'verifier') {
+        throw new Error("Verification role from the integration API must be 'verifier'; human approval cannot be recorded from agent context");
+      }
+      const actor = context.agentId ?? context.source ?? 'api';
       return verifyTask(db, {
         project: own,
         taskId: required(input.taskId, 'Task ID'),
         fail: input.fail === true,
         note: input.note ?? null,
-        role: input.role ?? 'verifier',
+        role,
+        actor,
+        agentId: context.agentId ?? null,
         operationId: taskOperationId(context, input.operationId),
         expectedRevision: input.expectedRevision,
       });

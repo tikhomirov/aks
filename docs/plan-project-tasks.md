@@ -144,7 +144,7 @@ AGENTS.md
 
 ```bash
 aks project init --code ABC [--name ...] [--skills a,b|none] [--dry-run] [--upgrade] [--force]
-aks project skills link laraway pest-testing
+# глобальные навыки не линкуются в проект; проектные создаются через aks project skills draft|sync
 aks project list|info|current
 
 aks task start "Починить вебхуки"

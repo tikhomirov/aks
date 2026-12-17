@@ -6,7 +6,7 @@ import { paths, repoRoot } from './paths.mjs';
 import { redact, sha1, slugify, writeFileAtomic } from './util.mjs';
 
 export const SKILL_LIMITS = {
-  active: 30,
+  active: 60,
   descriptionChars: 180,
   bodyTokens: 2000,
   bodyChars: 8000,
@@ -25,7 +25,7 @@ export function validateSkillContent({ name, description, body }) {
   if (!name || !/^[a-z0-9][a-z0-9-]{1,60}$/.test(name)) errors.push('name: only a-z, 0-9 and hyphen, 2–60 characters');
   if (!description) errors.push('description: required');
   else if (description.length > SKILL_LIMITS.descriptionChars) errors.push(`description: more than ${SKILL_LIMITS.descriptionChars} characters`);
-  else if (!/Use when|Используй/i.test(description)) errors.push('description: needs a trigger "Use when…"');
+  else if (!/Use (?:when|before|after|for|to)\b|Используй/i.test(description)) errors.push('description: needs a trigger "Use when…"');
   if (!body || body.trim().length < 40) errors.push('body: procedure description is too short');
   const text = `${description}\n${body}`;
   if (SECRET_PATTERNS.some((re) => re.test(text))) errors.push('secret or key detected');

@@ -92,7 +92,7 @@ The person sets basic settings; the agent does the rest.
 2. Read the result: stack, versions, tools, problems, concepts, skill candidates.
 3. Verify detection against live configs and README; add to `AGENTS.md` and `knowledge/stack.md`, remove incorrect items.
 4. Fill in `glossary.md`, `knowledge/`, run and check commands.
-5. Skills: one candidate — already linked; when choosing between equivalent ones — ask the person one question with a recommendation and run `aks project skills link <name>`.
+5. Skills: global and project scopes are separate; one candidate — ask the person one question with a recommendation and create a project-local skill with `aks project skills draft --name <name> ...` (never link global skills as symlinks).
 6. Check `aks doctor --project`.
 
 Don't ask the person to run `aks ...`. The agent calls the CLI itself; the person answers only what cannot be determined from the project: code, goal and boundaries, choice between equivalent skills, access.

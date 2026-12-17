@@ -27,6 +27,32 @@ export const DESCRIPTION_LIMIT = 100;
 export const DEFAULT_PASS_SCORE = 5;
 export const REPAIR_LIMIT = 3;
 export const DEFAULT_DOR_FIELDS = ['acceptance_criteria', 'test_plan', 'dependencies', 'constraints'];
+export const TASK_ROLES = ['orchestrator', 'test-writer', 'implementer', 'verifier', 'human'];
+export const TASK_KINDS = ['code', 'docs', 'non-code'];
+
+export function normalizeRole(value) {
+  if (value === undefined || value === null) return null;
+  const role = String(value).trim().toLowerCase();
+  if (!role) return null;
+  if (role.length > 40 || !/^[a-z][a-z0-9-]*$/.test(role)) throw new Error(`Invalid task role: ${value}`);
+  return role;
+}
+
+export function normalizeAssignee(value) {
+  if (value === undefined || value === null) return null;
+  const assignee = String(value).trim();
+  if (!assignee) return null;
+  if (assignee.length > 120) throw new Error('Task assignee is too long (max 120 characters)');
+  return assignee;
+}
+
+export function normalizeKind(value) {
+  if (value === undefined || value === null) return null;
+  const kind = String(value).trim().toLowerCase();
+  if (!kind) return null;
+  if (!TASK_KINDS.includes(kind)) throw new Error(`Unknown task kind: ${value}. Allowed: ${TASK_KINDS.join(', ')}`);
+  return kind;
+}
 
 const DEFAULT_TDD = {
   enabled: true,
@@ -181,6 +207,7 @@ export function qualitySettings(root) {
   let file = ymlFile ?? path.join('.ai', 'quality.yml');
   let text = '';
   let exists = false;
+  const expectedSections = ['tdd', 'test', 'dor', 'dod', 'quality_gates', 'human_review_required_for'];
   if (ymlFile) {
     try {
       text = fs.readFileSync(ymlFile, 'utf8');
@@ -224,6 +251,13 @@ export function qualitySettings(root) {
     const human_review_required_for = (Array.isArray(rawReview) ? rawReview : String(rawReview).split(/[,\s]+/))
       .map((item) => String(item).trim().toLowerCase())
       .filter(Boolean);
+    const missing = expectedSections.filter((key) => {
+      if (key === 'dod') return parsed.dod === undefined && parsed.definition_of_done === undefined;
+      if (key === 'human_review_required_for') {
+        return parsed.human_review_required_for === undefined && parsed.review?.human_required === undefined;
+      }
+      return parsed[key] === undefined;
+    });
     return {
       file,
       level: Number(parsed.quality_level ?? parsed.qualityLevel ?? 1),
@@ -235,6 +269,7 @@ export function qualitySettings(root) {
       dod,
       quality_gates,
       human_review_required_for,
+      missing,
       exists: true,
     };
   }
@@ -254,6 +289,7 @@ export function qualitySettings(root) {
       dod: { ...DEFAULT_DOD, configured: false },
       quality_gates: null,
       human_review_required_for: [],
+      missing: [...expectedSections],
       exists: true,
     };
   }
@@ -268,8 +304,32 @@ export function qualitySettings(root) {
     dod: { ...DEFAULT_DOD, configured: false },
     quality_gates: null,
     human_review_required_for: [],
+    missing: [...expectedSections],
     exists: false,
   };
+}
+
+export function defaultGatingEnabled(quality) {
+  if (!quality?.exists) return false;
+  if (quality.tdd?.configured !== true || quality.dor?.configured !== true || quality.dod?.configured !== true) return false;
+  if (quality.tdd?.enabled === false || quality.tdd?.required === false) return false;
+  if (quality.dor?.enabled === false || quality.dod?.enabled === false) return false;
+  return true;
+}
+
+const GATING_OPT_OUT_TAGS = new Set(['docs', 'doc', 'non-code', 'noncode']);
+
+export function projectPathError(project) {
+  return new Error(`AKS project ${project.id} has no path. Bind BB project source path or run aks project init --code ${project.code ?? 'ABC'} in the project directory.`);
+}
+
+function requireProjectPath(project) {
+  if (!project.path) throw projectPathError(project);
+  return project.path;
+}
+
+function requireQualityProjectPath(project) {
+  if (!project.path && project.code) throw projectPathError(project);
 }
 
 export function tddStatus(db, task, quality = null) {
@@ -327,10 +387,10 @@ export function tddStatus(db, task, quality = null) {
       created_at: entry.created_at,
     })),
     verifier: verification
-      ? { status: verification.status, note: verification.note, role: verification.role, created_at: verification.created_at }
+      ? { status: verification.status, note: verification.note, role: verification.role, actor: verification.actor ?? null, created_at: verification.created_at }
       : null,
     human_review: humanReview
-      ? { status: humanReview.status, note: humanReview.note, role: humanReview.role, created_at: humanReview.created_at }
+      ? { status: humanReview.status, note: humanReview.note, role: humanReview.role, actor: humanReview.actor ?? null, created_at: humanReview.created_at }
       : null,
     issues,
     score_penalty,
@@ -342,8 +402,8 @@ export function adjustedScore(base, tdd) {
   return Math.max(0, Number(base) - Number(tdd?.score_penalty ?? 0));
 }
 
-function runTaskOperation(db, { operationId = null, action, request, taskId = null, expectedRevision = undefined }, fn) {
-  const requestHash = hashText(JSON.stringify({ action, request }));
+function runTaskOperation(db, { operationId = null, action, request, taskId = null, expectedRevision = undefined, shouldRecord = null }, fn) {
+  const requestHash = hashText(JSON.stringify({ action, request, expectedRevision: expectedRevision ?? null }));
   return transaction(db, () => {
     if (operationId) {
       const previous = db.prepare('SELECT * FROM task_operations WHERE id = ?').get(operationId);
@@ -354,6 +414,7 @@ function runTaskOperation(db, { operationId = null, action, request, taskId = nu
     }
     if (expectedRevision !== undefined && expectedRevision !== null) {
       if (!Number.isInteger(expectedRevision) || expectedRevision < 1) throw new Error('expectedRevision must be a positive integer');
+      if (!taskId) throw new Error('expectedRevision requires a task ID');
       const current = db.prepare('SELECT revision FROM tasks WHERE id = ?').get(taskId);
       if (!current) throw new Error(`Task not found: ${taskId}`);
       if (Number(current.revision) !== expectedRevision) {
@@ -361,7 +422,7 @@ function runTaskOperation(db, { operationId = null, action, request, taskId = nu
       }
     }
     const result = fn();
-    if (operationId) {
+    if (operationId && (!shouldRecord || shouldRecord(result))) {
       db.prepare('INSERT INTO task_operations(id, request_hash, result, created_at) VALUES(?,?,?,?)')
         .run(operationId, requestHash, JSON.stringify(result), now());
     }
@@ -369,16 +430,61 @@ function runTaskOperation(db, { operationId = null, action, request, taskId = nu
   });
 }
 
-export function startTask(db, { project, description, tags = [], taskId = null, requireFailingTest = undefined, requireDor = undefined }) {
+export function startTask(db, {
+  project,
+  description,
+  tags = [],
+  taskId = null,
+  requireFailingTest = undefined,
+  requireDor = undefined,
+  role = null,
+  assignee = null,
+  kind = null,
+  operationId = null,
+  expectedRevision = undefined,
+}) {
+  if (!project.code) throw new Error(`Project ${project.name} has no code. Run: aks project init --code ABC`);
+  requireQualityProjectPath(project);
+  if (expectedRevision !== undefined && expectedRevision !== null && !taskId) {
+    throw new Error('expectedRevision requires taskId');
+  }
   const quality = qualitySettings(project.path ?? null);
-  const inputTags = normalizeTags(tags);
-  const outcome = transaction(db, () => {
+  const taskRole = normalizeRole(role);
+  const taskAssignee = normalizeAssignee(assignee);
+  const taskKind = normalizeKind(kind);
+  let inputTags = normalizeTags(tags);
+  if (!taskId && defaultGatingEnabled(quality) && !inputTags.some((tag) => GATING_OPT_OUT_TAGS.has(tag)) && !inputTags.includes('code')) {
+    inputTags = normalizeTags([...inputTags, 'code']);
+  }
+  const requestedTaskId = taskId ? String(taskId).trim().toUpperCase() : null;
+  const outcome = runTaskOperation(db, {
+    operationId,
+    action: 'task_start',
+    request: {
+      taskId: requestedTaskId,
+      description: description ?? null,
+      tags: inputTags,
+      requireFailingTest: requireFailingTest ?? null,
+      requireDor: requireDor ?? null,
+      role: taskRole,
+      assignee: taskAssignee,
+      kind: taskKind,
+    },
+    taskId: requestedTaskId,
+    expectedRevision,
+    shouldRecord: (result) => !result.blocked,
+  }, () => {
     let task = null;
     let created = false;
     let descriptionText = '';
-    if (taskId) {
-      task = findTask(db, project, taskId);
-      if (task.status === 'in_progress') return { task, blocked: false, already: true };
+    if (requestedTaskId) {
+      task = findTask(db, project, requestedTaskId);
+      if (taskRole !== null || taskAssignee !== null || taskKind !== null) {
+        db.prepare('UPDATE tasks SET role = COALESCE(?, role), assignee = COALESCE(?, assignee), kind = COALESCE(?, kind), updated_at = ? WHERE id = ?')
+          .run(taskRole, taskAssignee, taskKind, now(), task.id);
+        task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+      }
+      if (task.status === 'in_progress') return { task, blocked: false, messages: [] };
       if (task.status === 'blocked') {
         const startedBefore = db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND to_status = 'in_progress' LIMIT 1").get(task.id);
         if (startedBefore) throw new Error(`Task ${task.id} is already blocked and cannot be started again`);
@@ -402,17 +508,17 @@ export function startTask(db, { project, description, tags = [], taskId = null, 
         const id = `${project.code}-${number}`;
         const timestamp = now();
         if (!previewTdd && !previewDor) {
-          db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
-            id, project.id, number, descriptionText, 'in_progress', JSON.stringify(inputTags), 0, '{}', timestamp, timestamp,
+          db.prepare(`INSERT INTO tasks(id, project_id, number, description, role, assignee, kind, status, tags, tdd_required, dor, created_at, updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+            id, project.id, number, descriptionText, taskRole, taskAssignee, taskKind, 'in_progress', JSON.stringify(inputTags), 0, '{}', timestamp, timestamp,
           );
           task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
           recordEvent(db, task, 'created', { to: 'in_progress' });
-          return { task, blocked: false };
+          return { task, blocked: false, messages: [] };
         }
-        db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
-          id, project.id, number, descriptionText, 'planned', JSON.stringify(inputTags), previewTdd ? 1 : 0, '{}', timestamp, timestamp,
+        db.prepare(`INSERT INTO tasks(id, project_id, number, description, role, assignee, kind, status, tags, tdd_required, dor, created_at, updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          id, project.id, number, descriptionText, taskRole, taskAssignee, taskKind, 'planned', JSON.stringify(inputTags), previewTdd ? 1 : 0, '{}', timestamp, timestamp,
         );
         task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
         created = true;
@@ -420,6 +526,11 @@ export function startTask(db, { project, description, tags = [], taskId = null, 
       }
     }
 
+    if (taskRole !== null || taskAssignee !== null || taskKind !== null) {
+      db.prepare('UPDATE tasks SET role = COALESCE(?, role), assignee = COALESCE(?, assignee), kind = COALESCE(?, kind), updated_at = ? WHERE id = ?')
+        .run(taskRole, taskAssignee, taskKind, now(), task.id);
+      task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    }
     const mergedTags = normalizeTags([...taskTags(task), ...inputTags]);
     if (JSON.stringify(mergedTags) !== task.tags) {
       db.prepare('UPDATE tasks SET tags = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(mergedTags), now(), task.id);
@@ -453,7 +564,7 @@ export function startTask(db, { project, description, tags = [], taskId = null, 
       if (task.status !== 'blocked') {
         const timestamp = now();
         const previous = task.status;
-        db.prepare("UPDATE tasks SET status = 'blocked', updated_at = ? WHERE id = ?").run(timestamp, task.id);
+        db.prepare("UPDATE tasks SET status = 'blocked', updated_at = ?, revision = revision + 1 WHERE id = ?").run(timestamp, task.id);
         task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
         recordEvent(db, task, 'blocked', { from: previous, to: 'blocked', note: messages.join('; ').slice(0, 500) });
       }
@@ -465,11 +576,35 @@ export function startTask(db, { project, description, tags = [], taskId = null, 
     db.prepare("UPDATE tasks SET status = 'in_progress', updated_at = ?, revision = revision + 1 WHERE id = ?").run(timestamp, task.id);
     const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     recordEvent(db, updated, created ? 'created' : 'started', { from: previous === 'in_progress' ? null : previous, to: 'in_progress' });
-    return { task: updated, blocked: false };
+    return { task: updated, blocked: false, messages: [] };
   });
 
   if (outcome.blocked) throw new Error(outcome.messages.join('\n'));
   return outcome.task;
+}
+
+export function taskAssign(db, { project, taskId, role = undefined, assignee = undefined, operationId = null, expectedRevision = undefined }) {
+  const task = findTask(db, project, taskId);
+  if (role === undefined && assignee === undefined) throw new Error('role or assignee is required');
+  const nextRole = role === undefined ? undefined : normalizeRole(role);
+  const nextAssignee = assignee === undefined ? undefined : normalizeAssignee(assignee);
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_assign',
+    request: { taskId: task.id, role: nextRole ?? null, assignee: nextAssignee ?? null, roleSet: role !== undefined, assigneeSet: assignee !== undefined },
+    taskId: task.id,
+    expectedRevision,
+  }, () => {
+    const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    const roleValue = role === undefined ? current.role : nextRole;
+    const assigneeValue = assignee === undefined ? current.assignee : nextAssignee;
+    db.prepare('UPDATE tasks SET role = ?, assignee = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
+      .run(roleValue ?? null, assigneeValue ?? null, now(), current.id);
+    recordEvent(db, current, 'assigned', {
+      note: [roleValue ? `role=${roleValue}` : null, assigneeValue ? `assignee=${assigneeValue}` : null].filter(Boolean).join(', ').slice(0, 500) || null,
+    });
+    return db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
+  });
 }
 
 export function listTasks(db, project, { status = null } = {}) {
@@ -531,20 +666,28 @@ export function setTaskStatus(db, { project, taskId, status, note = null }) {
   return applyStatus(db, task, status, { note });
 }
 
-export function reopenTask(db, { project, taskId, note = null }) {
+export function reopenTask(db, { project, taskId, note = null, operationId = null, expectedRevision = undefined }) {
   const task = findTask(db, project, taskId);
-  if (!isFinalStatus(task.status)) throw new Error(`Task ${task.id} is not closed: ${TASK_STATUSES[task.status]}`);
-  const timestamp = now();
-  return transaction(db, () => {
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_reopen',
+    request: { taskId: task.id, note: note ?? null },
+    taskId: task.id,
+    expectedRevision,
+  }, () => {
+    const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (!isFinalStatus(current.status)) throw new Error(`Task ${current.id} is not closed: ${TASK_STATUSES[current.status]}`);
+    const timestamp = now();
     db.prepare('UPDATE tasks SET status = ?, score = NULL, score_breakdown = NULL, closed_at = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?')
-      .run('in_progress', timestamp, task.id);
-    recordEvent(db, task, 'reopened', { from: task.status, to: 'in_progress', note });
-    return db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+      .run('in_progress', timestamp, current.id);
+    recordEvent(db, current, 'reopened', { from: current.status, to: 'in_progress', note });
+    return db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
   });
 }
 
 function reportFile(project, taskId) {
-  return path.join(project.path, 'Reports', `${taskId}.md`);
+  const root = requireProjectPath(project);
+  return path.join(root, 'Reports', `${taskId}.md`);
 }
 
 export function recordTest(db, { project, taskId, name, status, operationId = null, expectedRevision = undefined }) {
@@ -552,6 +695,7 @@ export function recordTest(db, { project, taskId, name, status, operationId = nu
   if (!cleanName) throw new Error('Test name is required: --name <test_name>');
   if (!['failing', 'passing'].includes(status)) throw new Error('Test status must be failing or passing');
   const task = findTask(db, project, taskId);
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   const result = runTaskOperation(db, {
     operationId,
@@ -579,8 +723,9 @@ export function recordTest(db, { project, taskId, name, status, operationId = nu
   return result;
 }
 
-export function setTaskDor(db, { project, taskId, field, value }) {
+export function setTaskDor(db, { project, taskId, field, value, operationId = null, expectedRevision = undefined }) {
   const task = findTask(db, project, taskId);
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   const allowed = quality.dor.required?.length ? quality.dor.required : DEFAULT_DOR_FIELDS;
   const name = String(field ?? '').trim().toLowerCase();
@@ -589,12 +734,19 @@ export function setTaskDor(db, { project, taskId, field, value }) {
   }
   const text = String(value ?? '').trim();
   if (!text) throw new Error(`DoR field ${name} cannot be empty`);
-  return transaction(db, () => {
-    const dor = { ...taskDor(task), [name]: text };
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_dor',
+    request: { taskId: task.id, field: name, value: text },
+    taskId: task.id,
+    expectedRevision,
+  }, () => {
+    const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    const dor = { ...taskDor(current), [name]: text };
     db.prepare('UPDATE tasks SET dor = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
-      .run(JSON.stringify(dor), now(), task.id);
-    recordEvent(db, task, `dor:${name}`, { note: text.slice(0, 200) });
-    return db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+      .run(JSON.stringify(dor), now(), current.id);
+    recordEvent(db, current, `dor:${name}`, { note: text.slice(0, 200) });
+    return db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
   });
 }
 
@@ -620,6 +772,7 @@ function writeRepairReport(project, task, attempts) {
 
 export function recordRepair(db, { project, taskId, error = null, limit = REPAIR_LIMIT, operationId = null, expectedRevision = undefined }) {
   const task = findTask(db, project, taskId);
+  requireQualityProjectPath(project);
   return runTaskOperation(db, {
     operationId,
     action: 'test_repair',
@@ -674,35 +827,43 @@ export function recordRepair(db, { project, taskId, error = null, limit = REPAIR
   });
 }
 
-export function unblockTask(db, { project, taskId, note = null }) {
+export function unblockTask(db, { project, taskId, note = null, operationId = null, expectedRevision = undefined }) {
   const task = findTask(db, project, taskId);
-  if (task.status !== 'blocked') throw new Error(`Task ${task.id} is not blocked: ${TASK_STATUSES[task.status]}`);
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
-  const tags = taskTags(task);
-  const everStarted = db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND to_status = 'in_progress' LIMIT 1").get(task.id);
-  if (!everStarted) {
-    const messages = [];
-    const dorRequired = dorRequiredFor(quality, tags);
-    if (dorRequired) {
-      const dor = taskDor(task);
-      const requiredFields = quality.dor.required?.length ? quality.dor.required : DEFAULT_DOR_FIELDS;
-      const missing = requiredFields.filter((field) => !String(dor[field] ?? '').trim());
-      if (missing.length) messages.push(`DoR incomplete. Missing fields: ${missing.join(', ')}`);
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_unblock',
+    request: { taskId: task.id, note: note ?? null },
+    taskId: task.id,
+    expectedRevision,
+  }, () => {
+    const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (current.status !== 'blocked') throw new Error(`Task ${current.id} is not blocked: ${TASK_STATUSES[current.status]}`);
+    const tags = taskTags(current);
+    const everStarted = db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND to_status = 'in_progress' LIMIT 1").get(current.id);
+    if (!everStarted) {
+      const messages = [];
+      const dorRequired = dorRequiredFor(quality, tags);
+      if (dorRequired) {
+        const dor = taskDor(current);
+        const requiredFields = quality.dor.required?.length ? quality.dor.required : DEFAULT_DOR_FIELDS;
+        const missing = requiredFields.filter((field) => !String(dor[field] ?? '').trim());
+        if (missing.length) messages.push(`DoR incomplete. Missing fields: ${missing.join(', ')}`);
+      }
+      const tddRequired = current.tdd_required === null || current.tdd_required === undefined
+        ? tddRequiredFor(quality, tags)
+        : Boolean(current.tdd_required);
+      if (tddRequired) {
+        const failing = db.prepare("SELECT 1 FROM task_tests WHERE task_id = ? AND status = 'failing' LIMIT 1").get(current.id);
+        if (!failing) messages.push('TDD violation: no failing test recorded');
+      }
+      if (messages.length) throw new Error(`Cannot unblock task ${current.id}: ${messages.join('; ')}`);
     }
-    const tddRequired = task.tdd_required === null || task.tdd_required === undefined
-      ? tddRequiredFor(quality, tags)
-      : Boolean(task.tdd_required);
-    if (tddRequired) {
-      const failing = db.prepare("SELECT 1 FROM task_tests WHERE task_id = ? AND status = 'failing' LIMIT 1").get(task.id);
-      if (!failing) messages.push('TDD violation: no failing test recorded');
-    }
-    if (messages.length) throw new Error(`Cannot unblock task ${task.id}: ${messages.join('; ')}`);
-  }
-  return transaction(db, () => {
     const timestamp = now();
     db.prepare("UPDATE tasks SET status = 'in_progress', repair_attempts = 0, closed_at = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?")
-      .run(timestamp, task.id);
-    const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+      .run(timestamp, current.id);
+    const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
     recordEvent(db, updated, 'unblocked', { from: 'blocked', to: 'in_progress', note });
     return updated;
   });
@@ -717,20 +878,25 @@ export function verifyTask(db, {
   expectedRevision = undefined,
   actor = 'verifier',
   role = 'verifier',
+  agentId = null,
 }) {
   const task = findTask(db, project, taskId);
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   const cleanRole = String(role ?? 'verifier').trim().toLowerCase();
   if (!['verifier', 'human'].includes(cleanRole)) throw new Error('Verification role must be verifier or human');
   return runTaskOperation(db, {
     operationId,
     action: 'task_verify',
-    request: { taskId: task.id, fail: Boolean(fail), note: note ?? null, actor, role: cleanRole },
+    request: { taskId: task.id, fail: Boolean(fail), note: note ?? null, actor, role: cleanRole, agentId: agentId ?? null },
     taskId: task.id,
     expectedRevision,
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (isFinalStatus(current.status)) throw new Error(`Task ${current.id} is already closed: ${TASK_STATUSES[current.status]}`);
+    if (current.assignee && agentId && String(current.assignee) === String(agentId)) {
+      throw new Error('Verifier must be a different agent/thread than assignee');
+    }
     const status = fail ? 'fail' : 'pass';
     if (!fail && cleanRole === 'verifier') {
       const tdd = tddStatus(db, current, quality);
@@ -877,6 +1043,8 @@ export function completeTask(db, { project, taskId, score = null, report = null,
     expectedRevision,
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    requireQualityProjectPath(project);
+    if (!project.path && (score !== null || report !== null)) throw projectPathError(project);
     if (score === null && report === null) {
       const gates = completionGates(db, project, current, quality);
       if (gates.issues.length) {
@@ -925,6 +1093,7 @@ export function recordCoverage(db, { project, taskId, percent, operationId = nul
   const task = findTask(db, project, taskId);
   const value = Number(percent);
   if (!Number.isFinite(value) || value < 0 || value > 100) throw new Error('Coverage percent must be a number 0..100');
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   return runTaskOperation(db, {
     operationId,
@@ -946,6 +1115,7 @@ export function recordMutation(db, { project, taskId, score, operationId = null,
   const task = findTask(db, project, taskId);
   const value = Number(score);
   if (!Number.isFinite(value) || value < 0 || value > 100) throw new Error('Mutation score must be a number 0..100');
+  requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   return runTaskOperation(db, {
     operationId,
@@ -1038,6 +1208,13 @@ export function retro(db, project) {
   if (average_score !== null && average_score < Number(quality.pass)) {
     improvements.push(`Average score ${average_score} is below pass ${quality.pass}: strengthen acceptance checks and report self-check.`);
   }
+  const ungatedTasks = tasks.length - tddTasks.length;
+  const warning = tddTasks.length === 0
+    ? (tasks.length === 0
+      ? 'No tasks yet: TDD adherence cannot be evaluated.'
+      : `No gated tasks: TDD adherence cannot be evaluated (${ungatedTasks} ungated/legacy task${ungatedTasks === 1 ? '' : 's'}).`)
+    : null;
+  if (warning && !improvements.length) improvements.push(warning);
   if (!improvements.length) {
     improvements.push('Process is stable: keep the TDD cycle and update lessons after each failed task.');
   }
@@ -1046,8 +1223,13 @@ export function retro(db, project) {
     generatedAt: now(),
     project: project.code,
     tasks: tasks.length,
+    gatedTasks: tddTasks.length,
+    ungatedTasks,
+    warning,
     tdd: {
       required: tddTasks.length,
+      gated: tddTasks.length,
+      ungated: ungatedTasks,
       adherent: adherent.length,
       adherence,
       min_adherence: minAdherence,
@@ -1060,17 +1242,33 @@ export function retro(db, project) {
   };
 }
 
-export function createReport(db, { project, taskId, force = false, dryRun = false }) {
+export function createReport(db, {
+  project,
+  taskId,
+  force = false,
+  dryRun = false,
+  operationId = null,
+  expectedRevision = undefined,
+}) {
+  requireProjectPath(project);
   const task = findTask(db, project, taskId);
-  const file = reportFile(project, task.id);
-  const relative = path.posix.join('Reports', `${task.id}.md`);
-  const exists = fs.existsSync(file);
-  if (exists && !force) return { file, relative, action: 'kept' };
-  const quality = qualitySettings(project.path ?? null);
-  const criteriaFile = project.path
-    ? path.relative(project.path, quality.file).split(path.sep).join('/')
-    : '.ai/quality.yml';
-  const content = `# ${task.id}. ${task.description}
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_report',
+    request: { taskId: task.id, force: Boolean(force), dryRun: Boolean(dryRun) },
+    taskId: task.id,
+    expectedRevision,
+    shouldRecord: (result) => !dryRun && result?.action !== undefined,
+  }, () => {
+    const file = reportFile(project, task.id);
+    const relative = path.posix.join('Reports', `${task.id}.md`);
+    const exists = fs.existsSync(file);
+    if (exists && !force) return { file, relative, action: 'kept' };
+    const quality = qualitySettings(project.path ?? null);
+    const criteriaFile = project.path
+      ? path.relative(project.path, quality.file).split(path.sep).join('/')
+      : '.ai/quality.yml';
+    const content = `# ${task.id}. ${task.description}
 
 ## 1. Why
 What task we solved and what result was considered success.
@@ -1088,8 +1286,9 @@ Score: —/${quality.max}. Pass threshold: ${quality.pass}. Criteria: ${criteria
 2. What did I check to be sure the goal is achieved?
 3. What could go wrong and how did I exclude it?
 `;
-  if (!dryRun) writeFileAtomic(file, content);
-  return { file, relative, action: exists ? 'replaced' : 'created', dryRun };
+    if (!dryRun) writeFileAtomic(file, content);
+    return { file, relative, action: exists ? 'replaced' : 'created', dryRun };
+  });
 }
 
 export function renderTasks(project, tasks) {
@@ -1128,6 +1327,9 @@ export function taskSummary(db, project) {
 export function formatTask(task) {
   const details = [];
   const tags = taskTags(task);
+  if (task.role) details.push(`role ${task.role}`);
+  if (task.assignee) details.push(`assignee ${task.assignee}`);
+  if (task.kind) details.push(`kind ${task.kind}`);
   if (tags.length) details.push(tags.join(','));
   if (task.score !== null && task.score !== undefined) details.push(`score ${task.score}/10`);
   if (task.report_path) details.push(task.report_path);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ensureDirs, repoRoot } from './paths.mjs';
-import { parseSkillFile } from './skills.mjs';
+import { parseSkillFile, SKILL_LIMITS } from './skills.mjs';
 import { now, readJson, writeJson } from './util.mjs';
 
 const DEFAULT_MANIFEST = path.join(repoRoot, 'skills', 'sources.json');
@@ -327,7 +327,7 @@ export function syncSkills(db, p, { dryRun = false, offline = false, update = fa
       } else {
         if (!exists && db) {
           const active = db.prepare("SELECT COUNT(*) AS count FROM skills WHERE status = 'active'").get().count;
-          if (active >= 30) {
+          if (active >= SKILL_LIMITS.active) {
             report.conflicts.push({ name: skill.name, source: source.name, reason: 'active-limit' });
             continue;
           }

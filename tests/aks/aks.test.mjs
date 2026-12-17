@@ -6,6 +6,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { createKnowledgeStore } from '../../src/aks/api.mjs';
+import { agentDefinitions, detectAgents } from '../../src/aks/agents.mjs';
 
 const bin = fileURLToPath(new URL('../../bin/aks', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -178,15 +180,15 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     assert.equal(duplicate.status, 1);
     assert.match(duplicate.stderr, /is already taken/);
 
-    const first = s.json(['task', 'start', 'Fix duplicate webhooks']);
+    const first = s.json(['task', 'start', 'Fix duplicate webhooks', '--tag', 'docs']);
     assert.equal(first.task.id, 'ABC-1');
     assert.equal(first.task.status, 'in_progress');
-    const second = s.json(['task', 'start', 'Set up orders export to iiko']);
+    const second = s.json(['task', 'start', 'Set up orders export to iiko', '--tag', 'docs']);
     assert.equal(second.task.id, 'ABC-2');
-    const tooLong = s.run(['task', 'start', 'x'.repeat(101)]);
+    const tooLong = s.run(['task', 'start', 'x'.repeat(101), '--tag', 'docs']);
     assert.equal(tooLong.status, 1);
     assert.match(tooLong.stderr, /100/);
-    const third = s.json(['task', 'start', 'Third task']);
+    const third = s.json(['task', 'start', 'Third task', '--tag', 'non-code']);
     assert.equal(third.task.id, 'ABC-3', 'rejected task must not consume a number');
 
     const tasksFile = path.join(s.project, '.ai', 'TASKS.md');
@@ -309,7 +311,7 @@ test('project upgrade migrates Memory to HANDOFF and preserves proposals in back
   }
 });
 
-test('project init detects stack and links only relevant skills', () => {
+test('project init detects stack and keeps project skills separate from global skills', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
@@ -348,12 +350,13 @@ test('project init detects stack and links only relevant skills', () => {
     assert.ok(init.skills.selected.includes('pest-testing'));
     assert.ok(!init.skills.selected.includes('laraway'), 'choice skills wait for the human');
     assert.ok(init.skills.choices.some((choice) => choice.group === 'laravel-style' && choice.recommended === 'laraway'));
-    assert.ok(fs.lstatSync(path.join(s.project, '.agents', 'skills', 'pest-testing')).isSymbolicLink());
+    assert.equal(fs.existsSync(path.join(s.project, '.agents', 'skills', 'pest-testing')), false, 'global skills must not be symlinked into a project');
     assert.equal(fs.existsSync(path.join(s.project, '.agents', 'skills', 'laraway')), false);
 
     const linked = s.json(['project', 'skills', 'link', 'laraway']);
-    assert.equal(linked.linked.filter((item) => item.action === 'linked').length, 1);
-    assert.ok(fs.lstatSync(path.join(s.project, '.agents', 'skills', 'laraway')).isSymbolicLink());
+    assert.deepEqual(linked.linked, []);
+    assert.match(linked.note, /not linked/i);
+    assert.equal(fs.existsSync(path.join(s.project, '.agents', 'skills', 'laraway')), false);
     const missing = s.run(['project', 'skills', 'link', 'nope']);
     assert.equal(missing.status, 1);
     assert.match(missing.stdout, /nope/);
@@ -698,5 +701,124 @@ test('MCP exposes skills list/search/get/draft tools', () => {
     assert.equal(listed, 'No active skills found.', 'drafts must not be exposed as active skills');
   } finally {
     s.cleanup();
+  }
+});
+
+test('project quality --upgrade appends missing sections with backup and project status reports details', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    s.json(['project', 'init', '--code', 'QUP']);
+    const qualityFile = path.join(s.project, '.ai', 'quality.yml');
+    const original = fs.readFileSync(qualityFile, 'utf8');
+    const subset = `${original.split(/\n# TDD gates/)[0]}\ncustom_key: keep-me\n`;
+    fs.writeFileSync(qualityFile, subset);
+
+    const dry = s.json(['project', 'quality', '--upgrade', '--dry-run']);
+    assert.equal(dry.action, 'would-update');
+    assert.ok(dry.added.includes('tdd'));
+    assert.ok(dry.added.includes('test'));
+    assert.ok(dry.added.includes('dor'));
+    assert.ok(dry.added.includes('dod'));
+    assert.ok(dry.added.includes('quality_gates'));
+    assert.ok(dry.added.includes('human_review_required_for'));
+    assert.equal(dry.backup, null);
+    assert.equal(fs.readFileSync(qualityFile, 'utf8'), subset);
+
+    const upgraded = s.json(['project', 'quality', '--upgrade']);
+    assert.equal(upgraded.action, 'updated');
+    assert.ok(upgraded.backup && fs.existsSync(upgraded.backup));
+    const content = fs.readFileSync(qualityFile, 'utf8');
+    assert.match(content, /custom_key: keep-me/);
+    assert.match(content, /^tdd:/m);
+    assert.match(content, /^test:/m);
+    assert.match(content, /^dor:/m);
+    assert.match(content, /^dod:/m);
+    assert.match(content, /^quality_gates:/m);
+    assert.match(content, /^human_review_required_for:/m);
+    assert.equal((content.match(/^quality_level:/gm) ?? []).length, 1, 'existing keys must not be duplicated');
+
+    const again = s.json(['project', 'quality', '--upgrade']);
+    assert.equal(again.action, 'kept');
+    assert.deepEqual(again.added, []);
+
+    const info = s.json(['project', 'info']);
+    assert.equal(info.code, 'QUP');
+    assert.equal(info.path, fs.realpathSync(s.project));
+    assert.ok(info.quality && info.quality.exists);
+    assert.ok(info.quality.missing.length === 0);
+    assert.ok(info.counts && info.counts.tasks);
+    assert.ok(Array.isArray(info.bindings));
+    assert.ok(Array.isArray(info.duplicates));
+    const status = s.json(['project', 'status']);
+    assert.equal(status.id, info.id);
+    assert.equal(status.code, 'QUP');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('CLI project rebind dry-run and apply moves integration memory', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    s.json(['project', 'init', '--code', 'REB']);
+    const store = createKnowledgeStore({ home: s.aksHome });
+    let old;
+    let target;
+    let saved;
+    try {
+      old = store.bindProject({ serverId: 'srv', externalProjectId: 'old', name: 'Old CLI project', code: 'OLD' });
+      target = store.bindProject({ serverId: 'srv', externalProjectId: 'reb', name: 'Rebound', path: s.project });
+      assert.equal(target.code, 'REB');
+      saved = store.remember({ projectId: old.id, agentId: 'agent-cli' }, {
+        text: 'CLI rebind fact', key: 'rebind.cli',
+      });
+    } finally {
+      store.close();
+    }
+    const db = new DatabaseSync(path.join(s.aksHome, 'data', 'aks.db'));
+    try {
+      const ts = Date.now();
+      db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
+        VALUES('OLD-1', ?, 1, 'Old CLI task', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
+        .run(old.id, ts, ts);
+    } finally { db.close(); }
+
+    const dry = s.json(['project', 'rebind', '--server', 'srv', '--external', 'old', '--to', 'REB', '--dry-run']);
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.applied, false);
+    assert.deepEqual(dry.counts, { memories: 1, tasks: 1 });
+
+    const applied = s.json(['project', 'rebind', '--server', 'srv', '--external', 'old', '--to', target.id]);
+    assert.equal(applied.applied, true);
+    assert.equal(applied.to, target.id);
+    assert.deepEqual(applied.counts, { memories: 1, tasks: 1 });
+
+    const reopened = createKnowledgeStore({ home: s.aksHome });
+    try {
+      assert.equal(reopened.resolveProject({ serverId: 'srv', externalProjectId: 'old' }).id, target.id);
+      assert.equal(reopened.recall({ projectId: target.id }, { query: 'CLI rebind fact' }).items.length, 1);
+      assert.equal(reopened.recall({ projectId: old.id }, { query: 'CLI rebind fact' }).items.length, 0);
+      assert.equal(reopened.get({ projectId: target.id }, saved.memory.id).body, saved.memory.body);
+      assert.equal(reopened.taskGet({ projectId: target.id }, { taskId: 'OLD-1' }).project_id, target.id);
+      assert.equal(reopened.projectStatus({ projectId: target.id }).bindings.length, 2);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('BB agent definition is detected when ~/.bb exists', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-bb-agent-'));
+  try {
+    fs.mkdirSync(path.join(home, '.bb'), { recursive: true });
+    const defs = agentDefinitions(home);
+    assert.equal(defs.bb.detect[0], path.join(home, '.bb'));
+    assert.ok(detectAgents({ home }).some((agent) => agent.name === 'bb'));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

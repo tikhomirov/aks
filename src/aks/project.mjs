@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import path from 'path';
 import os from 'os';
 import { execFileSync } from 'child_process';
+import { parse as parseYaml } from 'yaml';
+import { transaction } from './db.mjs';
 import { paths } from './paths.mjs';
-import { linkSkillsToAgents } from './skills.mjs';
+import { syncProjectSkills } from './project-skills.mjs';
 import { detectProfile, stackLine, stackMarkdown } from './detect.mjs';
-import { now, sha1, slugify } from './util.mjs';
+import { backupFile, hashText, now, sha1, slugify, writeFileAtomic } from './util.mjs';
 
 const AGENTS_TEMPLATE = new URL('./templates/project-AGENTS.md', import.meta.url);
 const INDEX_TEMPLATE = new URL('./templates/project-INDEX.md', import.meta.url);
@@ -14,6 +16,15 @@ const GLOSSARY_TEMPLATE = new URL('./templates/project-glossary.md', import.meta
 
 function readTemplate(url) {
   return fs.readFileSync(url, 'utf8');
+}
+
+function hasArchivedColumn(db) {
+  try {
+    db.prepare('SELECT archived_at FROM projects LIMIT 0');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function normalizePath(value) {
@@ -118,13 +129,14 @@ export function registerProject(db, project, { update = true } = {}) {
     domains: typeof project.domains === 'string' ? project.domains : JSON.stringify(project.domains ?? []),
     private: project.private ? 1 : 0,
     code: project.code ? normalizeCode(project.code) : null,
+    archived_at: existing?.archived_at ?? project.archived_at ?? null,
     created_at: existing?.created_at ?? timestamp,
     last_seen: timestamp,
   };
   if (existing && !update) return existing;
   db.prepare(`
-    INSERT INTO projects(id, path, name, remote, domains, private, code, created_at, last_seen)
-    VALUES(?,?,?,?,?,?,?,?,?)
+    INSERT INTO projects(id, path, name, remote, domains, private, code, archived_at, created_at, last_seen)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET
       path = excluded.path,
       name = excluded.name,
@@ -132,14 +144,17 @@ export function registerProject(db, project, { update = true } = {}) {
       domains = excluded.domains,
       private = excluded.private,
       code = COALESCE(excluded.code, projects.code),
+      archived_at = COALESCE(projects.archived_at, excluded.archived_at),
       last_seen = excluded.last_seen
-  `).run(values.id, values.path, values.name, values.remote, values.domains, values.private, values.code, values.created_at, values.last_seen);
+  `).run(values.id, values.path, values.name, values.remote, values.domains, values.private, values.code, values.archived_at, values.created_at, values.last_seen);
   return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
 }
 
 export function findProjectByPath(db, cwd) {
   const current = normalizePath(cwd);
-  const rows = db.prepare('SELECT * FROM projects WHERE path IS NOT NULL').all();
+  const rows = (hasArchivedColumn(db)
+    ? db.prepare('SELECT * FROM projects WHERE path IS NOT NULL AND archived_at IS NULL')
+    : db.prepare('SELECT * FROM projects WHERE path IS NOT NULL')).all();
   let best = null;
   for (const row of rows) {
     if (current === row.path || current.startsWith(`${row.path}${path.sep}`)) {
@@ -167,8 +182,402 @@ export function projectById(db, id) {
   return db.prepare('SELECT * FROM projects WHERE id = ? OR path = ? OR code = ?').get(value, value, value.toUpperCase()) ?? null;
 }
 
-export function listProjects(db) {
-  return db.prepare('SELECT * FROM projects ORDER BY last_seen DESC').all();
+export function listProjects(db, { all = false } = {}) {
+  if (all || !hasArchivedColumn(db)) return db.prepare('SELECT * FROM projects ORDER BY last_seen DESC').all();
+  return db.prepare('SELECT * FROM projects WHERE archived_at IS NULL ORDER BY last_seen DESC').all();
+}
+
+export function findProjectByNormalizedPath(db, value) {
+  if (!value) return null;
+  const normalized = normalizePath(value);
+  return db.prepare('SELECT * FROM projects WHERE path = ?').get(normalized) ?? null;
+}
+
+export function projectsByRemote(db, remote) {
+  const value = String(remote ?? '').trim();
+  if (!value) return [];
+  return (hasArchivedColumn(db)
+    ? db.prepare('SELECT * FROM projects WHERE remote = ? AND archived_at IS NULL')
+    : db.prepare('SELECT * FROM projects WHERE remote = ?')).all(value);
+}
+
+function normalizeDomains(value) {
+  if (value === undefined || value === null) return [];
+  let list = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      list = value.split(/[,\s]+/);
+    }
+  }
+  if (!Array.isArray(list)) list = [list];
+  return [...new Set(list.map((item) => String(item).trim()).filter(Boolean))];
+}
+
+function mergeDomains(current, incoming) {
+  return [...new Set([...normalizeDomains(current), ...normalizeDomains(incoming)])].sort();
+}
+
+function projectPathLike(value) {
+  return typeof value === 'string' && (value.includes('/') || value.startsWith('.') || value.startsWith('~'));
+}
+
+// Resolves an existing project by explicit id/code/path, normalized path, or unique remote.
+// Never creates a project; ambiguous remotes are an error instead of a silent guess.
+export function resolveCanonicalProject(db, {
+  aksProjectId = null,
+  path: projectSourcePath = null,
+  remote = null,
+  allowMissing = false,
+} = {}) {
+  if (aksProjectId) {
+    let found = projectById(db, aksProjectId);
+    if (!found && projectPathLike(aksProjectId)) found = findProjectByNormalizedPath(db, aksProjectId);
+    if (found) return found;
+    throw new Error(`Unknown AKS project: ${aksProjectId}`);
+  }
+  if (projectSourcePath) {
+    const found = findProjectByNormalizedPath(db, projectSourcePath);
+    if (found) return found;
+  }
+  if (remote) {
+    const matches = projectsByRemote(db, remote);
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new Error(`Multiple AKS projects share remote ${remote}: ${matches.map((row) => `${row.id} (${row.name})`).join(', ')}. Specify aksProjectId explicitly.`);
+    }
+  }
+  return null;
+}
+
+function enrichProjectRecord(db, project, { name = null, path: projectSourcePath = null, remote = null, code = null, domains = undefined } = {}) {
+  const next = { ...project };
+  let changed = false;
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  // A canonical AKS project keeps its own name; BB project names are aliases.
+  // Only fill a missing/placeholder name.
+  if (cleanName && cleanName !== project.name && (!project.name || project.name === project.id)) {
+    next.name = cleanName;
+    changed = true;
+  }
+  if (projectSourcePath && !project.path) {
+    const normalized = normalizePath(projectSourcePath);
+    const owner = db.prepare('SELECT * FROM projects WHERE path = ? AND id <> ?').get(normalized, project.id);
+    if (owner) throw new Error(`Path ${normalized} is already used by project ${owner.name} (${owner.id}).`);
+    next.path = normalized;
+    changed = true;
+  }
+  if (remote !== null && remote !== undefined && String(remote).trim() && String(remote).trim() !== project.remote) {
+    next.remote = String(remote).trim();
+    changed = true;
+  }
+  if (domains !== undefined) {
+    const merged = mergeDomains(project.domains, domains);
+    const current = JSON.stringify(normalizeDomains(project.domains).sort());
+    if (JSON.stringify(merged) !== current) {
+      next.domains = JSON.stringify(merged);
+      changed = true;
+    }
+  }
+  if (code !== null && code !== undefined && String(code).trim()) {
+    const normalizedCode = validateCode(code);
+    if (!project.code) {
+      const owner = db.prepare('SELECT * FROM projects WHERE code = ? AND id <> ?').get(normalizedCode, project.id);
+      if (owner) throw new Error(`Code ${normalizedCode} is already taken by project ${owner.name} (${owner.id}).`);
+      next.code = normalizedCode;
+      changed = true;
+    }
+  }
+  if (!changed) return project;
+  db.prepare('UPDATE projects SET path = ?, name = ?, remote = ?, domains = ?, code = ?, last_seen = ? WHERE id = ?')
+    .run(next.path ?? null, next.name, next.remote ?? null, next.domains, next.code ?? null, now(), project.id);
+  return db.prepare('SELECT * FROM projects WHERE id = ?').get(project.id);
+}
+
+export function bindIntegrationProject(db, {
+  serverId,
+  externalProjectId,
+  aksProjectId = null,
+  name = null,
+  path: projectSourcePath = null,
+  remote = null,
+  code = null,
+  domains = undefined,
+} = {}) {
+  if (typeof serverId !== 'string' || !serverId.trim() || serverId.length > 512) throw new Error('Server ID is required (1..512 characters)');
+  if (typeof externalProjectId !== 'string' || !externalProjectId.trim() || externalProjectId.length > 512) {
+    throw new Error('External project ID is required (1..512 characters)');
+  }
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  if (!cleanName && !projectSourcePath) throw new Error('Project name is required');
+  return transaction(db, () => {
+    const binding = db.prepare('SELECT project_id FROM integration_projects WHERE server_id = ? AND external_project_id = ?')
+      .get(serverId, externalProjectId);
+    const existing = binding ? projectById(db, binding.project_id) : null;
+    const target = resolveCanonicalProject(db, {
+      aksProjectId,
+      path: projectSourcePath,
+      remote,
+      allowMissing: Boolean(existing),
+    });
+    if (existing) {
+      if (target && target.id !== existing.id) {
+        throw new Error(`Project binding ${serverId}/${externalProjectId} already points to ${existing.id}; use rebindProject to move it to ${target.id}`);
+      }
+      const base = target ?? existing;
+      return enrichProjectRecord(db, base, { name: cleanName, path: projectSourcePath, remote, code, domains });
+    }
+    let project = target;
+    if (project) {
+      project = enrichProjectRecord(db, project, { name: cleanName, path: projectSourcePath, remote, code, domains });
+    } else {
+      const normalizedPath = projectSourcePath ? normalizePath(projectSourcePath) : null;
+      const providedCode = code !== null && code !== undefined && String(code).trim() ? validateCode(code) : null;
+      if (providedCode) {
+        const owner = db.prepare('SELECT * FROM projects WHERE code = ?').get(providedCode);
+        if (owner) throw new Error(`Code ${providedCode} is already taken by project ${owner.name} (${owner.id}).`);
+      }
+      const id = normalizedPath
+        ? `p_${sha1(normalizedPath).slice(0, 10)}`
+        : `bb_${hashText(JSON.stringify([serverId, externalProjectId])).slice(0, 24)}`;
+      if (normalizedPath) {
+        const pathOwner = db.prepare('SELECT * FROM projects WHERE path = ?').get(normalizedPath);
+        if (pathOwner) throw new Error(`Path ${normalizedPath} is already used by project ${pathOwner.name} (${pathOwner.id}).`);
+      }
+      project = registerProject(db, {
+        id,
+        name: cleanName || (normalizedPath ? path.basename(normalizedPath) : id),
+        path: normalizedPath,
+        remote: remote === null || remote === undefined ? null : (String(remote).trim() || null),
+        domains: normalizeDomains(domains).sort(),
+        code: providedCode,
+      });
+    }
+    db.prepare('INSERT INTO integration_projects(server_id, external_project_id, project_id) VALUES(?,?,?)')
+      .run(serverId, externalProjectId, project.id);
+    return project;
+  });
+}
+
+function recordIntegrationEvent(db, {
+  serverId = null,
+  externalProjectId = null,
+  action,
+  fromProjectId = null,
+  sourceProjectId = null,
+  toProjectId = null,
+  actor = 'api',
+  details = null,
+}) {
+  db.prepare(`INSERT INTO integration_events(server_id, external_project_id, action, from_project_id, source_project_id, to_project_id, actor, details, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?)`).run(
+    serverId,
+    externalProjectId,
+    action,
+    fromProjectId,
+    sourceProjectId,
+    toProjectId,
+    actor,
+    details ? JSON.stringify(details) : null,
+    now(),
+  );
+}
+
+export function rebindIntegrationProject(db, {
+  serverId,
+  externalProjectId,
+  targetProjectId,
+  mergeFrom = null,
+  dryRun = false,
+  actor = 'api',
+} = {}) {
+  if (typeof serverId !== 'string' || !serverId.trim()) throw new Error('Server ID is required');
+  if (typeof externalProjectId !== 'string' || !externalProjectId.trim()) throw new Error('External project ID is required');
+  if (dryRun !== undefined && typeof dryRun !== 'boolean') throw new Error('dryRun must be a boolean');
+  return transaction(db, () => {
+    const binding = db.prepare('SELECT project_id FROM integration_projects WHERE server_id = ? AND external_project_id = ?')
+      .get(serverId, externalProjectId);
+    if (!binding) throw new Error(`Project binding not found for ${serverId}/${externalProjectId}`);
+    const boundProject = projectById(db, binding.project_id);
+    if (!boundProject) throw new Error(`Bound AKS project not found: ${binding.project_id}`);
+    if (!targetProjectId) throw new Error('Target AKS project ID is required');
+    const target = projectById(db, targetProjectId);
+    if (!target) throw new Error(`Unknown AKS project: ${targetProjectId}`);
+    const source = mergeFrom ? projectById(db, mergeFrom) : boundProject;
+    if (!source) throw new Error(`Unknown source AKS project: ${mergeFrom}`);
+
+    const base = {
+      dryRun: Boolean(dryRun),
+      applied: false,
+      serverId,
+      externalProjectId,
+      from: source.id,
+      boundProjectId: boundProject.id,
+      to: target.id,
+      binding: {
+        serverId,
+        externalProjectId,
+        fromProjectId: boundProject.id,
+        toProjectId: target.id,
+      },
+    };
+    if (source.id === target.id) {
+      return {
+        ...base,
+        alreadyTarget: true,
+        counts: { memories: 0, tasks: 0 },
+        conflicts: [],
+      };
+    }
+
+    const taskRows = db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY number, id').all(source.id);
+    const targetTasks = db.prepare('SELECT id, number FROM tasks WHERE project_id = ?').all(target.id);
+    const targetNumbers = new Map(targetTasks.map((row) => [Number(row.number), row.id]));
+    const conflicts = [];
+    for (const task of taskRows) {
+      const sameNumber = targetNumbers.get(Number(task.number));
+      if (sameNumber) {
+        conflicts.push({ type: 'task_number', taskId: task.id, number: Number(task.number), existingTaskId: sameNumber });
+      }
+      const sameId = targetTasks.find((row) => row.id === task.id);
+      if (sameId && sameId.id !== task.id) {
+        conflicts.push({ type: 'task_id', taskId: task.id, existingTaskId: sameId.id });
+      }
+    }
+    if (conflicts.length && !dryRun) {
+      const summary = conflicts.map((item) => `${item.taskId} conflicts on ${item.type}`).join('; ');
+      throw new Error(`Cannot rebind ${serverId}/${externalProjectId} from ${source.id} to ${target.id}: ${summary}`);
+    }
+    const memoryCount = Number(db.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_id = ?').get(source.id).count);
+    const plan = {
+      ...base,
+      counts: { memories: memoryCount, tasks: taskRows.length },
+      conflicts,
+    };
+    if (dryRun || conflicts.length) return plan;
+
+    db.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    db.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    db.prepare('UPDATE integration_projects SET project_id = ? WHERE server_id = ? AND external_project_id = ?')
+      .run(target.id, serverId, externalProjectId);
+    recordIntegrationEvent(db, {
+      serverId,
+      externalProjectId,
+      action: 'rebind',
+      fromProjectId: boundProject.id,
+      sourceProjectId: source.id,
+      toProjectId: target.id,
+      actor,
+      details: { counts: plan.counts },
+    });
+    return { ...plan, applied: true };
+  });
+}
+
+export function projectStatus(db, project, { quality = null } = {}) {
+  const summary = projectSummary(db, project);
+  const bindings = db.prepare('SELECT server_id AS serverId, external_project_id AS externalProjectId FROM integration_projects WHERE project_id = ? ORDER BY server_id, external_project_id')
+    .all(project.id);
+  const duplicateMap = new Map();
+  const addDuplicate = (row, match) => {
+    const current = duplicateMap.get(row.id) ?? { id: row.id, name: row.name, path: row.path ?? null, code: row.code ?? null, match: [] };
+    if (!current.match.includes(match)) current.match.push(match);
+    duplicateMap.set(row.id, current);
+  };
+  const archivedFilter = hasArchivedColumn(db) ? ' AND archived_at IS NULL' : '';
+  if (project.path) {
+    for (const row of db.prepare(`SELECT * FROM projects WHERE id <> ? AND path = ?${archivedFilter}`).all(project.id, project.path)) addDuplicate(row, 'path');
+  }
+  if (project.name) {
+    for (const row of db.prepare(`SELECT * FROM projects WHERE id <> ? AND id NOT LIKE 'legacy_%'${archivedFilter} AND lower(trim(name)) = lower(trim(?))`).all(project.id, project.name)) addDuplicate(row, 'name');
+  }
+  return {
+    ...summary,
+    path: project.path ?? null,
+    code: project.code ?? null,
+    remote: project.remote ?? null,
+    archived: Boolean(project.archived_at),
+    archived_at: project.archived_at ?? null,
+    quality,
+    counts: {
+      memories: summary.memory,
+      tasks: summary.tasks,
+    },
+    bindings,
+    duplicates: [...duplicateMap.values()].sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}
+
+const QUALITY_SECTIONS = ['tdd', 'test', 'dor', 'dod', 'quality_gates', 'human_review_required_for'];
+
+function templateSection(text, key) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => new RegExp(`^${key}\\s*:`).test(line));
+  if (start < 0) return '';
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^[A-Za-z_][A-Za-z0-9_-]*\s*:/.test(lines[i]) || /^#\s/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const block = [...lines.slice(start, end)];
+  while (block.length && (!block.at(-1).trim() || block.at(-1).trim().startsWith('#'))) block.pop();
+  return block.join('\n').trimEnd();
+}
+
+export function upgradeQualityFile(root, { dryRun = false } = {}) {
+  const dir = normalizePath(root);
+  const file = path.join(dir, '.ai', 'quality.yml');
+  const template = readTemplate(QUALITY_TEMPLATE);
+  if (!fs.existsSync(file)) {
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, template, { mode: 0o600 });
+    }
+    return {
+      file,
+      action: dryRun ? 'would-create' : 'created',
+      added: [...QUALITY_SECTIONS],
+      kept: [],
+      backup: null,
+      dryRun,
+    };
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  let parsed;
+  try {
+    parsed = parseYaml(text) ?? {};
+  } catch (error) {
+    throw new Error(`Cannot upgrade ${file}: invalid YAML (${error.message})`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Cannot upgrade ${file}: expected a YAML mapping`);
+  }
+  const has = (key) => {
+    if (key === 'dod') return parsed.dod !== undefined || parsed.definition_of_done !== undefined;
+    if (key === 'human_review_required_for') {
+      return parsed.human_review_required_for !== undefined || parsed.review?.human_required !== undefined;
+    }
+    return parsed[key] !== undefined;
+  };
+  const missing = QUALITY_SECTIONS.filter((key) => !has(key));
+  if (!missing.length) {
+    return { file, action: 'kept', added: [], kept: [...QUALITY_SECTIONS], backup: null, dryRun };
+  }
+  const blocks = missing.map((key) => templateSection(template, key)).filter(Boolean);
+  const next = `${text.trimEnd()}\n\n${blocks.join('\n\n')}\n`;
+  const backup = dryRun ? null : backupFile(file);
+  if (!dryRun) writeFileAtomic(file, next);
+  return {
+    file,
+    action: dryRun ? 'would-update' : 'updated',
+    added: missing,
+    kept: QUALITY_SECTIONS.filter((key) => !missing.includes(key)),
+    backup,
+    dryRun,
+  };
 }
 
 const CASED = {
@@ -456,16 +865,20 @@ export function projectInit(db, {
   const active = activeSkillNames(db);
   const selection = selectSkills({ skills, profile, active });
   const linked = [];
-  if (selection.names.length) {
-    linked.push(...linkSkillsToAgents(db, paths(), [{ path: path.join(root, '.agents', 'skills') }], { dryRun, names: selection.names }));
-  }
-  const actions = Object.fromEntries(linked.map((item) => [item.target, item.action]));
-  if (linked.length) {
-    report.push({
-      file: path.join(root, '.agents', 'skills'),
-      action: `linked ${selection.names.filter((skill) => actions[path.join(root, '.agents', 'skills', skill)] === 'linked').length}`,
-      note: selection.names.join(', '),
-    });
+  if (!dryRun) {
+    const synced = syncProjectSkills(db, project, { p: paths() });
+    if (synced.removedSymlinks.length || synced.registered.length || synced.updated.length || synced.removed.length) {
+      report.push({
+        file: synced.dir,
+        action: 'project-skills-synced',
+        note: [
+          synced.removedSymlinks.length ? `removed symlinks: ${synced.removedSymlinks.join(', ')}` : null,
+          synced.registered.length ? `registered: ${synced.registered.join(', ')}` : null,
+          synced.updated.length ? `updated: ${synced.updated.join(', ')}` : null,
+          synced.removed.length ? `removed: ${synced.removed.join(', ')}` : null,
+        ].filter(Boolean).join('; '),
+      });
+    }
   }
 
   return {
@@ -497,13 +910,59 @@ export function projectLinkSkills(db, { cwd = process.cwd(), project = null, nam
   const found = project ? projectById(db, project) : currentProject(db, { cwd, create: false });
   if (!found) throw new Error('Project not registered. First: aks project init --code ABC');
   if (!found.code) throw new Error(`Project ${found.name} has no code. Run: aks project init --code ABC`);
-  const list = [...new Set(names.map((name) => slugify(name)).filter(Boolean))];
-  if (!list.length) throw new Error('Need skill names: aks project skills link laraway pest-testing');
   const active = activeSkillNames(db);
+  const list = names.map((name) => slugify(name)).filter(Boolean);
   const missing = list.filter((name) => !active.has(name));
   const selected = list.filter((name) => active.has(name));
-  const linked = linkSkillsToAgents(db, paths(), [{ path: path.join(found.path, '.agents', 'skills') }], { dryRun, names: selected });
-  return { project: found, linked, selected, missing, dryRun };
+  const synced = dryRun
+    ? { dir: found.path ? path.join(found.path, '.agents', 'skills') : null, removedSymlinks: [], registered: [], updated: [], removed: [], dryRun: true }
+    : syncProjectSkills(db, found, { p: paths() });
+  return {
+    project: found,
+    linked: [],
+    selected,
+    missing,
+    synced,
+    dryRun,
+    note: 'Global skills are not linked into projects. Project skills live in .agents/skills; use aks project skills draft|sync.',
+  };
+}
+
+export function pruneLegacyProjects(memoryDb, { historyDb = null, dryRun = true } = {}) {
+  const rows = (hasArchivedColumn(memoryDb)
+    ? memoryDb.prepare("SELECT * FROM projects WHERE id LIKE 'legacy_%' AND archived_at IS NULL ORDER BY id")
+    : memoryDb.prepare("SELECT * FROM projects WHERE id LIKE 'legacy_%' ORDER BY id")).all();
+  const empty = [];
+  const remaining = [];
+  const hasTasks = Boolean(memoryDb.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get());
+  for (const row of rows) {
+    const counts = {
+      tasks: hasTasks ? Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM tasks WHERE project_id = ?').get(row.id).count) : 0,
+      memories: Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_id = ?').get(row.id).count),
+      turns: 0,
+    };
+    if (historyDb) {
+      try {
+        counts.turns = Number(historyDb.prepare('SELECT COUNT(*) AS count FROM turns WHERE project_id = ?').get(row.id).count);
+      } catch { counts.turns = 0; }
+    }
+    if (counts.tasks === 0 && counts.memories === 0 && counts.turns === 0) empty.push({ ...row, counts });
+    else remaining.push({ ...row, counts });
+  }
+  if (!dryRun && empty.length) {
+    transaction(memoryDb, () => {
+      const timestamp = now();
+      const update = memoryDb.prepare('UPDATE projects SET archived_at = ? WHERE id = ?');
+      for (const row of empty) update.run(timestamp, row.id);
+    });
+  }
+  return {
+    dryRun,
+    archived: dryRun ? [] : empty.map((row) => ({ id: row.id, name: row.name, counts: row.counts })),
+    wouldArchive: dryRun ? empty.map((row) => ({ id: row.id, name: row.name, counts: row.counts })) : [],
+    remaining: remaining.map((row) => ({ id: row.id, name: row.name, path: row.path, counts: row.counts })),
+    counts: { scanned: rows.length, empty: empty.length, remaining: remaining.length },
+  };
 }
 
 export function projectSummary(db, project) {

@@ -1,6 +1,6 @@
 ---
 name: skills-protocol
-description: "Use when working with skills: sync from sources, link to projects, draft, audit, curate and archive skills"
+description: "Use when working with skills: sync from sources, project skills scope, draft, audit, curate and archive skills"
 version: 1.0.0
 ---
 
@@ -36,15 +36,24 @@ aks skills learn --name deploy-check --description "Use when…" --file SKILL.md
 
 Drafts are not visible to agents. They are activated manually after review.
 
-## Link skills to a project
+## Project skills (separate scope)
 
-Only skills relevant to the project are linked into the project:
+Global skills are managed by a person and are never linked into a project as symlinks.
+Project skills live in `<project>/.agents/skills/<name>/SKILL.md` and are managed by the
+agent through a separate scope:
 
 ```bash
-aks project skills link laraway pest-testing
+aks project skills list [--all]
+aks project skills draft --name deploy-check --description "Use when…" --body "..."
+aks project skills promote deploy-check
+aks project skills archive deploy-check
+aks project skills sync     # remove old global symlinks, register real project dirs
 ```
 
-One candidate is linked automatically during `aks project init`. When choosing between equivalent skills, init returns a recommendation and alternatives — the agent asks the person one question and then runs `aks project skills link <name>`.
+A project skill name must not conflict with a global active/draft skill. `aks project init`
+recommends relevant skills; when choosing between equivalent ones, init returns a
+recommendation and alternatives — the agent asks the person one question and drafts a
+project-local skill.
 
 ## Promote and archive
 
@@ -60,13 +69,10 @@ aks skills curate
 - Audit checks skill health.
 - Curate touches only skills with `origin: agent` and `locked = 0`; it archives unused agent skills.
 
-## Project skills
-
-A project links only the skills it needs — not all active skills.
-
 ## Built-in skills
 
 - `ai-docs-setup` — project memory and tasks: layout, `AGENTS.md`, `.ai/`, scoring, project code, reading/writing protocols.
 - `memory-protocol` — agent memory: recall/remember rules, where to write facts, tasks, agent duties, markdown level.
 - `task-protocol` — project tasks: start, track, close, score and report tasks.
+- `grill-me` — minimal clarification before starting an AKS task.
 - `skills-protocol` — this skill: work with skills themselves.

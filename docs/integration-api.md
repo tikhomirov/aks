@@ -12,6 +12,7 @@ try {
     serverId: 'bb-server-id',
     externalProjectId: 'bb-project-id',
     name: 'Example',
+    path: '/work/example', // canonical binding by normalized path (or unique remote)
     // aksProjectId: 'existing-id', // explicitly adopt an existing project
   });
   const context = {
@@ -37,10 +38,25 @@ try {
 
 - `home` selects an isolated AKS home without mutating process environment.
   Omit it to use the existing AKS paths.
-- `bindProject` is explicit and idempotent. Bindings are namespaced by BB
-  server and project; another checkout is not another knowledge project.
-  A binding cannot silently be reassigned.
+- `bindProject({ serverId, externalProjectId, aksProjectId, name, path, remote, code, domains })`
+  is explicit and idempotent. Bindings are namespaced by BB server and project;
+  another checkout is not another knowledge project. Without `aksProjectId`,
+  an existing project is resolved by normalized real path, then by unique
+  remote; only when nothing exists a new project is created (id by path when
+  present, otherwise `bb_<hash>`). Existing `code` is never overwritten and
+  empty `path`/`code` are filled. If a binding already points elsewhere, the
+  call fails with a rebind hint instead of silently reassigning.
 - `resolveProject` returns the bound project or null, without creating one.
+  `resolveProjectContext({ serverId, externalProjectId, path, remote, aksProjectId })`
+  also finds an existing project by path/remote without creating or binding.
+- `rebindProject({ serverId, externalProjectId, aksProjectId, dryRun, mergeFrom })`
+  explicitly moves a binding to the canonical project. It plans counts and
+  task number/ID conflicts, moves project memories and tasks (`project_id`
+  changes, task ID stays), records an audit event and keeps the old project
+  record empty instead of deleting it.
+- `projectStatus(context)` returns path, code, quality settings/missing
+  sections, memory/task counts, integration bindings and duplicate detection
+  by path/name.
 - Trusted adapters derive `context` from the authenticated thread/project.
   Model arguments must never supply another project context.
 - `remember` defaults to project scope, requires explicit task/agent identity
@@ -59,15 +75,27 @@ try {
 - `tddStatus(context, { taskId })` returns `failing_test_exists`, `tests_pass`,
   `mutation_score`, `repair_attempts`, coverage, verifier/human review, score
   penalty, adjusted score and issues for a task in the bound project.
-- Task TDD hooks use `operationId` deduplication and optional
-  `expectedRevision` guards: `taskRecordTest`, `taskRepair`, `taskCoverage`,
-  `taskMutation`, `taskVerify` (`role: 'verifier' | 'human'`) and
-  `taskDone`. Reusing an operation ID with different input is rejected; a
-  stale revision is rejected before any change.
+- Task lifecycle methods use `operationId` deduplication and optional
+  `expectedRevision` guards: `taskStart`, `taskSetDor`, `taskUnblock`,
+  `taskReopen`, `taskReport` (read-only `taskGet`, `taskList`, `retro`) and
+  the TDD hooks `taskRecordTest`, `taskRepair`, `taskCoverage`,
+  `taskMutation`, `taskVerify` (integration API accepts only
+  `role: 'verifier'`; human approval cannot be recorded from agent context)
+  and `taskDone`. Reusing an operation ID with different input is rejected;
+  a stale revision is rejected before any change. `taskStart` returns the
+  task or throws an error containing the task ID and missing DoR/TDD items.
+- Tasks carry optional `role` (`orchestrator`, `test-writer`, `implementer`, `verifier`, `human`), `assignee` (agent/thread ID) and `kind` (`code`, `docs`, `non-code`). `taskStart` accepts them, `taskAssign({ taskId, role, assignee })` updates them, and `taskGet`/`taskList` return them. `taskVerify` rejects self-verification when `task.assignee === context.agentId` with `Verifier must be a different agent/thread than assignee`; without `agentId` (human CLI) it is not blocked. The actor is recorded in `task_verifications`.
+- Project skills are a separate scope from global `skills`: `projectSkillsList(context, { all })` returns `{ global, project, effective, conflicts }`; `projectSkillGet(context, { name })` returns `{ scope, skill, content }`; `projectSkillDraft(context, { name, description, body })` writes `<project>/.agents/skills/<name>/SKILL.md` and a `project_skills` row (`draft`, `origin: agent`) without touching global skills; `projectSkillTransition(context, { name, action: 'promote'|'archive' })` transitions only project skills; `projectSkillsSync(context)` removes old managed symlinks to global active skills, registers real project directories and drops rows with missing files. A name conflicting with a global active/draft skill fails with `Skill name conflicts with global skill`.
 - `taskDone` enforces TDD/DoR/DoD gates from `.ai/quality.yml`; it rejects
   incomplete work with the list of unmet checks and returns the closed task
-  when gates pass. Code tasks without a quality file still require a recorded
+  when gates pass. In a project with configured `tdd`/`dor`/`dod` sections,
+  untagged tasks automatically get the `code` tag; explicit `docs`/`non-code`
+  tags opt out. Code tasks without a quality file still require a recorded
   TDD cycle.
+- A pathless project (for example an old `bb_*` binding) returns a clear
+  `AKS project <id> has no path...` error for report/quality operations
+  instead of failing inside the filesystem layer. `aks project rebind` or
+  binding the source path fixes it.
 - `close()` releases the SQLite handles. Dispose a store with its host worker.
 
 Search limits: 1–50 records, 1–4000 estimated tokens. Retrieval returns

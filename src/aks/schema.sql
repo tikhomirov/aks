@@ -14,6 +14,19 @@ CREATE TABLE IF NOT EXISTS integration_projects (
   PRIMARY KEY (server_id, external_project_id)
 );
 
+CREATE TABLE IF NOT EXISTS integration_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  server_id TEXT,
+  external_project_id TEXT,
+  action TEXT NOT NULL,
+  from_project_id TEXT,
+  source_project_id TEXT,
+  to_project_id TEXT,
+  actor TEXT,
+  details TEXT,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS memory_operations (
   id TEXT PRIMARY KEY,
   request_hash TEXT NOT NULL,
@@ -28,6 +41,7 @@ CREATE TABLE IF NOT EXISTS projects (
   remote TEXT,
   domains TEXT NOT NULL DEFAULT '[]',
   private INTEGER NOT NULL DEFAULT 0,
+  archived_at INTEGER,
   created_at INTEGER NOT NULL,
   last_seen INTEGER NOT NULL
 );
@@ -37,6 +51,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   project_id TEXT NOT NULL,
   number INTEGER NOT NULL,
   description TEXT NOT NULL,
+  role TEXT,
+  assignee TEXT,
+  kind TEXT,
   status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('planned', 'in_progress', 'blocked', 'done', 'not_done', 'cancelled')),
   score INTEGER CHECK (score IS NULL OR (score >= 0 AND score <= 10)),
   quality_level INTEGER,
@@ -235,6 +252,23 @@ CREATE TABLE IF NOT EXISTS skills (
 
 CREATE INDEX IF NOT EXISTS skills_status_idx ON skills(status, origin);
 CREATE INDEX IF NOT EXISTS skills_name_idx ON skills(name);
+
+CREATE TABLE IF NOT EXISTS project_skills (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'archived')),
+  origin TEXT NOT NULL DEFAULT 'agent' CHECK (origin IN ('agent', 'user')),
+  path TEXT NOT NULL,
+  hash TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (project_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS project_skills_project_idx ON project_skills(project_id, status);
+CREATE INDEX IF NOT EXISTS project_skills_name_idx ON project_skills(name);
 
 CREATE TABLE IF NOT EXISTS skill_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

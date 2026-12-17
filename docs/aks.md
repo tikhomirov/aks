@@ -111,8 +111,15 @@ Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
 ```bash
 cd /path/to/project
 aks project init --code ABC [--skills none|a,b] [--dry-run] [--upgrade]
-aks project skills link laraway pest-testing
+aks project skills list
+aks project skills draft --name deploy-check --description "Use when deploying" --body "..."
+aks project skills promote deploy-check
+aks project skills sync
 aks project info
+aks project status                    # path/code/quality/counts/bindings/duplicates
+aks project quality                   # show quality.yml settings and missing sections
+aks project quality --upgrade [--dry-run]   # append missing gate sections with backup
+aks project rebind --server <id> --external <id> --to <id|code|path> [--dry-run]
 aks doctor --project
 ```
 
@@ -124,7 +131,7 @@ aks doctor --project
 - `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,handoff/,knowledge/,reports/}` are created;
 - `knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
 - `.project-id` is not created; code is duplicated in `AGENTS.md` as `Project code: ABC`;
-- a suitable skill is linked automatically; when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and calls `aks project skills link <name>`.
+- a suitable skill is recommended (not symlinked); when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and creates a project-local skill with `aks project skills draft` (project and global scopes are separate).
 
 `--upgrade` carefully migrates old projects: `.ai/Memory` → `.ai/handoff`, empty `Proposals` is removed, non-empty is saved to `~/.local/share/aks/backups/`, `.project-id` is removed with a backup. Without `--upgrade` old folders are not touched.
 
@@ -150,14 +157,18 @@ aks task sync                                  # rebuild .ai/TASKS.md
 
 ### TDD, DoR and DoD gates
 
-Code tasks (`aks task start "..." --tag code`) are gated by `.ai/quality.yml`:
+Code tasks are gated by `.ai/quality.yml`. In a project with configured
+`tdd`/`dor`/`dod` sections, a task started without tags automatically gets the
+`code` tag (an agent cannot bypass gates by omitting the tag). Explicit
+`--tag docs` or `--tag non-code` opts out for non-code work.
 
 - DoR fields (`acceptance_criteria`, `test_plan`, `dependencies`, `constraints`) are required before start: `aks task set-dor --task ABC-N --field <name> --value <value>`.
 - A recorded failing test is required before start: `aks test record --task ABC-N --status failing --name <test>`; otherwise `aks task start` keeps the task `blocked` with `TDD violation`.
 - RED/GREEN tests, coverage and mutation are recorded via `aks test record|coverage|mutation`; `aks test repair` allows 3 attempts, then blocks and writes `Reports/ABC-N.md`; `aks task unblock` returns a started task to work.
-- Definition of Done checks tests, coverage, filled report with RED/GREEN confirmation, independent verifier (`aks task verify --task ABC-N`) and human approval for tags in `review.human_required` (`--role human`).
+- Definition of Done checks tests, coverage, filled report with RED/GREEN confirmation, independent verifier (`aks task verify --task ABC-N`) and human approval for tags in `review.human_required` (`--role human` in CLI; the integration API accepts only verifier approvals).
 - Roles live in internal skills: `tdd-protocol`, `tdd-test-writer`, `tdd-implementer`, `verifier`, `quality-gate` (order: test writer → implementer → verifier).
-- `aks retro` shows TDD adherence, average score, rework and blocked reasons; `aks reflect --suggest-rules` writes `skills/lessons.md`.
+- `aks retro` shows gated/ungated tasks, TDD adherence, average score, rework and blocked reasons; when there are no gated tasks it warns instead of reporting a stable process. `aks reflect --suggest-rules` writes `skills/lessons.md`.
+- Pathless projects (old `bb_*` bindings) return a clear error for report/quality operations: bind the source path or run `aks project init --code ABC` in the project directory; `aks project rebind` moves an old binding to the canonical project.
 - Full reference: [docs/dod.md](dod.md).
 - `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
@@ -240,6 +251,17 @@ claude-mem is used as a source of episodic history. On install its observations 
 - database stays as a read-only archive.
 
 `--keep-claude-mem` keeps the runtime. Re-import: `aks ingest --claude-mem`.
+
+Canonical migration (map project/cwd → existing AKS project or legacy, import `user_prompts`, remap legacy turns, idempotent, backup + meta key):
+
+```bash
+aks import claude-mem --dry-run --json
+aks import claude-mem --apply --json
+aks project prune-legacy --dry-run
+aks project prune-legacy --apply
+```
+
+See [aks-workflow.md](aks-workflow.md) for the full workflow, roles, project skills scope and BB mechanics.
 
 ## Security
 

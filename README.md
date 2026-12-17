@@ -22,10 +22,10 @@ AKS solves this by separating **working memory** (for the agent, on demand) from
 On-demand, scoped memory in a local SQLite database. A short bootstrap (≤ 500 tokens) is always loaded; the rest is recalled only when requested (`aks recall`, `aks history`). Scopes: `global`, `domain`, `project`, `task`, `agent`. One fact — one key, with source, date and confidence. Secrets are redacted on write.
 
 ### Task system — tasks (like Jira, but simple)
-Tasks get IDs `ABC-N` with an immutable three-letter project code, just like simple Jira keys; numbers only grow and are never reused. Statuses: `planned`, `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`Reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`. Criteria groups, their levels and the pass threshold are configurable per project in `.ai/quality.yml` (`quality_level`, `max`, `pass`, `groups`), and the report template uses the configured threshold. Code tasks (`--tag code`) pass executable gates: DoR fields before start, a recorded failing test (RED) before implementation, bounded repair (`aks test repair`, 3 attempts then `blocked` and `aks task unblock`), test/coverage/mutation records, independent verifier approval, and a filled report with explicit RED/GREEN confirmation before `aks task done`. `aks retro` reports TDD adherence, scores, rework and blocked reasons; `aks reflect --suggest-rules` writes lessons to `skills/lessons.md`. See [docs/dod.md](docs/dod.md).
+Tasks get IDs `ABC-N` with an immutable three-letter project code, just like simple Jira keys; numbers only grow and are never reused. Statuses: `planned`, `in_progress`, `blocked`, `done`, `not_done`, `cancelled`. `.ai/TASKS.md` is a generated mirror for people. A complex task requires a report (`Reports/ABC-N.md`) and a score per `.ai/quality.yml`; below the threshold the task is `not_done`. Criteria groups, their levels and the pass threshold are configurable per project in `.ai/quality.yml` (`quality_level`, `max`, `pass`, `groups`), and the report template uses the configured threshold. Code tasks are gated by `.ai/quality.yml`: untagged tasks in a project with configured `tdd`/`dor`/`dod` sections get the `code` tag by default (explicit `--tag docs` / `--tag non-code` opts out). Gates require DoR fields before start, a recorded failing test (RED) before implementation, bounded repair (`aks test repair`, 3 attempts then `blocked` and `aks task unblock`), test/coverage/mutation records, independent verifier approval, and a filled report with explicit RED/GREEN confirmation before `aks task done`. `aks retro` reports TDD adherence, scores, rework and blocked reasons; `aks reflect --suggest-rules` writes lessons to `skills/lessons.md`. See [docs/dod.md](docs/dod.md).
 
 ### Skill management — skills
-Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. Agents can list, search, read and draft skills through the CLI and MCP tools (`skills_list`, `skills_search`, `skills_get`, `skills_learn`); online skills.sh search returns suggestions only and never installs silently. The curator only touches unlocked agent skills. Global active skills are linked into agent directories; only project-relevant skills are linked into a project (`.agents/skills`).
+Internal system skills and external skills from git repositories with pinned commits. Drafts → audit → active. Agents can list, search, read and draft skills through the CLI and MCP tools (`skills_list`, `skills_search`, `skills_get`, `skills_learn`); online skills.sh search returns suggestions only and never installs silently. The curator only touches unlocked agent skills. Global active skills are linked into agent directories and managed by a person; project skills are a separate scope stored as real files in `<project>/.agents/skills/<name>/SKILL.md` (never symlinks to global skills) with their own `draft → active → archived` lifecycle and name-conflict check against global skills.
 
 ### Knowledge base — knowledge
 Documentation split by audience: files for people (`AGENTS.md`, `.ai/INDEX.md`, `knowledge/`, `reports/`) and working memory for agents (the AKS database). This lets people control what agents do and keeps agents from getting lost in human rules.
@@ -92,7 +92,8 @@ Re-running is idempotent. `--dry-run` doesn't create directories, DB or lock fil
 cd /path/to/new-project
 aks project init --code NEW [--skills none|laraway,pest-testing] [--dry-run]
 # review detected stack and skill choices
-aks project skills link laraway          # if a choice needs your confirmation
+aks project skills draft --name deploy --description "Use when deploying" --body "..."  # project-local skill
+aks project skills list
 aks task start "Implement the first feature"
 aks task done NEW-1                      # simple task, no report
 ```
@@ -135,29 +136,35 @@ Skills live in `~/.config/aks/skills/{active,drafts,archive}`, source cache in `
 
 ### Project skills
 
-Only skills relevant to the project are linked into the project:
+Project skills live separately from global skills in `<project>/.agents/skills/<name>/SKILL.md` and the `project_skills` table. Agents see both sets (global + project) but can modify only project skills; a name that conflicts with a global active/draft skill is rejected (`Skill name conflicts with global skill`).
 
 ```bash
-aks project skills link laraway pest-testing
+aks project skills list [--all]
+aks project skills draft --name deploy-check --description "Use when deploying" --body "..."
+aks project skills promote deploy-check
+aks project skills archive deploy-check
+aks project skills sync              # remove old global symlinks, register real project dirs
 ```
 
-One candidate is linked automatically during `aks project init`. When choosing between equivalent skills, init returns a recommendation and alternatives — the agent asks the person one question and then runs `aks project skills link <name>`.
+`aks project init` detects stack and recommends relevant skills but no longer links global skills into `.agents/skills`. The agent asks the person one question when choosing between equivalents, then creates or syncs project-local skills.
 
-Drafts are not visible to agents. They are activated manually after review. The curator touches only skills with `origin: agent` and `locked = 0`.
+Drafts are not visible to agents until promoted. Global skills (`~/.config/aks/skills/active`) are managed by a person; the curator touches only skills with `origin: agent` and `locked = 0`.
 
 ### Built-in skills
 
+- `grill-me` — minimal clarification before starting an AKS task: 3–5 questions for simple tasks, recommended defaults, stop at DoR.
 - `ai-docs-setup` — project memory and tasks: layout, `AGENTS.md`, `.ai/`, scoring, project code, reading/writing protocols.
 - `memory-protocol` — agent memory: recall/remember rules, where to write facts, tasks, agent duties, markdown level.
 - `task-protocol` — project tasks: DoR, vertical slices, TDD roles, start, track, close, score and report tasks.
 - `tdd-protocol` — executable RED → GREEN → REFACTOR cycle with DoR/TDD/DoD hooks.
 - `tdd-test-writer` / `tdd-implementer` / `verifier` / `quality-gate` — role-separated TDD workflow and quality gates.
-- `skills-protocol` — work with skills themselves: sync from sources, link to projects, draft, audit, curate, archive.
+- `skills-protocol` — work with skills themselves: sync from sources, project skill drafts, audit, curate, archive.
 
 ## Documentation
 
 - [docs/aks.md](docs/aks.md) — full guide: commands, context levels, background, claude-mem, security.
 - [docs/dod.md](docs/dod.md) — Definition of Ready/Done, TDD hooks, quality gates and retrospective.
+- [docs/aks-workflow.md](docs/aks-workflow.md) — roles, DoR→RED→GREEN→Verify→Done→Retro, BB mechanics, project vs global skills, claude-mem migration.
 - `aks --help` — brief CLI help.
 
 ## Advantages and comparison

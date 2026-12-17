@@ -209,3 +209,326 @@ test('public API exposes TDD status, blocks done without green tests and dedupli
   } finally { db.close(); }
   assert.throws(() => store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1', score: 5, report: true }), /operation/i);
 });
+
+const QUALITY_TEMPLATE = fs.readFileSync(new URL('../../src/aks/templates/project-quality.yml', import.meta.url), 'utf8');
+
+test('canonical binding resolves normalized path and unique remote without duplicates', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-bind-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-bind-work-'));
+  const store = createKnowledgeStore({ home });
+  t.after(() => {
+    store.close();
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+  const dirA = path.join(work, 'alpha');
+  const dirB = path.join(work, 'beta');
+  const dirC = path.join(work, 'beta-worktree');
+  const dirD = path.join(work, 'delta');
+  for (const dir of [dirA, dirB, dirC, dirD]) fs.mkdirSync(dir, { recursive: true });
+
+  const first = store.bindProject({
+    serverId: 's1', externalProjectId: 'e1', name: 'Alpha',
+    path: dirA, remote: 'git@example.com:org/alpha.git', code: 'alp', domains: ['php', 'laravel'],
+  });
+  assert.equal(first.path, fs.realpathSync(dirA));
+  assert.equal(first.code, 'ALP');
+  assert.deepEqual(JSON.parse(first.domains), ['laravel', 'php']);
+
+  const second = store.bindProject({
+    serverId: 's2', externalProjectId: 'e2', name: 'Alpha copy',
+    path: path.join(dirA, '.'), code: 'ZZZ',
+  });
+  assert.equal(second.id, first.id, 'same normalized path must reuse the canonical project');
+  assert.equal(second.code, 'ALP', 'existing code must not be overwritten');
+  assert.equal(store.resolveProjectContext({ path: dirA }).id, first.id);
+
+  const beta = store.bindProject({
+    serverId: 's1', externalProjectId: 'e3', name: 'Beta',
+    path: dirB, remote: 'git@example.com:org/beta.git', code: 'BET',
+  });
+  const viaRemote = store.bindProject({
+    serverId: 's1', externalProjectId: 'e4', name: 'Beta worktree',
+    path: dirC, remote: 'git@example.com:org/beta.git',
+  });
+  assert.equal(viaRemote.id, beta.id, 'unique remote must resolve to the existing project');
+  assert.equal(store.resolveProjectContext({ remote: 'git@example.com:org/beta.git' }).id, beta.id);
+
+  assert.throws(() => store.bindProject({
+    serverId: 's1', externalProjectId: 'e1', name: 'Alpha', aksProjectId: beta.id,
+  }), /rebind/i);
+
+  const pathless = store.bindProject({ serverId: 's1', externalProjectId: 'e5', name: 'No path' });
+  assert.match(pathless.id, /^bb_/);
+  assert.equal(pathless.path, null);
+  const enriched = store.bindProject({
+    serverId: 's1', externalProjectId: 'e5', name: 'No path', path: dirD, code: 'NPA',
+  });
+  assert.equal(enriched.id, pathless.id);
+  assert.equal(enriched.path, fs.realpathSync(dirD));
+  assert.equal(enriched.code, 'NPA');
+
+  const canonicalName = store.resolveProjectContext({ path: dirA }).name;
+  const duplicateName = store.bindProject({ serverId: 's9', externalProjectId: 'e9', name: canonicalName });
+  const status = store.projectStatus({ projectId: first.id });
+  assert.equal(status.path, fs.realpathSync(dirA));
+  assert.equal(status.code, 'ALP');
+  assert.ok(status.quality);
+  assert.equal(status.counts.tasks.total, 0);
+  assert.equal(status.bindings.length, 2);
+  assert.ok(status.duplicates.some((item) => item.id === duplicateName.id && item.match.includes('name')));
+  assert.equal(store.resolveProjectContext({ path: path.join(work, 'missing') }), null);
+});
+
+test('rebindProject dry-run plans and transfers memories and tasks without deleting source', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-rebind-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-rebind-work-'));
+  const targetDir = path.join(work, 'target');
+  fs.mkdirSync(targetDir, { recursive: true });
+  const store = createKnowledgeStore({ home });
+  t.after(() => {
+    store.close();
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+  const old = store.bindProject({ serverId: 'srv', externalProjectId: 'old', name: 'Old', code: 'OLD' });
+  const target = store.bindProject({ serverId: 'srv', externalProjectId: 'new', name: 'New', path: targetDir, code: 'NEW' });
+  assert.match(old.id, /^bb_/);
+  const oldContext = { projectId: old.id, agentId: 'agent-a' };
+  const targetContext = { projectId: target.id, agentId: 'agent-a' };
+  const saved = store.remember(oldContext, { text: 'Old project canonical fact', key: 'fact.old' });
+
+  let db = openMemory({ p: paths({ home }) });
+  try {
+    const ts = Date.now();
+    db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
+      VALUES('OLD-1', ?, 1, 'Moved task', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
+      .run(old.id, ts, ts);
+  } finally { db.close(); }
+
+  const plan = store.rebindProject({
+    serverId: 'srv', externalProjectId: 'old', aksProjectId: target.id, dryRun: true,
+  });
+  assert.equal(plan.dryRun, true);
+  assert.equal(plan.applied, false);
+  assert.deepEqual(plan.counts, { memories: 1, tasks: 1 });
+  assert.deepEqual(plan.conflicts, []);
+  assert.equal(store.recall(oldContext, { query: 'Old project canonical' }).items.length, 1);
+  assert.equal(store.taskGet(oldContext, { taskId: 'OLD-1' }).project_id, old.id);
+  assert.equal(store.resolveProject({ serverId: 'srv', externalProjectId: 'old' }).id, old.id);
+
+  const applied = store.rebindProject({
+    serverId: 'srv', externalProjectId: 'old', aksProjectId: target.id,
+  });
+  assert.equal(applied.dryRun, false);
+  assert.equal(applied.applied, true);
+  assert.deepEqual(applied.counts, { memories: 1, tasks: 1 });
+  assert.equal(store.resolveProject({ serverId: 'srv', externalProjectId: 'old' }).id, target.id);
+  assert.equal(store.recall(oldContext, { query: 'Old project canonical' }).items.length, 0);
+  assert.equal(store.recall(targetContext, { query: 'Old project canonical' }).items.length, 1);
+  assert.equal(store.get(targetContext, saved.memory.id).body, saved.memory.body);
+  const moved = store.taskGet(targetContext, { taskId: 'OLD-1' });
+  assert.equal(moved.id, 'OLD-1', 'task ID must stay stable');
+  assert.equal(moved.project_id, target.id);
+  assert.ok(store.resolveProjectContext({ aksProjectId: old.id }), 'old project is kept, not deleted');
+
+  db = openMemory({ p: paths({ home }) });
+  try {
+    assert.ok(db.prepare("SELECT COUNT(*) AS c FROM integration_events WHERE action = 'rebind'").get().c >= 1);
+  } finally { db.close(); }
+
+  const old2 = store.bindProject({ serverId: 'srv', externalProjectId: 'old2', name: 'Old2', code: 'TWO' });
+  db = openMemory({ p: paths({ home }) });
+  try {
+    const ts = Date.now();
+    db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
+      VALUES('TWO-1', ?, 1, 'Conflicting number', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
+      .run(old2.id, ts, ts);
+  } finally { db.close(); }
+  const conflictPlan = store.rebindProject({
+    serverId: 'srv', externalProjectId: 'old2', aksProjectId: target.id, dryRun: true,
+  });
+  assert.equal(conflictPlan.applied, false);
+  assert.equal(conflictPlan.conflicts.length, 1);
+  assert.equal(conflictPlan.conflicts[0].type, 'task_number');
+  assert.throws(() => store.rebindProject({
+    serverId: 'srv', externalProjectId: 'old2', aksProjectId: target.id,
+  }), /conflict/i);
+  assert.equal(store.resolveProject({ serverId: 'srv', externalProjectId: 'old2' }).id, old2.id);
+});
+
+test('full task lifecycle over integration API with gates, operation ids and revisions', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-life-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-life-work-'));
+  const projectDir = path.join(work, 'project');
+  fs.mkdirSync(path.join(projectDir, '.ai'), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, '.ai', 'quality.yml'), QUALITY_TEMPLATE);
+  const store = createKnowledgeStore({ home });
+  t.after(() => {
+    store.close();
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+  const project = store.bindProject({
+    serverId: 'srv', externalProjectId: 'life', name: 'Lifecycle', path: projectDir, code: 'LIF',
+  });
+  const context = { projectId: project.id, agentId: 'agent-life', taskId: 'external-life', source: 'test' };
+
+  let blocked;
+  try {
+    store.taskStart(context, { description: 'API lifecycle task', operationId: 'start-1' });
+  } catch (error) { blocked = error; }
+  assert.ok(blocked, 'untagged task in a gated project must be blocked');
+  assert.match(blocked.message, /LIF-\d+/);
+  assert.match(blocked.message, /Missing fields: acceptance_criteria/);
+  assert.match(blocked.message, /TDD violation/);
+  const taskId = blocked.message.match(/LIF-\d+/)[0];
+
+  let task = store.taskGet(context, { taskId });
+  assert.equal(task.status, 'blocked');
+  assert.ok(task.tags.includes('code'));
+  const rev = task.revision;
+  assert.throws(() => store.taskSetDor(context, {
+    taskId, field: 'acceptance_criteria', value: 'Returns 200', operationId: 'dor-bad', expectedRevision: rev + 99,
+  }), /Revision conflict/);
+  const dor = {
+    acceptance_criteria: 'Returns 200 with expected payload',
+    test_plan: 'Unit test for lifecycle endpoint',
+    dependencies: 'None',
+    constraints: 'Do not change public API',
+  };
+  for (const [field, value] of Object.entries(dor)) {
+    const updated = store.taskSetDor(context, { taskId, field, value, operationId: `dor-${field}` });
+    assert.equal(updated.dor[field], value);
+  }
+  const dorReplay = store.taskSetDor(context, {
+    taskId, field: 'acceptance_criteria', value: dor.acceptance_criteria, operationId: 'dor-acceptance_criteria',
+  });
+  assert.equal(dorReplay.dor.acceptance_criteria, dor.acceptance_criteria);
+  assert.throws(() => store.taskSetDor(context, {
+    taskId, field: 'acceptance_criteria', value: 'Different', operationId: 'dor-acceptance_criteria',
+  }), /Operation ID/);
+
+  const red = store.taskRecordTest(context, { taskId, name: 'life.test', status: 'failing', operationId: 'red-1' });
+  assert.equal(red.tdd.failing_test_exists, true);
+  assert.equal(red.tdd.tests_pass, false);
+  const redReplay = store.taskRecordTest(context, { taskId, name: 'life.test', status: 'failing', operationId: 'red-1' });
+  assert.equal(redReplay.test.status, 'failing');
+
+  const started = store.taskStart(context, { description: 'API lifecycle task', operationId: 'start-1' });
+  assert.equal(started.id, taskId, 'blocked start is not stored as a completed operation');
+  assert.equal(started.status, 'in_progress');
+  const alreadyStarted = store.taskStart(context, { taskId, operationId: 'start-2' });
+  assert.equal(alreadyStarted.status, 'in_progress');
+
+  store.taskRecordTest(context, { taskId, name: 'life.test', status: 'passing', operationId: 'green-1' });
+  store.taskCoverage(context, { taskId, percent: 90, operationId: 'cov-1' });
+  store.taskMutation(context, { taskId, score: 70, operationId: 'mut-1' });
+  const dry = store.taskReport(context, { taskId, dryRun: true, operationId: 'report-dry' });
+  assert.equal(dry.dryRun, true);
+  assert.equal(fs.existsSync(path.join(projectDir, 'Reports', `${taskId}.md`)), false);
+  const report = store.taskReport(context, { taskId, operationId: 'report-1' });
+  assert.equal(report.action, 'created');
+  const reportReplay = store.taskReport(context, { taskId, operationId: 'report-1' });
+  assert.deepEqual(reportReplay, report);
+  fs.writeFileSync(report.file, `# ${taskId}. API lifecycle\n\nRED: life.test failed before implementation.\nGREEN: life.test passed after implementation.\n`);
+
+  assert.throws(() => store.taskVerify(context, { taskId, role: 'human', note: 'not allowed' }), /human|verifier/i);
+  const verified = store.taskVerify(context, { taskId, note: 'independent checks passed', operationId: 'verify-1' });
+  assert.equal(verified.verification.role, 'verifier');
+  const afterVerify = store.taskGet(context, { taskId });
+  assert.equal(afterVerify.tdd.verifier.actor, 'agent-life');
+
+  const revBeforeDone = afterVerify.revision;
+  assert.throws(() => store.taskDone(context, {
+    taskId, score: 8, report: true, expectedRevision: revBeforeDone + 5, operationId: 'done-bad-rev',
+  }), /Revision conflict/);
+  const done = store.taskDone(context, {
+    taskId, score: 8, report: true, expectedRevision: revBeforeDone, operationId: 'done-1',
+  });
+  assert.equal(done.status, 'done');
+  assert.equal(done.score, 8);
+  const doneAgain = store.taskDone(context, {
+    taskId, score: 8, report: true, expectedRevision: revBeforeDone, operationId: 'done-1',
+  });
+  assert.equal(doneAgain.status, 'done');
+  assert.throws(() => store.taskDone(context, { taskId, score: 5, report: true, operationId: 'done-1' }), /Operation ID/);
+  assert.equal(store.taskList(context, { status: 'done' }).length, 1);
+  assert.equal(store.taskList(context, { status: 'in_progress' }).length, 0);
+
+  const stats = store.retro(context);
+  assert.equal(stats.gatedTasks, 1);
+  assert.equal(stats.ungatedTasks, 0);
+  assert.equal(stats.warning, null);
+  assert.equal(stats.average_score, 8);
+  const status = store.projectStatus(context);
+  assert.equal(status.code, 'LIF');
+  assert.equal(status.path, fs.realpathSync(projectDir));
+  assert.equal(status.quality.exists, true);
+  assert.equal(status.counts.tasks.total, 1);
+  assert.equal(status.bindings.length, 1);
+  assert.deepEqual(status.duplicates, []);
+
+  const current = store.taskGet(context, { taskId });
+  assert.throws(() => store.taskReopen(context, {
+    taskId, note: 'again', operationId: 'reopen-1', expectedRevision: current.revision + 1,
+  }), /Revision conflict/);
+  const reopened = store.taskReopen(context, {
+    taskId, note: 'again', operationId: 'reopen-1', expectedRevision: current.revision,
+  });
+  assert.equal(reopened.status, 'in_progress');
+  assert.equal(reopened.score, null);
+  const reopenedReplay = store.taskReopen(context, {
+    taskId, note: 'again', operationId: 'reopen-1', expectedRevision: current.revision,
+  });
+  assert.equal(reopenedReplay.status, 'in_progress');
+});
+
+test('pathless API project returns clear errors instead of TypeError', (t) => {
+  const { store, home } = (() => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-pathless-'));
+    const store = createKnowledgeStore({ home });
+    t.after(() => { store.close(); fs.rmSync(home, { recursive: true, force: true }); });
+    return { store, home };
+  })();
+  const project = store.bindProject({ serverId: 'srv', externalProjectId: 'nop', name: 'No path', code: 'NOP' });
+  assert.equal(project.path, null);
+  assert.match(project.id, /^bb_/);
+  const context = { projectId: project.id, agentId: 'agent-nop' };
+  const pathless = /AKS project \S+ has no path\. Bind BB project source path or run aks project init --code NOP/;
+  assert.throws(() => store.taskStart(context, { description: 'No path task' }), (error) => {
+    assert.ok(error instanceof Error);
+    assert.doesNotMatch(error.message, /TypeError/);
+    assert.match(error.message, pathless);
+    return true;
+  });
+  let db = openMemory({ p: paths({ home }) });
+  try {
+    const ts = Date.now();
+    db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
+      VALUES('NOP-1', ?, 1, 'Pathless task', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
+      .run(project.id, ts, ts);
+  } finally { db.close(); }
+  const operations = [
+    () => store.taskRecordTest(context, { taskId: 'NOP-1', name: 'x.test', status: 'failing' }),
+    () => store.taskSetDor(context, { taskId: 'NOP-1', field: 'acceptance_criteria', value: 'X' }),
+    () => store.taskVerify(context, { taskId: 'NOP-1', note: 'checked' }),
+    () => store.taskReport(context, { taskId: 'NOP-1' }),
+    () => store.taskRepair(context, { taskId: 'NOP-1', error: 'fail' }),
+    () => store.taskCoverage(context, { taskId: 'NOP-1', percent: 80 }),
+    () => store.taskMutation(context, { taskId: 'NOP-1', score: 70 }),
+    () => store.taskDone(context, { taskId: 'NOP-1', score: 8, report: true }),
+    () => store.taskDone(context, { taskId: 'NOP-1' }),
+  ];
+  for (const operation of operations) {
+    assert.throws(operation, (error) => {
+      assert.equal(error instanceof TypeError, false, `must not be TypeError: ${error.message}`);
+      assert.match(error.message, pathless);
+      return true;
+    });
+  }
+  db = openMemory({ p: paths({ home }) });
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM tasks WHERE id = 'NOP-1'").get().c, 1);
+  } finally { db.close(); }
+});
