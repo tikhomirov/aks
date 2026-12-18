@@ -540,3 +540,28 @@ test('pathless API project returns clear errors instead of TypeError', (t) => {
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM tasks WHERE id = 'NOP-1'").get().c, 1);
   } finally { db.close(); }
 });
+
+test('workspace path is only a file root: reports go to the thread environment, identity stays bound', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-workspace-'));
+  const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-checkout-'));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-worktree-'));
+  const store = createKnowledgeStore({ home });
+  t.after(() => {
+    store.close();
+    for (const dir of [home, checkout, workspace]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const project = store.bindProject({
+    serverId: 'srv', externalProjectId: 'ws', name: 'Workspace', path: checkout, code: 'WSP',
+  });
+  assert.equal(project.path, checkout);
+
+  const context = { projectId: project.id, agentId: 'agent-ws', workspacePath: workspace };
+  const task = store.taskStart(context, { description: 'Workspace task', tags: ['docs'] });
+  store.taskReport(context, { taskId: task.id });
+
+  assert.ok(fs.existsSync(path.join(workspace, 'Reports', `${task.id}.md`)));
+  assert.equal(fs.existsSync(path.join(checkout, 'Reports', `${task.id}.md`)), false);
+  const identity = store.resolveProject({ serverId: 'srv', externalProjectId: 'ws' });
+  assert.equal(identity.id, project.id);
+  assert.equal(identity.path, checkout);
+});

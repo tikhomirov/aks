@@ -89,7 +89,10 @@ export function createKnowledgeStore({ home } = {}) {
   const project = (context) => {
     const found = context?.projectId ? projectById(db, context.projectId) : null;
     if (!found) throw new Error('A registered project context is required');
-    return found;
+    const workspacePath = typeof context?.workspacePath === 'string' ? context.workspacePath.trim() : '';
+    // Identity is the AKS project; the workspace path is only the file root
+    // (quality.yml, Reports) of the BB thread environment.
+    return workspacePath ? { ...found, path: workspacePath } : found;
   };
   const visible = (context, memory) => {
     if (!memory) return false;
