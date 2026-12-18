@@ -175,6 +175,8 @@ CREATE TABLE IF NOT EXISTS memories (
   supersedes_id INTEGER,
   hash TEXT NOT NULL,
   metadata TEXT,
+  channel TEXT NOT NULL DEFAULT 'shared',
+  pinned INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
   FOREIGN KEY (supersedes_id) REFERENCES memories(id) ON DELETE SET NULL
 );
@@ -183,6 +185,185 @@ CREATE INDEX IF NOT EXISTS memories_scope_idx ON memories(scope, project_id, sta
 CREATE INDEX IF NOT EXISTS memories_key_idx ON memories(scope, project_id, domain, key);
 CREATE INDEX IF NOT EXISTS memories_status_idx ON memories(status, updated_at);
 CREATE INDEX IF NOT EXISTS memories_domain_idx ON memories(domain, status);
+
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL,
+  project_id TEXT,
+  task_id TEXT,
+  key TEXT NOT NULL,
+  left_id INTEGER NOT NULL,
+  right_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'same_key',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+  resolution TEXT,
+  resolved_by TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  FOREIGN KEY (left_id) REFERENCES memories(id) ON DELETE CASCADE,
+  FOREIGN KEY (right_id) REFERENCES memories(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS memory_conflicts_status_idx ON memory_conflicts(status, created_at);
+CREATE INDEX IF NOT EXISTS memory_conflicts_right_idx ON memory_conflicts(right_id, status);
+
+CREATE TABLE IF NOT EXISTS memory_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id INTEGER NOT NULL,
+  agent_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'released', 'expired')),
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS memory_claims_memory_idx ON memory_claims(memory_id, status);
+CREATE INDEX IF NOT EXISTS memory_claims_expires_idx ON memory_claims(status, expires_at);
+
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  role TEXT NOT NULL CHECK (role IN ('human', 'strategist', 'planner', 'orchestrator', 'test-writer', 'implementer', 'verifier', 'worker')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_permissions (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL DEFAULT '',
+  namespace TEXT NOT NULL,
+  can_read INTEGER NOT NULL DEFAULT 0,
+  can_write INTEGER NOT NULL DEFAULT 0,
+  can_admin INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (agent_id, project_id, namespace)
+);
+
+CREATE TABLE IF NOT EXISTS decisions (
+  memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+  project_id TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('candidate', 'open', 'resolved', 'superseded')),
+  blocking INTEGER NOT NULL DEFAULT 0,
+  context TEXT,
+  chosen_option INTEGER,
+  rationale TEXT,
+  resolved_by TEXT,
+  resolved_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS decisions_project_idx ON decisions(project_id, status);
+
+CREATE TABLE IF NOT EXISTS decision_options (
+  decision_memory_id INTEGER NOT NULL REFERENCES decisions(memory_id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  description TEXT,
+  tradeoffs TEXT,
+  chosen INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (decision_memory_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS drift_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT,
+  memory_id INTEGER,
+  task_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'rule_code',
+  observation TEXT NOT NULL,
+  evidence TEXT,
+  proposed_rule TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'waiting_human', 'accepted', 'rejected')),
+  resolution TEXT,
+  rule_memory_id INTEGER,
+  reported_by TEXT,
+  resolved_by TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  revision INTEGER NOT NULL DEFAULT 1,
+  FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS drift_reports_status_idx ON drift_reports(status, project_id);
+
+CREATE TABLE IF NOT EXISTS strategies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  vision TEXT,
+  value_proposition TEXT,
+  differentiation TEXT,
+  goals TEXT NOT NULL DEFAULT '[]',
+  metrics TEXT NOT NULL DEFAULT '[]',
+  guardrails TEXT NOT NULL DEFAULT '[]',
+  horizon TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'paused', 'achieved', 'abandoned', 'superseded')),
+  owner TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS strategies_project_idx ON strategies(project_id, status);
+
+CREATE TABLE IF NOT EXISTS plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  strategy_id INTEGER REFERENCES strategies(id) ON DELETE SET NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  goal TEXT NOT NULL,
+  scope TEXT,
+  assumptions TEXT,
+  risks TEXT,
+  rollback_plan TEXT,
+  status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('draft', 'ready', 'in_progress', 'blocked', 'done', 'cancelled')),
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS plans_project_idx ON plans(project_id, status);
+
+CREATE TABLE IF NOT EXISTS cycles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('strategy', 'planning', 'implementation')),
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_cycle_id INTEGER REFERENCES cycles(id) ON DELETE SET NULL,
+  strategy_id INTEGER REFERENCES strategies(id) ON DELETE SET NULL,
+  plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+  task_id TEXT,
+  iteration INTEGER NOT NULL DEFAULT 1,
+  hypothesis TEXT NOT NULL,
+  baseline TEXT NOT NULL DEFAULT '{}',
+  evaluation TEXT,
+  metrics_delta TEXT NOT NULL DEFAULT '{}',
+  guardrails TEXT NOT NULL DEFAULT '[]',
+  improvement REAL NOT NULL DEFAULT 0,
+  guardrail_violation INTEGER NOT NULL DEFAULT 0,
+  verdict TEXT CHECK (verdict IS NULL OR verdict IN ('keep', 'iterate', 'revert', 'stop')),
+  stop_reason TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  created_at INTEGER NOT NULL,
+  closed_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS cycles_scope_idx ON cycles(project_id, kind, plan_id, strategy_id, task_id, id);
+
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+  memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (memory_id, model)
+);
+
+CREATE INDEX IF NOT EXISTS memory_embeddings_model_idx ON memory_embeddings(model);
 
 CREATE TABLE IF NOT EXISTS memory_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

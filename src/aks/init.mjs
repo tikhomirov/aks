@@ -132,7 +132,7 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
     language: flags.lang || current.language || 'ru',
     projectsRoot: flags['projects-root'] || current.projectsRoot,
     retentionDays: flags.retention ? Number(flags.retention) : current.retentionDays,
-    semantic: false,
+    semantic: current.semantic ?? DEFAULT_CONFIG.semantic,
     agents: agentNames,
   };
   if (flags['mcp'] === 'false' || flags['no-mcp'] === true) config.mcp = false;

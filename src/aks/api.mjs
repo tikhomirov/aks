@@ -1,4 +1,5 @@
-import { openMemory, openHistory } from './db.mjs';
+import { loadConfig, openMemory, openHistory, saveConfig } from './db.mjs';
+import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
 import { paths } from './paths.mjs';
 import {
   bindIntegrationProject,
@@ -9,7 +10,9 @@ import {
   rebindIntegrationProject,
   resolveCanonicalProject,
 } from './project.mjs';
-import { remember, recall, getMemory, forgetMemory, formatMemory } from './memory.mjs';
+import { remember, recall, getMemory, forgetMemory, formatMemory, listConflicts, claimMemory, releaseMemory } from './memory.mjs';
+import { handoff as createHandoff, taskBoard } from './board.mjs';
+import { buildGraph } from './graph.mjs';
 import { historySearch } from './history.mjs';
 import {
   projectSkillDraft,
@@ -96,6 +99,7 @@ export function createKnowledgeStore({ home } = {}) {
   };
   const visible = (context, memory) => {
     if (!memory) return false;
+    if (memory.channel === 'private') return !!context.agentId && memory.agent_id === context.agentId;
     if (memory.scope === 'global') return true;
     const own = context.projectId ? projectById(db, context.projectId) : null;
     if (memory.scope === 'domain') return !!own && JSON.parse(own.domains).includes(memory.domain);
@@ -103,6 +107,11 @@ export function createKnowledgeStore({ home } = {}) {
     if (memory.scope === 'task') return !!context.taskId && memory.task_id === context.taskId;
     if (memory.scope === 'agent') return !!context.agentId && memory.agent_id === context.agentId;
     return true;
+  };
+  const semanticStatusView = () => {
+    const conf = semanticConfig(loadConfig(p));
+    const count = Number(db.prepare('SELECT COUNT(*) AS count FROM memory_embeddings').get().count ?? 0);
+    return { ...conf, embeddings: count };
   };
   const read = (context, id) => {
     const parsed = parseId(id);
@@ -178,7 +187,7 @@ export function createKnowledgeStore({ home } = {}) {
     },
     remember(context, input) {
       allowKeys(input, ['text', 'scope', 'type', 'key', 'title', 'domain', 'replace', 'expectedRevision',
-        'operationId', 'status', 'confidence', 'expires']);
+        'operationId', 'status', 'confidence', 'expires', 'channel', 'pinned']);
       const scope = input.scope ?? 'project';
       const own = scope === 'global' || scope === 'domain' ? null : project(context);
       if (scope === 'task') required(context.taskId, 'Task identity');
@@ -201,7 +210,7 @@ export function createKnowledgeStore({ home } = {}) {
       allowKeys(input, ['query', 'scope', 'type', 'brief', 'limit', 'maxTokens', 'includeProposed']);
       validateBounds(input);
       const own = project(context);
-      const result = recall(db, { ...input, project: own.id, taskId: context.taskId, agentId: context.agentId });
+      const result = recall(db, { ...input, project: own.id, taskId: context.taskId, agentId: context.agentId, semanticConfig: loadConfig(p) });
       // Legacy unbound task/agent records stay available via the standalone CLI,
       // but are never guessed into an integration's current task.
       result.items = result.items.filter((item) => visible(context, item));
@@ -214,6 +223,86 @@ export function createKnowledgeStore({ home } = {}) {
       if (!memory) throw new Error('Memory not found');
       if (!Number.isInteger(expectedRevision) || expectedRevision < 1) throw new Error('Expected revision is required');
       return forgetMemory(db, memory.id, { expectedRevision, actor: context.agentId ?? 'api' });
+    },
+    handoff(context, input = {}) {
+      allowKeys(input, ['taskId', 'from', 'to', 'summary', 'artifacts', 'questions', 'nextSteps']);
+      const own = project(context);
+      const taskId = required(input.taskId ?? context.taskId, 'Task ID');
+      const result = createHandoff(db, {
+        project: own,
+        taskId,
+        from: input.from,
+        to: input.to,
+        summary: input.summary,
+        artifacts: input.artifacts,
+        questions: input.questions,
+        nextSteps: input.nextSteps,
+        actor: context.agentId ?? 'api',
+      });
+      return result;
+    },
+    board(context, input = {}) {
+      allowKeys(input, ['taskId', 'since', 'maxTokens']);
+      const own = project(context);
+      return taskBoard(db, {
+        project: own,
+        taskId: required(input.taskId ?? context.taskId, 'Task ID'),
+        since: input.since,
+        agentId: context.agentId ?? null,
+        maxTokens: input.maxTokens,
+      });
+    },
+    conflicts(context, input = {}) {
+      allowKeys(input, ['all']);
+      const own = project(context);
+      return listConflicts(db, { all: input.all === true, projectId: own.id });
+    },
+    claim(context, input = {}) {
+      allowKeys(input, ['id', 'ttlMinutes']);
+      required(context.agentId, 'Agent identity');
+      const id = parseId(input.id);
+      if (!id) throw new Error('Memory ID is required (m_12)');
+      return claimMemory(db, id, {
+        agentId: context.agentId,
+        ttlMinutes: input.ttlMinutes,
+        actor: context.agentId,
+      });
+    },
+    release(context, input = {}) {
+      allowKeys(input, ['id', 'force']);
+      const id = parseId(input.id);
+      if (!id) throw new Error('Memory ID is required (m_12)');
+      return releaseMemory(db, id, {
+        agentId: context.agentId,
+        force: input.force === true,
+        actor: context.agentId ?? 'api',
+      });
+    },
+    semanticStatus() {
+      return semanticStatusView();
+    },
+    semanticUpdate(input = {}) {
+      allowKeys(input, ['enabled', 'provider', 'cmd', 'model', 'dimensions', 'minScore']);
+      const current = loadConfig(p);
+      const conf = semanticConfig({ semantic: { ...semanticConfig(current), ...input } });
+      saveConfig({ ...current, semantic: conf }, p);
+      return semanticStatusView();
+    },
+    semanticReindex(input = {}) {
+      allowKeys(input, ['force', 'limit']);
+      return reindexEmbeddings(db, {
+        config: loadConfig(p),
+        force: input.force === true,
+        limit: input.limit,
+      });
+    },
+    memoryMetrics() {
+      return computeMemoryMetrics(db);
+    },
+    graph(input = {}) {
+      allowKeys(input, ['projectIds', 'scopes', 'types', 'statuses', 'channels', 'agentId', 'days',
+        'pinnedOnly', 'conflictsOnly', 'search', 'limit']);
+      return buildGraph(db, input);
     },
     history(context, input = {}) {
       allowKeys(input, ['query', 'brief', 'limit', 'maxTokens', 'days']);

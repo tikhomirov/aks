@@ -1,0 +1,281 @@
+import { now } from './util.mjs';
+
+function parseJson(value, fallback) {
+  if (!value) return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function splitList(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  if (value === undefined || value === null || value === '') return [];
+  return String(value).split('|').map((item) => item.trim()).filter(Boolean);
+}
+
+export function parseMetrics(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  const out = {};
+  const entries = Array.isArray(value) ? value : String(value ?? '').split(/[;,]/);
+  for (const entry of entries) {
+    const text = String(entry).trim();
+    if (!text) continue;
+    const at = text.indexOf('=');
+    if (at < 0) continue;
+    const key = text.slice(0, at).trim();
+    const raw = text.slice(at + 1).trim();
+    if (!key) continue;
+    const number = Number(raw);
+    out[key] = raw !== '' && Number.isFinite(number) ? number : raw;
+  }
+  return out;
+}
+
+function parseGuardrails(value) {
+  const list = Array.isArray(value) ? value : parseJson(value, splitList(value));
+  return (Array.isArray(list) ? list : splitList(list)).map((entry) => {
+    if (entry && typeof entry === 'object') return entry;
+    const match = String(entry).match(/^([A-Za-z0-9_.-]+)\s*>=\s*(-?\d+(?:\.\d+)?)$/);
+    return match ? { key: match[1], min: Number(match[2]) } : null;
+  }).filter(Boolean);
+}
+
+function parseStrategy(row) {
+  return {
+    ...row,
+    goals: parseJson(row.goals, []),
+    metrics: parseJson(row.metrics, []),
+    guardrails: parseJson(row.guardrails, []),
+  };
+}
+
+function parseCycle(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    baseline: parseJson(row.baseline, {}),
+    evaluation: row.evaluation ? parseJson(row.evaluation, {}) : null,
+    metrics_delta: parseJson(row.metrics_delta, {}),
+    guardrails: parseJson(row.guardrails, []),
+  };
+}
+
+export function createStrategy(db, {
+  project,
+  title,
+  vision = null,
+  valueProposition = null,
+  differentiation = null,
+  goals = [],
+  metrics = [],
+  guardrails = [],
+  horizon = null,
+  owner = null,
+} = {}) {
+  if (!project) throw new Error('Project context is required for a strategy');
+  const name = String(title ?? '').trim();
+  if (!name) throw new Error('Strategy title is required (--title)');
+  const ts = now();
+  const result = db.prepare(`
+    INSERT INTO strategies(project_id, title, vision, value_proposition, differentiation, goals, metrics, guardrails, horizon, status, owner, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'active',?,?,?)
+  `).run(
+    project.id, name, vision, valueProposition, differentiation,
+    JSON.stringify(splitList(goals)), JSON.stringify(splitList(metrics)), JSON.stringify(splitList(guardrails)),
+    horizon, owner, ts, ts,
+  );
+  return { strategy: parseStrategy(db.prepare('SELECT * FROM strategies WHERE id = ?').get(Number(result.lastInsertRowid))) };
+}
+
+export function listStrategies(db, { projectId = null, status = null } = {}) {
+  const filters = [];
+  const args = [];
+  if (projectId) { filters.push('project_id = ?'); args.push(projectId); }
+  if (status) { filters.push('status = ?'); args.push(status); }
+  return db.prepare(`SELECT * FROM strategies ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args).map(parseStrategy);
+}
+
+export function getStrategy(db, id) {
+  const row = db.prepare('SELECT * FROM strategies WHERE id = ?').get(Number(id));
+  return row ? parseStrategy(row) : null;
+}
+
+export function createPlan(db, {
+  project,
+  strategyId = null,
+  title,
+  goal,
+  scope = null,
+  assumptions = null,
+  risks = null,
+  rollbackPlan = null,
+  status = 'ready',
+} = {}) {
+  if (!project) throw new Error('Project context is required for a plan');
+  const name = String(title ?? '').trim();
+  const target = String(goal ?? '').trim();
+  if (!name) throw new Error('Plan title is required (--title)');
+  if (!target) throw new Error('Plan goal is required (--goal)');
+  if (strategyId !== null && strategyId !== undefined && !getStrategy(db, strategyId)) {
+    throw new Error(`Strategy not found: ${strategyId}`);
+  }
+  const allowed = ['draft', 'ready', 'in_progress', 'blocked', 'done', 'cancelled'];
+  if (!allowed.includes(status)) throw new Error(`Unknown plan status: ${status}`);
+  const ts = now();
+  const result = db.prepare(`
+    INSERT INTO plans(strategy_id, project_id, title, goal, scope, assumptions, risks, rollback_plan, status, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+  `).run(strategyId ?? null, project.id, name, target, scope, assumptions, risks, rollbackPlan, status, ts, ts);
+  return { plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(Number(result.lastInsertRowid)) };
+}
+
+export function listPlans(db, { projectId = null, status = null, strategyId = null } = {}) {
+  const filters = [];
+  const args = [];
+  if (projectId) { filters.push('project_id = ?'); args.push(projectId); }
+  if (status) { filters.push('status = ?'); args.push(status); }
+  if (strategyId) { filters.push('strategy_id = ?'); args.push(strategyId); }
+  return db.prepare(`SELECT * FROM plans ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args);
+}
+
+export function startCycle(db, {
+  project,
+  kind = 'implementation',
+  strategyId = null,
+  planId = null,
+  taskId = null,
+  hypothesis,
+  baseline = null,
+  guardrails = [],
+  parentCycleId = null,
+} = {}) {
+  if (!project) throw new Error('Project context is required for a cycle');
+  if (!['strategy', 'planning', 'implementation'].includes(kind)) throw new Error(`Unknown cycle kind: ${kind}`);
+  const text = String(hypothesis ?? '').trim();
+  if (!text) throw new Error('Cycle hypothesis is required (--hypothesis)');
+  const baselineObject = parseMetrics(baseline);
+  const guardrailList = parseGuardrails(guardrails);
+  const iterationRow = db.prepare(`
+    SELECT COUNT(*) AS count FROM cycles
+    WHERE project_id = ? AND kind = ? AND COALESCE(plan_id, 0) = COALESCE(?, 0)
+      AND COALESCE(strategy_id, 0) = COALESCE(?, 0) AND COALESCE(task_id, '') = COALESCE(?, '')
+  `).get(project.id, kind, planId ?? null, strategyId ?? null, taskId ?? '');
+  const ts = now();
+  const result = db.prepare(`
+    INSERT INTO cycles(kind, project_id, parent_cycle_id, strategy_id, plan_id, task_id, iteration, hypothesis, baseline, guardrails, status, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,'open',?)
+  `).run(
+    kind, project.id, parentCycleId ?? null, strategyId ?? null, planId ?? null, taskId ?? null,
+    Number(iterationRow.count ?? 0) + 1, text, JSON.stringify(baselineObject), JSON.stringify(guardrailList), ts,
+  );
+  return { cycle: parseCycle(db.prepare('SELECT * FROM cycles WHERE id = ?').get(Number(result.lastInsertRowid))) };
+}
+
+export function getCycle(db, id) {
+  return parseCycle(db.prepare('SELECT * FROM cycles WHERE id = ?').get(Number(id)));
+}
+
+export function closeCycle(db, id, { evaluation = null, verdict = 'iterate', note = null } = {}) {
+  const cycle = getCycle(db, id);
+  if (!cycle) throw new Error(`Cycle not found: ${id}`);
+  if (cycle.status !== 'open') throw new Error(`Cycle ${id} is already ${cycle.status}`);
+  const allowed = ['keep', 'iterate', 'revert', 'stop'];
+  if (!allowed.includes(verdict)) throw new Error(`Unknown verdict: ${verdict}`);
+  const evaluated = parseMetrics(evaluation);
+  let baseline = cycle.baseline ?? {};
+  if (!Object.keys(baseline).length) {
+    const previous = db.prepare(`
+      SELECT evaluation FROM cycles
+      WHERE id < ? AND status = 'closed' AND kind = ? AND project_id = ?
+        AND COALESCE(plan_id, 0) = COALESCE(?, 0) AND COALESCE(strategy_id, 0) = COALESCE(?, 0)
+        AND COALESCE(task_id, '') = COALESCE(?, '')
+      ORDER BY id DESC LIMIT 1
+    `).get(cycle.id, cycle.kind, cycle.project_id, cycle.plan_id ?? null, cycle.strategy_id ?? null, cycle.task_id ?? '');
+    if (previous?.evaluation) baseline = parseMetrics(parseJson(previous.evaluation, {}));
+  }
+  const delta = {};
+  for (const key of new Set([...Object.keys(baseline), ...Object.keys(evaluated)])) {
+    if (typeof baseline[key] === 'number' && typeof evaluated[key] === 'number') {
+      delta[key] = evaluated[key] - baseline[key];
+    }
+  }
+  const improvement = Object.values(delta).filter((value) => typeof value === 'number' && value > 0)
+    .reduce((sum, value) => sum + value, 0);
+  const guardrails = parseGuardrails(cycle.guardrails);
+  const violation = guardrails.some((rule) => typeof evaluated[rule.key] === 'number' && evaluated[rule.key] < rule.min);
+  const ts = now();
+  db.prepare(`
+    UPDATE cycles SET evaluation = ?, metrics_delta = ?, improvement = ?, guardrail_violation = ?,
+      verdict = ?, stop_reason = ?, note = ?, status = 'closed', closed_at = ?
+    WHERE id = ?
+  `).run(
+    JSON.stringify(evaluated), JSON.stringify(delta), improvement, violation ? 1 : 0,
+    verdict, violation ? 'guardrail_violation' : (improvement <= 0 ? 'no_improvement' : null),
+    note, ts, cycle.id,
+  );
+  return { cycle: getCycle(db, cycle.id) };
+}
+
+export function cycleStatus(db, {
+  kind = null,
+  planId = null,
+  strategyId = null,
+  taskId = null,
+  patience = 2,
+  minDelta = 0.01,
+} = {}) {
+  const filters = [];
+  const args = [];
+  if (kind) { filters.push('kind = ?'); args.push(kind); }
+  if (planId) { filters.push('plan_id = ?'); args.push(Number(planId)); }
+  if (strategyId) { filters.push('strategy_id = ?'); args.push(Number(strategyId)); }
+  if (taskId) { filters.push('task_id = ?'); args.push(String(taskId)); }
+  const cycles = db.prepare(`
+    SELECT * FROM cycles ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id ASC
+  `).all(...args).map(parseCycle);
+  const closed = cycles.filter((cycle) => cycle.status === 'closed');
+  const last = closed[closed.length - 1] ?? null;
+  const limit = Math.max(1, Number(patience) || 2);
+  const threshold = Number(minDelta ?? 0.01);
+  let streak = 0;
+  for (let index = closed.length - 1; index >= 0; index -= 1) {
+    const cycle = closed[index];
+    if (cycle.guardrail_violation || cycle.verdict === 'revert' || cycle.verdict === 'stop') break;
+    if (Number(cycle.improvement) <= threshold) streak += 1;
+    else break;
+  }
+  let recommended = 'iterate';
+  let reason = 'improvement available or not enough cycles';
+  if (last && last.guardrail_violation) {
+    recommended = 'stop';
+    reason = `guardrail violation in cycle #${last.id}`;
+  } else if (last && ['revert', 'stop'].includes(last.verdict)) {
+    recommended = 'stop';
+    reason = `last cycle verdict is ${last.verdict}`;
+  } else if (streak >= limit) {
+    recommended = 'stop';
+    reason = `no improvement for ${streak} cycle(s) above threshold ${threshold}`;
+  }
+  return {
+    cycles,
+    recommended,
+    reason,
+    no_improvement_streak: streak,
+    patience: limit,
+    min_delta: threshold,
+    last_cycle_id: last?.id ?? null,
+  };
+}
+
+export function listCycles(db, { kind = null, planId = null, strategyId = null, taskId = null } = {}) {
+  const filters = [];
+  const args = [];
+  if (kind) { filters.push('kind = ?'); args.push(kind); }
+  if (planId) { filters.push('plan_id = ?'); args.push(Number(planId)); }
+  if (strategyId) { filters.push('strategy_id = ?'); args.push(Number(strategyId)); }
+  if (taskId) { filters.push('task_id = ?'); args.push(String(taskId)); }
+  return db.prepare(`SELECT * FROM cycles ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args).map(parseCycle);
+}

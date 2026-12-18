@@ -95,6 +95,87 @@ Rules:
 
 A new value for the same key without `--replace` creates a `proposed` candidate and shows a conflict. This protects against silent overwrites.
 
+### Общая память агентов: доска, handoff, каналы и конфликты
+
+```bash
+aks remember "Общее правило задачи" --scope task --task-id ABC-1 --key pinned.rule --pin
+aks remember "Личная заметка исполнителя" --scope project --channel private --agent-id thr_impl --key private.note
+aks handoff --task ABC-1 --from implementer --to verifier --summary "Готово к проверке" --artifact Reports/ABC-1.md --question "Покрытие достаточно?"
+aks board --task ABC-1 [--since EVENT] [--max-tokens N] [--json]
+aks conflicts [--all] [--json]
+```
+
+- `board` собирает задачу, `pinned`-записи и все `handoff` по задаче в бюджет токенов; это общий blackboard для ролей.
+- `handoff` создаёт запись канала `handoff` с метаданными `from`, `to`, `summary`, `artifacts`, `questions`, `nextSteps`; запись видна в доске и в аудите.
+- `channel=private` привязан к `agent_id`: другие агенты и вызовы без `--agent-id` её не увидят.
+- `aks claim <id> --agent-id <id> [--ttl-minutes 15]` берёт lease на запись; чужой claim блокирует `remember --replace` и возвращает конфликт; `aks release <id> --agent-id <id>` снимает lease, `--force` — для администратора. Истёкшие lease очищаются в `maintain`.
+- Конфликт при записи одного ключа с другим текстом создаёт `proposed`-кандидата и запись в `memory_conflicts`; `aks conflicts` показывает открытые, `aks resolve <id>` закрывает конфликт как `accepted`/`rejected`.
+- MCP: `task_board` читает доску задачи; `memory_remember` принимает `channel` и `pin`.
+
+### Реестр агентов, ACL, решения и drift
+
+```bash
+aks agent register reviewer --role verifier --name "Reviewer"
+aks agent list
+aks agent revoke reviewer --namespace project
+aks agent grant reviewer --namespace project --read --write
+
+aks decision create --key storage --title "Storage choice" --context "Choose the store" --options "SQLite|Postgres" --blocking
+aks decision list --status open
+aks decision resolve m_12 --choice 1 --rationale "Local-first and offline"
+aks decision reopen m_12
+
+aks drift flag --memory m_12 --observation "Code uses local time, rule says UTC" --evidence src/time.mjs --task ABC-1
+aks drift list
+aks drift resolve 1 --accept --role human --rule "All timestamps are UTC ISO" --note "Новое правило"
+```
+
+- Зарегистрированный агент получает права по роли; `agent revoke` ставит явный deny на namespace, `agent grant` возвращает разрешение. Незарегистрированные агенты сохраняют совместимое поведение.
+- Решение — запись памяти `decision` со статусом `candidate|open|resolved|superseded`, вариантами и обоснованием выбора.
+- Drift сообщает о расхождении кода и правила. Принять или отклонить drift и сформировать новое правило может только роль `human`; агент лишь создаёт запись в inbox.
+
+### Стратегия, план и циклы до идеального результата
+
+```bash
+aks strategy create --title T --vision V --value V --differentiation D --goals "A|B" --metrics "quality=8" --guardrails "coverage>=80"
+aks plan create --strategy 1 --title P --goal G --scope S --risks R --rollback B
+aks cycle start --kind implementation --plan 1 --hypothesis H --baseline "score=7;coverage=88" --guardrails "coverage>=80"
+aks cycle close 1 --evaluation "score=8;coverage=90" --verdict keep --note "improved"
+aks cycle status --plan 1 --patience 2
+```
+
+- Ключевые роли: `strategist` (CTO / Product Strategy) задаёт направление и ценность, `planner` (Product & Project Manager) превращает стратегию в план и задачи.
+- Cycle хранит гипотезу, baseline, оценку, дельту метрик, guardrail-нарушения, вердикт и причину остановки.
+- `cycle status` рекомендует `stop`, когда улучшения исчерпаны (`patience` циклов без прироста), guardrail нарушен или последний вердикт `revert`/`stop`.
+
+### Семантика (опционально) и метрики памяти
+
+```bash
+aks semantic status
+aks semantic reindex [--force] [--limit 1000]
+aks memory metrics [--json]
+```
+
+- По умолчанию семантика выключена: AKS работает на FTS5 без сети.
+- Включение: в `~/.config/aks/config.json` (или через API/BB-админку) задать
+  `semantic: { enabled: true, provider: "command", cmd: "локальная команда эмбеддера", model: "...", dimensions: N, minScore: 0.25 }`.
+  Команда получает текст в stdin и возвращает JSON-массив вектора; `model` передаётся в `AKS_EMBED_MODEL`.
+- `semantic reindex` сохраняет векторы в SQLite (`memory_embeddings`), `recall` объединяет FTS и cosine при включённой настройке.
+- `memory metrics` — эвристические показатели: статусы, scope/type, pinned, embeddings, конфликты, claims, решения, drift.
+
+### Граф памяти для визуализации
+
+```bash
+aks graph --json
+aks graph --projects proj_a,proj_b --type rule --status active --days 30
+aks graph --pinned --search "deploy"
+```
+
+- Узлы: память/решения, задачи, проекты, навыки, стратегии, планы, циклы, агенты.
+- Связи: вхождения проекта, `memory_links`, `supersedes`, конфликты, claims, handoff, drift, план/цикл, назначение агента.
+- `stats` содержит `memoryMetrics`, задачи по статусам, циклы, навыки и разрез `byProject`; private-записи не отдаются чужому `agentId`.
+- API: `store.graph({ projectIds, types, statuses, channels, search, limit })`.
+
 ### History
 
 ```bash

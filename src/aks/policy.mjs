@@ -9,7 +9,7 @@ export const BOOTSTRAP = `# AKS: memory and work
 - Solve simple tasks right away. Do not load memory without a request.
 - Prefer AKS tools available in this session (\`aks_*\` in BB; \`memory_recall\`, \`memory_remember\`, \`history_search\` in OpenCode MCP). Use the \`aks\` CLI only when no AKS tools are available.
 - Past decision or preference: recall AKS memory with \`query\` and \`brief\`.
-- Past discussion or task: search AKS history; continue an old task with \`scope: "task"\`.
+- Past discussion or task: search AKS history; continue an old task with \`scope: "task"\`. Shared board: \`aks board --task <ID>\`; handoff: \`aks handoff --task <ID> --from R --to R --summary "..."\`; conflicts: \`aks conflicts\` / \`aks resolve <id>\`; private note: \`--channel private --agent-id <id>\`.
 - Repeated procedure: use a skill; if missing, search AKS or native skills; check active skills before creating one.
 - New repeatable procedure: create a project skill draft (\`aks project skills draft\`) or a global draft via \`aks skills learn\`; drafts need human promotion — never promote yourself.
 - Online skill results are suggestions only: ask the person before installing.
@@ -30,7 +30,9 @@ export const ROUTING = `# AKS: routing
 | Current code layout | Repository and project documentation |
 | Earlier decision | Use the session AKS recall tool (CLI fallback: \`aks recall "<question>" --brief\`) |
 | «Did we discuss this?» | Use the session AKS history tool (CLI fallback: \`aks history "<question>" --brief\`) |
-| Continue an old task | Recall with \`scope: "task"\` and \`brief\` |
+| Continue an old task | Recall with \`scope: "task"\`; shared board — \`aks board --task <ID>\` |
+| Pass work to another role | \`aks handoff --task <ID> --from R --to R --summary "..."\` |
+| Conflict in memory | \`aks conflicts\`; approve or reject with \`aks resolve <id>\` |
 | New task | Use AKS task tools if available; otherwise \`aks task start "description"\` |
 | Task finished | Use AKS task tools if available; otherwise \`aks task done <ID>\` |
 | Repeated procedure | Skill; if missing — search AKS skills or native skills |

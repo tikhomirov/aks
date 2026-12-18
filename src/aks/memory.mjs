@@ -1,5 +1,7 @@
 import { transaction } from './db.mjs';
 import { currentProject, projectById } from './project.mjs';
+import { canMemory } from './access.mjs';
+import { rankSemantic, semanticConfig } from './semantic.mjs';
 import {
   approxTokens,
   compactText,
@@ -15,6 +17,7 @@ import {
 
 export const SCOPES = ['global', 'domain', 'project', 'task', 'agent'];
 export const TYPES = ['preference', 'decision', 'fact', 'feedback', 'lesson', 'negative', 'rule', 'reference', 'state'];
+export const CHANNELS = ['shared', 'private', 'handoff'];
 
 function clamp(value, min = 0, max = 1) {
   return Math.min(max, Math.max(min, Number(value)));
@@ -44,18 +47,19 @@ function addEvent(db, memoryId, action, actor, note = null) {
     .run(memoryId, action, actor, note, now());
 }
 
-function findExisting(db, { scope, projectId, domain, key, taskId, agentId }) {
+function findExisting(db, { scope, projectId, domain, key, taskId, agentId, channel = 'shared' }) {
   return db.prepare(`
     SELECT * FROM memories
     WHERE scope = ?
       AND COALESCE(project_id, '') = COALESCE(?, '')
       AND COALESCE(domain, '') = COALESCE(?, '')
       AND key = ?
+      AND COALESCE(channel, 'shared') = ?
       AND COALESCE(task_id, '') = COALESCE(?, '')
       AND COALESCE(agent_id, '') = COALESCE(?, '')
       AND status IN ('active', 'proposed', 'disputed')
     ORDER BY id DESC LIMIT 1
-  `).get(scope, projectId, domain, key, taskId, agentId);
+  `).get(scope, projectId, domain, key, channel, taskId, agentId);
 }
 
 export function remember(db, input = {}) {
@@ -63,6 +67,9 @@ export function remember(db, input = {}) {
   if (!SCOPES.includes(scope)) throw new Error(`Unknown scope: ${scope}`);
   const type = input.type || 'fact';
   if (!TYPES.includes(type)) throw new Error(`Unknown type: ${type}`);
+  const channel = input.channel || 'shared';
+  if (!CHANNELS.includes(channel)) throw new Error(`Unknown channel: ${channel}`);
+  const pinned = input.pinned === true || input.pinned === 1 || input.pinned === '1' ? 1 : 0;
 
   let project = null;
   if (scope === 'project' || scope === 'task' || (scope === 'agent' && input.project)) {
@@ -78,6 +85,9 @@ export function remember(db, input = {}) {
     domain = domains[0] ?? null;
   }
   if (scope === 'domain' && !domain) throw new Error('Domain scope requires --domain.');
+  if (input.agentId && !canMemory(db, { agentId: input.agentId, projectId: project?.id ?? null, scope, channel, action: 'write' })) {
+    throw new Error(`Access denied: agent ${input.agentId} cannot write ${scope}/${channel}`);
+  }
 
   const body = redact(normalizeText(input.text ?? input.body));
   if (!body) throw new Error('Memory text is empty.');
@@ -91,11 +101,12 @@ export function remember(db, input = {}) {
   const timestamp = now();
   const expiresAt = expiry(input.expires);
   const taskId = scope === 'task' ? input.taskId ?? null : null;
-  const agentId = scope === 'agent' ? input.agentId ?? null : null;
+  const agentId = scope === 'agent' || channel === 'private' ? input.agentId ?? null : null;
+  if (channel === 'private' && !agentId) throw new Error('Private channel requires agent identity');
   const requestHash = hashText(JSON.stringify({
     scope, projectId: project?.id ?? null, domain, type, key, title, body, confidence,
     status, source, sourceRef, expiresAt, taskId, agentId, replace: !!input.replace,
-    expectedRevision: input.expectedRevision ?? null, metadata: input.metadata ?? null,
+    expectedRevision: input.expectedRevision ?? null, metadata: input.metadata ?? null, channel, pinned,
   }));
 
   return transaction(db, () => {
@@ -114,28 +125,36 @@ export function remember(db, input = {}) {
       }
       return plain;
     };
-    const existing = findExisting(db, { scope, projectId: project?.id ?? null, domain, key, taskId, agentId });
+    const existing = findExisting(db, { scope, projectId: project?.id ?? null, domain, key, taskId, agentId, channel });
     if (input.expectedRevision !== undefined && existing?.revision !== input.expectedRevision) {
       throw new Error('Revision conflict: read the current record before replacing');
     }
 
     if (existing && existing.hash === hash) {
       db.prepare(`
-        UPDATE memories SET evidence_count = evidence_count + 1, updated_at = ?, verified_at = CASE WHEN status = 'active' THEN ? ELSE verified_at END, confidence = MAX(confidence, ?)
+        UPDATE memories SET evidence_count = evidence_count + 1, updated_at = ?,
+          verified_at = CASE WHEN status = 'active' THEN ? ELSE verified_at END,
+          confidence = MAX(confidence, ?), pinned = MAX(pinned, ?)
         WHERE id = ?
-      `).run(timestamp, timestamp, confidence, existing.id);
+      `).run(timestamp, timestamp, confidence, pinned, existing.id);
       addEvent(db, existing.id, 'reinforced', input.actor || 'cli');
       return finish({ action: 'reinforced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id) });
     }
 
     if (existing && input.replace) {
+      const claim = activeClaim(db, existing.id, timestamp);
+      const claimOwner = input.agentId ? String(input.agentId).trim() : null;
+      if (claim && claim.agent_id !== claimOwner) {
+        throw new Error(`Memory m_${existing.id} is claimed by ${claim.agent_id} until ${new Date(claim.expires_at).toISOString()}`);
+      }
       saveVersion(db, existing, input.actor || 'cli', 'replaced');
       db.prepare(`
         UPDATE memories SET
           title = ?, body = ?, hash = ?, confidence = ?, status = 'active', evidence_count = evidence_count + 1,
-          source = ?, source_ref = ?, updated_at = ?, verified_at = ?, expires_at = ?, revision = revision + 1, metadata = ?
+          source = ?, source_ref = ?, updated_at = ?, verified_at = ?, expires_at = ?, revision = revision + 1, metadata = ?,
+          channel = ?, pinned = ?, agent_id = ?
         WHERE id = ?
-      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(input.metadata) : existing.metadata, existing.id);
+      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(input.metadata) : existing.metadata, channel, pinned, agentId, existing.id);
       addEvent(db, existing.id, 'replaced', input.actor || 'cli', input.note ?? null);
       return finish({ action: 'replaced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id), replaced: existing.id });
     }
@@ -143,8 +162,9 @@ export function remember(db, input = {}) {
     const insertStatus = existing ? 'proposed' : status;
     const result = db.prepare(`
       INSERT INTO memories(scope, project_id, domain, type, key, title, body, status, confidence, evidence_count,
-        source, source_ref, created_at, updated_at, verified_at, expires_at, supersedes_id, hash, metadata, task_id, agent_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        source, source_ref, created_at, updated_at, verified_at, expires_at, supersedes_id, hash, metadata, task_id, agent_id,
+        channel, pinned)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).run(
       scope,
       project?.id ?? null,
@@ -167,8 +187,16 @@ export function remember(db, input = {}) {
       input.metadata ? JSON.stringify(input.metadata) : null,
       taskId,
       agentId,
+      channel,
+      pinned,
     );
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(Number(result.lastInsertRowid));
+    if (existing) {
+      db.prepare(`
+        INSERT INTO memory_conflicts(scope, project_id, task_id, key, left_id, right_id, kind, status, created_at)
+        VALUES(?,?,?,?,?,?,?,'open',?)
+      `).run(scope, project?.id ?? existing.project_id ?? null, taskId ?? existing.task_id ?? null, key, existing.id, memory.id, 'same_key', timestamp);
+    }
     addEvent(db, memory.id, existing ? 'conflict' : 'created', input.actor || 'cli', existing ? `supersedes ${existing.id}` : null);
     return finish({ action: existing ? 'conflict' : 'created', memory, conflictWith: existing?.id ?? null });
   });
@@ -197,7 +225,8 @@ function scopeClause(scope, project, domains, allProjects, input) {
 }
 
 function card(memory, { brief = false } = {}) {
-  const head = `m_${memory.id} ${memory.scope}/${memory.type} ${formatDate(memory.updated_at)} conf ${Number(memory.confidence).toFixed(2)} key=${memory.key}`;
+  const marks = `${memory.pinned ? 'pinned ' : ''}${memory.channel && memory.channel !== 'shared' ? `${memory.channel} ` : ''}`;
+  const head = `m_${memory.id} ${marks}${memory.scope}/${memory.type} ${formatDate(memory.updated_at)} conf ${Number(memory.confidence).toFixed(2)} key=${memory.key}`;
   if (brief) return `${head} — ${memory.title}`;
   const source = memory.source ? `\n  source: ${memory.source}${memory.source_ref ? ` ${memory.source_ref}` : ''}` : '';
   return `${head}\n  ${memory.title}${memory.body && memory.body !== memory.title ? ` — ${compactText(memory.body, 220)}` : ''}${source}`;
@@ -233,8 +262,12 @@ export function recall(db, input = {}) {
   if (clauses.length === 0) return { items: [], project, query: input.query ?? '', text: 'Nothing found.' };
 
   const statuses = input.includeProposed ? "('active', 'proposed', 'disputed')" : "('active')";
-  const filters = [`m.status IN ${statuses}`, '(m.expires_at IS NULL OR m.expires_at > ?)'];
-  const filterArgs = [now()];
+  const filters = [
+    `m.status IN ${statuses}`,
+    '(m.expires_at IS NULL OR m.expires_at > ?)',
+    "(COALESCE(m.channel, 'shared') <> 'private' OR m.agent_id = ?)",
+  ];
+  const filterArgs = [now(), input.agentId ?? null];
   if (input.type) {
     filters.push('m.type = ?');
     filterArgs.push(input.type);
@@ -267,13 +300,55 @@ export function recall(db, input = {}) {
     `).all(...filterArgs, ...args);
   }
 
+  if (input.semanticConfig) {
+    const conf = semanticConfig(input.semanticConfig);
+    if (conf.enabled && conf.cmd && String(input.query ?? '').trim()) {
+      try {
+        const candidates = db.prepare(`
+          SELECT m.* FROM memories m
+          WHERE ${filters.join(' AND ')}
+            AND (${clauses.join(' OR ')})
+          ORDER BY m.updated_at DESC
+          LIMIT 300
+        `).all(...filterArgs, ...args);
+        const scores = rankSemantic(db, input.query, candidates, { semantic: conf });
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        for (const candidate of candidates) {
+          const score = scores.get(candidate.id);
+          if (score === undefined) continue;
+          let row = byId.get(candidate.id);
+          if (!row) {
+            row = candidate;
+            row.rank = 0;
+            rows.push(row);
+            byId.set(row.id, row);
+          }
+          row._semantic = score;
+        }
+      } catch { /* optional semantic provider must not break recall */ }
+    }
+  }
+
+  if (input.agentId) {
+    const registered = db.prepare('SELECT id FROM agents WHERE id = ?').get(String(input.agentId));
+    if (registered) {
+      rows = rows.filter((row) => canMemory(db, {
+        agentId: input.agentId,
+        projectId: row.project_id ?? project?.id ?? null,
+        scope: row.scope,
+        channel: row.channel ?? 'shared',
+        action: 'read',
+      }));
+    }
+  }
   const nowMs = now();
   const scopeBoost = { task: 1.0, project: 0.95, domain: 0.6, global: 0.35, agent: 0.4 };
   for (const row of rows) {
     const ageDays = Math.max(0, (nowMs - row.updated_at) / 86400000);
     const recency = 0.25 * Math.exp(-ageDays / 180);
     const evidence = 0.05 * Math.log1p(row.evidence_count ?? 1);
-    row._score = (-Number(row.rank) || 0) + (scopeBoost[row.scope] ?? 0) + Number(row.confidence) * 0.4 + recency + evidence;
+    row._score = (-Number(row.rank) || 0) + (scopeBoost[row.scope] ?? 0) + Number(row.confidence) * 0.4 + recency + evidence
+      + (row._semantic ? row._semantic * 2.5 : 0);
   }
   rows.sort((a, b) => b._score - a._score);
 
@@ -343,7 +418,88 @@ export function resolveMemory(db, id, { accept = true, actor = 'user' } = {}) {
       db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), id);
       addEvent(db, id, 'rejected', actor);
     }
+    db.prepare(`
+      UPDATE memory_conflicts SET status = 'resolved', resolution = ?, resolved_by = ?, resolved_at = ?
+      WHERE status = 'open' AND (left_id = ? OR right_id = ?)
+    `).run(accept ? 'accepted' : 'rejected', actor, now(), id, id);
     return db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
+  });
+}
+
+export function listConflicts(db, { all = false, projectId = null, taskId = null } = {}) {
+  const filters = [];
+  const args = [];
+  if (!all) filters.push("c.status = 'open'");
+  if (projectId) { filters.push('c.project_id = ?'); args.push(projectId); }
+  if (taskId) { filters.push('c.task_id = ?'); args.push(taskId); }
+  return db.prepare(`
+    SELECT c.*, l.title AS left_title, r.title AS right_title
+    FROM memory_conflicts c
+    LEFT JOIN memories l ON l.id = c.left_id
+    LEFT JOIN memories r ON r.id = c.right_id
+    ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+    ORDER BY c.id DESC
+  `).all(...args);
+}
+
+export function activeClaim(db, memoryId, at = now()) {
+  return db.prepare("SELECT * FROM memory_claims WHERE memory_id = ? AND status = 'active' AND expires_at > ? ORDER BY id DESC LIMIT 1")
+    .get(memoryId, at) ?? null;
+}
+
+export function claimMemory(db, memoryId, { agentId, ttlMinutes = 15, ttlMs = null, actor } = {}) {
+  const owner = String(agentId ?? '').trim();
+  if (!owner) throw new Error('Agent identity is required to claim memory (--agent-id)');
+  return transaction(db, () => {
+    const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(memoryId);
+    if (!memory) throw new Error(`Memory not found: m_${memoryId}`);
+    const ts = now();
+    const latest = db.prepare("SELECT * FROM memory_claims WHERE memory_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1").get(memoryId);
+    if (latest && latest.expires_at <= ts) {
+      db.prepare("UPDATE memory_claims SET status = 'expired', updated_at = ? WHERE id = ?").run(ts, latest.id);
+    }
+    const current = latest && latest.expires_at > ts ? latest : null;
+    if (current && current.agent_id !== owner) {
+      return { action: 'conflict', claim: current, owner: current.agent_id, memory };
+    }
+    const ttl = ttlMs !== null && ttlMs !== undefined ? Number(ttlMs) : Math.max(1, Number(ttlMinutes) || 15) * 60000;
+    const expiresAt = ts + Math.max(1, Number(ttl) || 60000);
+    if (current) {
+      db.prepare('UPDATE memory_claims SET expires_at = ?, updated_at = ? WHERE id = ?').run(expiresAt, ts, current.id);
+      const claim = db.prepare('SELECT * FROM memory_claims WHERE id = ?').get(current.id);
+      addEvent(db, memoryId, 'claim-renewed', actor ?? owner, `until ${expiresAt}`);
+      return { action: 'renewed', claim, owner, memory };
+    }
+    const inserted = db.prepare(`
+      INSERT INTO memory_claims(memory_id, agent_id, status, expires_at, created_at, updated_at)
+      VALUES(?,?,'active',?,?,?)
+    `).run(memoryId, owner, expiresAt, ts, ts);
+    const claim = db.prepare('SELECT * FROM memory_claims WHERE id = ?').get(Number(inserted.lastInsertRowid));
+    addEvent(db, memoryId, 'claimed', actor ?? owner, `until ${expiresAt}`);
+    return { action: 'claimed', claim, owner, memory };
+  });
+}
+
+export function releaseMemory(db, memoryId, { agentId, force = false, actor } = {}) {
+  const owner = String(agentId ?? '').trim();
+  if (!owner && !force) throw new Error('Agent identity is required to release memory (--agent-id)');
+  return transaction(db, () => {
+    const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(memoryId);
+    if (!memory) throw new Error(`Memory not found: m_${memoryId}`);
+    const ts = now();
+    const current = db.prepare("SELECT * FROM memory_claims WHERE memory_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1").get(memoryId);
+    if (!current) return { action: 'none', memory };
+    if (current.expires_at <= ts) {
+      db.prepare("UPDATE memory_claims SET status = 'expired', updated_at = ? WHERE id = ?").run(ts, current.id);
+      return { action: 'expired', claim: { ...current, status: 'expired' }, memory };
+    }
+    if (!force && current.agent_id !== owner) {
+      return { action: 'conflict', claim: current, owner: current.agent_id, memory };
+    }
+    db.prepare("UPDATE memory_claims SET status = 'released', updated_at = ? WHERE id = ?").run(ts, current.id);
+    const claim = db.prepare('SELECT * FROM memory_claims WHERE id = ?').get(current.id);
+    addEvent(db, memoryId, 'released', actor ?? owner ?? 'system', null);
+    return { action: 'released', claim, memory };
   });
 }
 

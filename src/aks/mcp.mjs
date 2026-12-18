@@ -1,8 +1,10 @@
 import readline from 'node:readline';
 import fs from 'node:fs';
-import { openHistory, openMemory } from './db.mjs';
+import { loadConfig, openHistory, openMemory } from './db.mjs';
 import { historySearch } from './history.mjs';
 import { formatMemory, getMemory, recall, remember } from './memory.mjs';
+import { taskBoard } from './board.mjs';
+import { currentProject, projectById } from './project.mjs';
 import { paths } from './paths.mjs';
 import { learnSkill, listSkills, officialSkillsSearch, parseSkillFile } from './skills.mjs';
 import { parseId } from './util.mjs';
@@ -72,6 +74,8 @@ const TOOLS = [
         replace: { type: 'boolean' },
         taskId: { type: 'string' },
         agentId: { type: 'string' },
+        channel: { type: 'string', description: 'shared, private or handoff' },
+        pin: { type: 'boolean' },
         operationId: { type: 'string' },
         expectedRevision: { type: 'integer', minimum: 1 },
       },
@@ -111,6 +115,21 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_board',
+    description: 'Read the shared board of a task: pinned context and handoffs between roles. Use before starting or verifying work.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: 'Task ID such as ABC-1' },
+        since: { type: 'number', description: 'Only items updated at or after this memory event ID' },
+        maxTokens: { type: 'number' },
+        project: { type: 'string', description: 'Project ID; do not specify for the current one' },
+        agentId: { type: 'string' },
+      },
+      required: ['taskId'],
+    },
+  },
+  {
     name: 'skills_learn',
     description: 'Create a global draft skill (not active until a person promotes it) after a repeatable multi-step procedure. Use a name, a "Use when …" description, and the procedure body. Project procedures belong in project skills (`aks project skills draft`).',
     inputSchema: {
@@ -132,7 +151,7 @@ function callTool(name, args = {}) {
   if (name === 'memory_recall') {
     const db = openMemory({ readOnly: true });
     try {
-      const result = recall(db, withProjectEnv(args));
+      const result = recall(db, { ...withProjectEnv(args), semanticConfig: loadConfig(paths()) });
       return result.text;
     } finally {
       db.close();
@@ -162,10 +181,32 @@ function callTool(name, args = {}) {
       const result = remember(db, {
         ...withProjectEnv(args),
         scope: args.scope ?? 'project',
+        channel: args.channel,
+        pinned: args.pin === true,
         source: 'mcp',
         createProject: false,
       });
       return `${result.action}: ${formatMemory(result.memory, { brief: true })}`;
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'task_board') {
+    const db = openMemory({ readOnly: true });
+    try {
+      const projectRef = args.project ?? process.env.AKS_PROJECT_ID;
+      const project = projectRef
+        ? projectById(db, projectRef)
+        : currentProject(db, { cwd: process.cwd(), create: false, touch: false });
+      if (!project) throw new Error('No registered project detected');
+      const board = taskBoard(db, {
+        project,
+        taskId: args.taskId,
+        since: args.since,
+        agentId: args.agentId ?? null,
+        maxTokens: args.maxTokens,
+      });
+      return `${board.text}\n(${board.handoffs.length} handoffs, ${board.pinned.length} pinned, ~${board.tokens} tokens)`;
     } finally {
       db.close();
     }
@@ -243,7 +284,7 @@ export function startMcp() {
         respond(id, {
           protocolVersion: params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'aks', version: '1.1.0' },
+          serverInfo: { name: 'aks', version: '1.2.0' },
           ...(MCP_DISABLED ? { instructions: 'AKS MCP is disabled for this session; use the AKS tools provided by BB.' } : {}),
         });
       } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {

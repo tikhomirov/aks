@@ -12,7 +12,13 @@ import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
 import { startMcp } from './mcp.mjs';
-import { feedbackMemory, forgetMemory, formatMemory, getMemory, memoryStats, recall, remember, resolveMemory } from './memory.mjs';
+import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
+import { handoff as createHandoff, taskBoard } from './board.mjs';
+import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './access.mjs';
+import { createDecision, flagDrift, listDecisions, listDrift, reopenDecision, resolveDecision, resolveDrift } from './governance.mjs';
+import { closeCycle, createPlan, createStrategy, cycleStatus, getCycle, getStrategy, listCycles, listPlans, listStrategies, startCycle } from './strategy.mjs';
+import { memoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
+import { buildGraph } from './graph.mjs';
 import { paths } from './paths.mjs';
 import { bootstrapTokens, writePolicy } from './policy.mjs';
 import {
@@ -76,7 +82,7 @@ import { installTimers, removeTimers, timerStatus } from './timers.mjs';
 import { agentDefinitions, unapplyAgent } from './agents.mjs';
 import { parseArgs, parseId, slugify, truncate } from './util.mjs';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 const HELP = `aks — Agent Knowledge System
 
@@ -84,8 +90,22 @@ Local memory, dialog history, search and skills for AI agents (OpenCode, Claude 
 
 Main:
   aks init [--dry-run] [--yes] [--agents opencode,claude] [--no-import] [--no-skills] [--update-skills] [--no-timers] [--keep-claude-mem] [--offline]
-  aks remember "text" [--scope global|domain|project|task|agent] [--type ...] [--key k] [--replace] [--project id]
+  aks remember "text" [--scope global|domain|project|task|agent] [--type ...] [--channel shared|private|handoff] [--agent-id A] [--pin] [--key k] [--replace] [--project id]
   aks recall "question" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]
+  aks handoff --task <ID> --from R --to R --summary "text" [--artifact P] [--question Q] [--next S]
+  aks board --task <ID> [--since EVENT] [--max-tokens N] [--json]
+  aks conflicts [--all] [--json]
+  aks claim <id> --agent-id A [--ttl-minutes N] [--json]
+  aks release <id> --agent-id A [--force] [--json]
+  aks agent list|register <id> --role R [--name N]|grant <id> --namespace NS [--project P] [--read] [--write] [--admin]|revoke <id> --namespace NS [--project P]
+  aks decision create --key K --title T --context C --options "A|B" [--scope project|global] [--blocking] | list [--status S] | resolve <id> --choice N --rationale R | reopen <id>
+  aks drift flag --memory <id> --observation "code vs rule" [--evidence E] [--task ID] | list [--all] | resolve <id> --accept|--reject --role human [--rule "new rule"] [--note N]
+  aks strategy create --title T --vision V --value V --differentiation D --goals "A|B" --metrics "m=1" --guardrails "coverage>=80" | list | show <id>
+  aks plan create [--strategy ID] --title T --goal G [--scope S] [--risks R] [--rollback B] | list | show <id>
+  aks cycle start --kind strategy|planning|implementation --hypothesis H [--plan ID] [--strategy ID] [--task ID] --baseline "score=7;coverage=88" --guardrails "coverage>=80" | close <id> --evaluation "score=8;coverage=90" --verdict keep|iterate|revert|stop | list | status [--plan ID] [--patience 2]
+  aks semantic status | semantic reindex [--force] [--limit N]
+  aks memory metrics [--json]
+  aks graph [--project ID|CODE] [--projects A,B] [--scope S] [--type T] [--status S] [--channel C] [--agent ID] [--days N] [--pinned] [--conflicts] [--search Q] [--limit N] [--json]
   aks get <id> [--full] [--json]
   aks forget <id> | aks resolve <id> [--reject] | aks feedback <id> --helpful|--wrong
   aks history "question" [--brief] [--agent opencode] [--days N] [--limit N] [--json]
@@ -351,6 +371,8 @@ export async function run(argv = process.argv.slice(2)) {
         domain: flags.domain,
         taskId: flags['task-id'],
         agentId: flags['agent-id'],
+        channel: flags.channel,
+        pinned: flags.pin === true,
         operationId: flags['operation-id'],
         expectedRevision: flags['expected-revision'] === undefined ? undefined : Number(flags['expected-revision']),
         project: requireProjectId(memoryDb, flags.project) ?? undefined,
@@ -364,6 +386,434 @@ export async function run(argv = process.argv.slice(2)) {
       });
       output(result, { json, text: `${result.action}: ${formatMemory(result.memory, { brief: false })}` });
       return result.action === 'conflict' ? 2 : 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'handoff') {
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const taskId = flags.task ?? positional[1];
+      getTask(memoryDb, project, taskId);
+      const result = createHandoff(memoryDb, {
+        project,
+        taskId,
+        from: flags.from,
+        to: flags.to,
+        summary: flags.summary ?? positional.slice(2).join(' '),
+        artifacts: flags.artifact ? [flags.artifact] : [],
+        questions: flags.question ? [flags.question] : [],
+        nextSteps: flags.next ? [flags.next] : [],
+        actor: flags.actor ?? flags.from ?? 'cli',
+        cwd,
+      });
+      output(result, { json, text: `${result.action}: ${formatMemory(result.memory, { brief: true })}` });
+      return 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'board') {
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const board = taskBoard(memoryDb, {
+        project,
+        taskId: flags.task ?? positional[1],
+        since: flags.since,
+        agentId: flags['agent-id'] ?? null,
+        maxTokens: flags['max-tokens'] ? Number(flags['max-tokens']) : undefined,
+      });
+      output(board, { json, text: `${board.text}\n(${board.handoffs.length} handoffs, ${board.pinned.length} pinned, ~${board.tokens} tokens)` });
+      return 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'conflicts') {
+    const memoryDb = openMemory({ p });
+    try {
+      const rows = listConflicts(memoryDb, {
+        all: flags.all === true,
+        projectId: flags.project ? requireProjectId(memoryDb, flags.project) : null,
+      });
+      const text = rows.length
+        ? rows.map((row) => `#${row.id} [${row.status}] ${row.scope}/${row.key}: m_${row.left_id} vs m_${row.right_id}${row.resolution ? ` (${row.resolution})` : ''}`).join('\n')
+        : 'No conflicts.';
+      output(rows, { json, text });
+      return 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'agent') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      if (action === 'list') {
+        const rows = listAgents(memoryDb);
+        output(rows, { json, text: rows.length ? rows.map((row) => `${row.id} [${row.role}] ${row.status} permissions=${row.permission_count}`).join('\n') : 'No agents.' });
+        return 0;
+      }
+      const id = flags.id ?? positional[2];
+      if (action === 'register') {
+        const agent = registerAgent(memoryDb, { id, role: flags.role, name: flags.name ?? null });
+        output({ agent }, { json, text: `Agent ${agent.id}: ${agent.role}` });
+        return 0;
+      }
+      if (action === 'grant' || action === 'revoke') {
+        const projectId = flags.project ? requireProjectId(memoryDb, flags.project) : null;
+        if (action === 'revoke') {
+          const permission = revokeAgentPermission(memoryDb, id, { namespace: flags.namespace, projectId });
+          output({ action: 'revoked', permission }, { json, text: `Revoked ${id} on ${flags.namespace}; explicit deny set` });
+          return 0;
+        }
+        const any = flags.read === true || flags.write === true || flags.admin === true;
+        const read = any ? (flags.read === true || flags.admin === true) : true;
+        const write = any ? (flags.write === true || flags.admin === true) : true;
+        const permission = setAgentPermission(memoryDb, id, {
+          namespace: flags.namespace,
+          projectId,
+          read,
+          write,
+          admin: flags.admin === true,
+        });
+        output({ action: 'granted', permission }, { json, text: `Granted ${id} on ${flags.namespace}: read=${permission.can_read} write=${permission.can_write}` });
+        return 0;
+      }
+      throw new Error(`Unknown agent command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'decision') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'create') {
+        const result = createDecision(memoryDb, {
+          project,
+          scope: flags.scope ?? 'project',
+          key: flags.key,
+          title: flags.title,
+          context: flags.context ?? null,
+          text: flags.text ?? null,
+          options: flags.options ?? flags.option ?? [],
+          blocking: flags.blocking === true,
+          agentId: flags['agent-id'] ?? null,
+          actor: flags.actor ?? flags['agent-id'] ?? 'cli',
+        });
+        output(result, { json, text: `Decision m_${result.memory.id}: ${result.decision.status} (${result.decision.options.length} options)` });
+        return 0;
+      }
+      if (action === 'resolve') {
+        const id = parseId(positional[2] ?? flags.memory);
+        if (!id) throw new Error('Need decision ID like m_12');
+        const result = resolveDecision(memoryDb, id, {
+          choice: flags.choice,
+          rationale: flags.rationale,
+          actor: flags.actor ?? flags['agent-id'] ?? 'cli',
+        });
+        output(result, { json, text: `Decision m_${id}: resolved option ${result.decision.chosen_option}` });
+        return 0;
+      }
+      if (action === 'reopen') {
+        const id = parseId(positional[2] ?? flags.memory);
+        if (!id) throw new Error('Need decision ID like m_12');
+        const result = reopenDecision(memoryDb, id, { actor: flags.actor ?? flags['agent-id'] ?? 'cli', note: flags.note ?? null });
+        output(result, { json, text: `Decision m_${id}: open` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listDecisions(memoryDb, {
+          status: flags.status ?? 'open',
+          projectId: flags.all === true ? null : project.id,
+        });
+        const text = rows.length
+          ? rows.map((row) => `m_${row.memory_id} [${row.status}] ${row.title} (${row.options.map((o) => `${o.idx}.${o.label}`).join(' | ')})`).join('\n')
+          : 'No decisions.';
+        output(rows, { json, text });
+        return 0;
+      }
+      throw new Error(`Unknown decision command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'drift') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'flag') {
+        const memoryId = flags.memory ? parseId(flags.memory) : null;
+        const result = flagDrift(memoryDb, {
+          project,
+          memoryId,
+          taskId: flags.task ?? null,
+          observation: flags.observation,
+          evidence: flags.evidence ?? null,
+          reportedBy: flags['agent-id'] ?? flags.actor ?? 'cli',
+          actor: flags.actor ?? flags['agent-id'] ?? 'cli',
+        });
+        output(result, { json, text: `Drift #${result.report.id}: open` });
+        return 0;
+      }
+      if (action === 'resolve') {
+        const id = Number(positional[2] ?? flags.id);
+        if (!Number.isInteger(id) || id < 1) throw new Error('Need drift ID');
+        if (flags.accept !== true && flags.reject !== true) throw new Error('Specify --accept or --reject');
+        const result = resolveDrift(memoryDb, id, {
+          accept: flags.accept === true && flags.reject !== true,
+          ruleText: flags.rule ?? null,
+          note: flags.note ?? null,
+          role: flags.role ?? 'agent',
+          actor: flags.actor ?? flags.role ?? 'human',
+        });
+        output(result, { json, text: `Drift #${id}: ${result.report.status}${result.rule_memory_id ? ` -> m_${result.rule_memory_id}` : ''}` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listDrift(memoryDb, {
+          status: flags.status ?? 'open',
+          all: flags.all === true,
+          projectId: flags.all === true ? null : project.id,
+        });
+        const text = rows.length ? rows.map((row) => `#${row.id} [${row.status}] ${row.observation}`).join('\n') : 'No drift reports.';
+        output(rows, { json, text });
+        return 0;
+      }
+      throw new Error(`Unknown drift command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'strategy') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'create') {
+        const result = createStrategy(memoryDb, {
+          project,
+          title: flags.title,
+          vision: flags.vision ?? null,
+          valueProposition: flags.value ?? null,
+          differentiation: flags.differentiation ?? null,
+          goals: flags.goals ?? [],
+          metrics: flags.metrics ?? [],
+          guardrails: flags.guardrails ?? [],
+          horizon: flags.horizon ?? null,
+          owner: flags['agent-id'] ?? flags.owner ?? null,
+        });
+        output(result, { json, text: `Strategy #${result.strategy.id}: ${result.strategy.title}` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listStrategies(memoryDb, { projectId: project.id, status: flags.status ?? null });
+        output(rows, { json, text: rows.length ? rows.map((row) => `#${row.id} [${row.status}] ${row.title}`).join('\n') : 'No strategies.' });
+        return 0;
+      }
+      if (action === 'show') {
+        const row = getStrategy(memoryDb, positional[2] ?? flags.id);
+        if (!row) throw new Error('Strategy not found');
+        output(row, { json, text: `Strategy #${row.id} [${row.status}] ${row.title}\n${row.vision ?? ''}` });
+        return 0;
+      }
+      throw new Error(`Unknown strategy command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'plan') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'create') {
+        const result = createPlan(memoryDb, {
+          project,
+          strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
+          title: flags.title,
+          goal: flags.goal,
+          scope: flags.scope ?? null,
+          assumptions: flags.assumptions ?? null,
+          risks: flags.risks ?? null,
+          rollbackPlan: flags.rollback ?? null,
+          status: flags.status ?? 'ready',
+        });
+        output(result, { json, text: `Plan #${result.plan.id}: ${result.plan.title} [${result.plan.status}]` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listPlans(memoryDb, {
+          projectId: project.id,
+          status: flags.status ?? null,
+          strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
+        });
+        output(rows, { json, text: rows.length ? rows.map((row) => `#${row.id} [${row.status}] ${row.title}`).join('\n') : 'No plans.' });
+        return 0;
+      }
+      if (action === 'show') {
+        const row = memoryDb.prepare('SELECT * FROM plans WHERE id = ?').get(Number(positional[2] ?? flags.id));
+        if (!row) throw new Error('Plan not found');
+        output(row, { json, text: `Plan #${row.id} [${row.status}] ${row.title}\n${row.goal}` });
+        return 0;
+      }
+      throw new Error(`Unknown plan command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'cycle') {
+    const action = positional[1] ?? 'list';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'start') {
+        const result = startCycle(memoryDb, {
+          project,
+          kind: flags.kind ?? 'implementation',
+          strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
+          planId: flags.plan !== undefined ? Number(flags.plan) : null,
+          taskId: flags.task ?? null,
+          hypothesis: flags.hypothesis,
+          baseline: flags.baseline ?? null,
+          guardrails: flags.guardrails ?? [],
+          parentCycleId: flags.parent !== undefined ? Number(flags.parent) : null,
+        });
+        output(result, { json, text: `Cycle #${result.cycle.id} started (iteration ${result.cycle.iteration})` });
+        return 0;
+      }
+      if (action === 'close') {
+        const id = Number(positional[2] ?? flags.id);
+        const result = closeCycle(memoryDb, id, {
+          evaluation: flags.evaluation ?? null,
+          verdict: flags.verdict ?? 'iterate',
+          note: flags.note ?? null,
+        });
+        output(result, { json, text: `Cycle #${id}: ${result.cycle.verdict}, improvement=${result.cycle.improvement}, guardrail_violation=${result.cycle.guardrail_violation}` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listCycles(memoryDb, {
+          kind: flags.kind ?? null,
+          planId: flags.plan !== undefined ? Number(flags.plan) : null,
+          strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
+          taskId: flags.task ?? null,
+        });
+        output(rows, { json, text: rows.length ? rows.map((row) => `#${row.id} [${row.status}] ${row.kind} ${row.verdict ?? '-'} improvement=${row.improvement}`).join('\n') : 'No cycles.' });
+        return 0;
+      }
+      if (action === 'status') {
+        const result = cycleStatus(memoryDb, {
+          kind: flags.kind ?? null,
+          planId: flags.plan !== undefined ? Number(flags.plan) : null,
+          strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
+          taskId: flags.task ?? null,
+          patience: flags.patience !== undefined ? Number(flags.patience) : 2,
+          minDelta: flags['min-delta'] !== undefined ? Number(flags['min-delta']) : 0.01,
+        });
+        output(result, { json, text: `Recommended: ${result.recommended}\nReason: ${result.reason}\nNo improvement streak: ${result.no_improvement_streak}/${result.patience}` });
+        return 0;
+      }
+      if (action === 'show') {
+        const row = getCycle(memoryDb, Number(positional[2] ?? flags.id));
+        if (!row) throw new Error('Cycle not found');
+        output(row, { json, text: `Cycle #${row.id} [${row.status}] ${row.kind} ${row.verdict ?? '-'}` });
+        return 0;
+      }
+      throw new Error(`Unknown cycle command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'semantic') {
+    const action = positional[1] ?? 'status';
+    const memoryDb = openMemory({ p });
+    try {
+      if (action === 'status') {
+        const conf = semanticConfig(loadConfig(p));
+        const embeddings = Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM memory_embeddings').get().count ?? 0);
+        const result = { ...conf, embeddings };
+        output(result, { json, text: `Semantic: ${conf.enabled ? 'on' : 'off'} (${conf.provider}, model=${conf.model || 'default'}), embeddings=${embeddings}` });
+        return 0;
+      }
+      if (action === 'reindex') {
+        const result = reindexEmbeddings(memoryDb, {
+          config: loadConfig(p),
+          force: flags.force === true,
+          limit: flags.limit ? Number(flags.limit) : 1000,
+        });
+        output(result, { json, text: `Embeddings: indexed ${result.indexed}, skipped ${result.skipped}, errors ${result.errors.length}` });
+        return 0;
+      }
+      throw new Error(`Unknown semantic command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'memory') {
+    const action = positional[1] ?? 'metrics';
+    const memoryDb = openMemory({ p });
+    try {
+      if (action === 'metrics') {
+        const result = memoryMetrics(memoryDb);
+        output(result, {
+          json,
+          text: [
+            `Memories: ${result.total} total, ${result.active} active, ${result.proposed} proposed, ${result.disputed} disputed, ${result.stale} stale`,
+            `Pinned: ${result.pinned}; embeddings: ${result.embeddings}; conflicts open: ${result.conflictsOpen}; claims active: ${result.claimsActive}`,
+            `Decisions open: ${result.decisionsOpen}; drift open: ${result.driftOpen}`,
+          ].join('\n'),
+        });
+        return 0;
+      }
+      throw new Error(`Unknown memory command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'graph') {
+    const memoryDb = openMemory({ p });
+    try {
+      const projectIds = flags.projects
+        ? String(flags.projects).split(',').map((item) => item.trim()).filter(Boolean)
+        : (flags.project ? [String(flags.project)] : null);
+      const result = buildGraph(memoryDb, {
+        projectIds,
+        scopes: flags.scope,
+        types: flags.type,
+        statuses: flags.status,
+        channels: flags.channel,
+        agentId: flags['agent-id'] ?? flags.agent ?? null,
+        days: flags.days ? Number(flags.days) : null,
+        pinnedOnly: flags.pinned === true,
+        conflictsOnly: flags.conflicts === true,
+        search: flags.search ?? null,
+        limit: flags.limit ? Number(flags.limit) : 1500,
+      });
+      const text = [
+        `Graph: ${result.nodes.length} nodes, ${result.edges.length} edges${result.meta.truncated ? ' (truncated)' : ''}`,
+        `Memory: ${result.stats.memory.total} total, ${result.stats.memory.active} active, ${result.stats.memory.conflictsOpen} conflicts, ${result.stats.memory.claimsActive} claims`,
+        `Projects: ${result.stats.projects}; tasks: ${result.stats.tasks.total}; cycles: ${result.stats.cycles.total}; skills: ${result.stats.skills.total}`,
+      ].join('\n');
+      output(result, { json, text });
+      return 0;
     } finally {
       memoryDb.close();
     }
@@ -386,6 +836,7 @@ export async function run(argv = process.argv.slice(2)) {
         limit: flags.limit ? Number(flags.limit) : undefined,
         maxTokens: flags['max-tokens'] ? Number(flags['max-tokens']) : undefined,
         includeProposed: flags['include-proposed'] === true,
+        semanticConfig: loadConfig(p),
         cwd,
       });
       const tail = result.items.length ? `\n(${result.items.length} cards, ~${result.tokens} tokens)` : '';
@@ -432,6 +883,46 @@ export async function run(argv = process.argv.slice(2)) {
       const memory = resolveMemory(memoryDb, id, { accept: flags.reject !== true });
       output(memory, { json, text: `m_${id}: status ${memory.status}` });
       return 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'claim') {
+    const id = parseId(positional[1]);
+    if (!id) throw new Error('Need ID like m_12');
+    const memoryDb = openMemory({ p });
+    try {
+      const result = claimMemory(memoryDb, id, {
+        agentId: flags['agent-id'],
+        ttlMinutes: flags['ttl-minutes'] !== undefined ? Number(flags['ttl-minutes']) : 15,
+        actor: flags.actor,
+      });
+      const text = result.action === 'conflict'
+        ? `m_${id}: claimed by ${result.owner} until ${new Date(result.claim.expires_at).toISOString()}`
+        : `m_${id}: ${result.action} by ${result.claim.agent_id} until ${new Date(result.claim.expires_at).toISOString()}`;
+      output(result, { json, text });
+      return result.action === 'conflict' ? 2 : 0;
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'release') {
+    const id = parseId(positional[1]);
+    if (!id) throw new Error('Need ID like m_12');
+    const memoryDb = openMemory({ p });
+    try {
+      const result = releaseMemory(memoryDb, id, {
+        agentId: flags['agent-id'],
+        force: flags.force === true,
+        actor: flags.actor,
+      });
+      const text = result.action === 'conflict'
+        ? `m_${id}: claimed by ${result.owner}`
+        : `m_${id}: ${result.action}`;
+      output(result, { json, text });
+      return result.action === 'conflict' ? 2 : 0;
     } finally {
       memoryDb.close();
     }
