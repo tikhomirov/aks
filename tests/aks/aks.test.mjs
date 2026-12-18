@@ -22,6 +22,8 @@ function sandbox() {
   fs.writeFileSync(path.join(home, '.config/opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { 'claude-mem': { type: 'local', command: ['x'] } } } }, null, 2)}\n`);
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'demo', dependencies: { laravel: '^11' } }));
   const env = { ...process.env, HOME: home, AKS_HOME: aksHome };
+  delete env.AKS_MCP_DISABLE;
+  delete env.AKS_PROJECT_ID;
   const run = (args, { cwd = project } = {}) => spawnSync(process.execPath, [bin, ...args], { cwd, env, encoding: 'utf8' });
   const json = (args, options) => {
     const result = run([...args, '--json'], options);
@@ -666,6 +668,86 @@ test('skills learn accepts stdin via --file -, report uses custom quality thresh
     s.json(['task', 'reopen', task.task.id]);
     const high = s.json(['task', 'done', task.task.id, '--score', '8', '--report']);
     assert.equal(high.task.status, 'done');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('MCP disables its tools when AKS_MCP_DISABLE=1', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const result = spawnSync(process.execPath, [bin, 'mcp'], {
+      cwd: s.project,
+      env: { ...s.env, AKS_MCP_DISABLE: '1' },
+      encoding: 'utf8',
+      input: [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+        JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'Docker' } } }),
+      ].join('\n') + '\n',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const responses = result.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(responses[0].result.serverInfo.name, 'aks');
+    assert.deepEqual(responses[1].result.tools, []);
+    assert.equal(responses[2].result.isError, true);
+    assert.match(responses[2].result.content[0].text, /disabled/i);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('MCP does not create projects from unregistered cwd and supports AKS_PROJECT_ID', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const outside = path.join(s.root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'package.json'), JSON.stringify({ name: 'outside' }));
+    const callRemember = (cwd, env, args) => spawnSync(process.execPath, [bin, 'mcp'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      input: [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'memory_remember', arguments: args } }),
+      ].join('\n') + '\n',
+    });
+
+    const rejected = callRemember(outside, s.env, { text: 'Outside fact', scope: 'project' });
+    assert.equal(rejected.status, 0, rejected.stderr);
+    const rejectedResponses = rejected.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    const rejectedText = rejectedResponses.find((r) => r.id === 2).result.content[0].text;
+    assert.match(rejectedText, /project/i);
+    const projectsAfterReject = s.json(['project', 'list']);
+    assert.equal(projectsAfterReject.some((row) => row.path === outside), false, 'MCP must not auto-create a project from an unregistered cwd');
+
+    const initialized = s.json(['project', 'init', '--code', 'DEM']);
+    const projectId = initialized.project.id;
+    const remembered = callRemember(outside, { ...s.env, AKS_PROJECT_ID: projectId }, { text: 'Explicit project fact', scope: 'project', key: 'mcp.env.project' });
+    assert.equal(remembered.status, 0, remembered.stderr);
+    const rememberedResponses = remembered.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    const rememberedText = rememberedResponses.find((r) => r.id === 2).result.content[0].text;
+    assert.match(rememberedText, /created:/);
+    const info = s.json(['project', 'info'], { cwd: s.project });
+    assert.equal(info.id, projectId);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('managed bootstrap prefers session AKS tools over CLI-only instructions', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const agents = fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8');
+    assert.match(agents, /AKS tools available in this session/i);
+    assert.match(agents, /CLI/i);
+    assert.match(agents, /memory_recall/i);
+    assert.doesNotMatch(agents, /Need a past decision, rule or preference: `aks recall/);
+    const policy = fs.readFileSync(path.join(s.aksHome, 'config/policy/bootstrap.md'), 'utf8');
+    assert.match(policy, /AKS tools available in this session/i);
   } finally {
     s.cleanup();
   }

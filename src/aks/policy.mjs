@@ -7,20 +7,19 @@ export const BOOTSTRAP = `# AKS: memory and work
 
 - Memory is local: \`aks\`. Do not invent the past: empty search — honestly say «not found».
 - Solve simple tasks right away. Do not load memory without a request.
-- Need a past decision, rule or preference: \`aks recall "question" --brief\`.
-- Need to remember what was discussed or done earlier: \`aks history "question" --brief\`.
-- Continuing an old task in the project: \`aks recall --scope task --brief\`.
-- Repeated procedure: use a skill; if you don't have one — \`aks skills search "topic"\`.
-- Before creating a skill: check active skills with \`aks skills list\` / \`aks skills search\` so you do not duplicate an existing one.
-- End of a task with a repeatable multi-step procedure not covered by an active skill: create a draft with \`printf '%s\\n' "<procedure>" | aks skills learn --name <slug> --description "Use when …" --file -\`. Drafts are not active until a person promotes them; never promote a skill yourself.
-- Online search results are suggestions only: ask the person before installing an external skill or adding a new skill source.
-- Skills and memory are shared across agents working in the same project: use AKS skills instead of copying them into chat history.
-- User corrected or said «remember»: \`aks remember "text" --scope global|project|domain --type preference|decision|rule|feedback|negative\`. New value for the same key: \`--key <key> --replace\`.
-- Do not write secrets, tokens and passwords into memory.
-- Live code and instructions are more important than memory. On conflict, trust the repository and update memory.
+- Prefer AKS tools available in this session (\`aks_*\` in BB; \`memory_recall\`, \`memory_remember\`, \`history_search\` in OpenCode MCP). Use the \`aks\` CLI only when no AKS tools are available.
+- Past decision or preference: recall AKS memory with \`query\` and \`brief\`.
+- Past discussion or task: search AKS history; continue an old task with \`scope: "task"\`.
+- Repeated procedure: use a skill; if missing, search AKS or native skills; check active skills before creating one.
+- New repeatable procedure: create a project skill draft (\`aks project skills draft\`) or a global draft via \`aks skills learn\`; drafts need human promotion — never promote yourself.
+- Online skill results are suggestions only: ask the person before installing.
+- Shared knowledge: use AKS skills and memory instead of copying into chat.
+- User corrected or said «remember»: save to AKS memory with scope \`global|project|domain\` and type \`preference|decision|rule|feedback|negative\`; replace by key with current revision.
+- Do not save secrets, tokens or passwords.
+- Live code and instructions win over memory; on conflict trust the repository and update memory.
 - Project knowledge: \`AGENTS.md\` and \`.ai/INDEX.md\`.
-- New task in project: \`aks task start "description"\` → \`ABC-N\`; close: \`aks task done <ID>\`. Complex task — report \`aks task report\` and \`--score\` per \`.ai/quality.yml\`.
-- Run AKS commands yourself. Ask the person only what cannot be determined from the project.
+- New task: use AKS task tools if available, else \`aks task start "description"\` → \`ABC-N\`; close with \`aks task done <ID>\`; complex task — report and \`--score\` per \`.ai/quality.yml\`.
+- Run AKS commands yourself; ask the person only what cannot be determined from the project.
 `;
 
 export const ROUTING = `# AKS: routing
@@ -29,16 +28,16 @@ export const ROUTING = `# AKS: routing
 |---|---|
 | Simple task | Do it right away, do not load memory |
 | Current code layout | Repository and project documentation |
-| Earlier decision | \`aks recall "<question>" --brief\` |
-| «Did we discuss this?» | \`aks history "<question>" --brief\` |
-| Continue an old task | \`aks recall --scope task --brief\` |
-| New task | \`aks task start "description"\`; ID and status managed by AKS |
-| Task finished | \`aks task done <ID>\`; complex task — report and \`--score\` |
-| Repeated procedure | Skill; if missing — \`aks skills search\` |
-| New repeatable procedure | Draft skill: \`aks skills learn --name <slug> --description "Use when …" --file -\` |
+| Earlier decision | Use the session AKS recall tool (CLI fallback: \`aks recall "<question>" --brief\`) |
+| «Did we discuss this?» | Use the session AKS history tool (CLI fallback: \`aks history "<question>" --brief\`) |
+| Continue an old task | Recall with \`scope: "task"\` and \`brief\` |
+| New task | Use AKS task tools if available; otherwise \`aks task start "description"\` |
+| Task finished | Use AKS task tools if available; otherwise \`aks task done <ID>\` |
+| Repeated procedure | Skill; if missing — search AKS skills or native skills |
+| New repeatable procedure | Project skill draft (\`aks project skills draft\`), or global draft via \`aks skills learn\` when no project scope |
 | Online skill result found | Show source to the person; ask before installing |
 | Unknown tool | Official documentation / internet |
-| User corrected | \`aks remember ...\` |
+| User corrected | Save to AKS memory with the session tool (CLI fallback: \`aks remember ...\`) |
 | Memory empty | Say «not found», do not invent |
 
 ## Areas of action

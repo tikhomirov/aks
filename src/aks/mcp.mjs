@@ -7,6 +7,13 @@ import { paths } from './paths.mjs';
 import { learnSkill, listSkills, officialSkillsSearch, parseSkillFile } from './skills.mjs';
 import { parseId } from './util.mjs';
 
+const MCP_DISABLED = process.env.AKS_MCP_DISABLE === '1' || process.env.AKS_MCP_DISABLE === 'true';
+
+function withProjectEnv(args = {}) {
+  const project = args.project ?? process.env.AKS_PROJECT_ID;
+  return project ? { ...args, project } : args;
+}
+
 const TOOLS = [
   {
     name: 'memory_recall',
@@ -51,7 +58,7 @@ const TOOLS = [
   },
   {
     name: 'memory_remember',
-    description: 'Save a fact, decision, rule or user feedback. Do not save secrets.',
+    description: 'Save a fact, decision, rule or user feedback. Do not save secrets. The project must be registered or passed explicitly (or via AKS_PROJECT_ID).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -105,7 +112,7 @@ const TOOLS = [
   },
   {
     name: 'skills_learn',
-    description: 'Create a draft skill (not active until a person promotes it) after a repeatable multi-step procedure. Use a name, a "Use when …" description, and the procedure body.',
+    description: 'Create a global draft skill (not active until a person promotes it) after a repeatable multi-step procedure. Use a name, a "Use when …" description, and the procedure body. Project procedures belong in project skills (`aks project skills draft`).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -119,10 +126,13 @@ const TOOLS = [
 ];
 
 function callTool(name, args = {}) {
+  if (MCP_DISABLED) {
+    throw new Error('AKS MCP is disabled for this session (AKS_MCP_DISABLE). Use the AKS tools provided by BB or the aks CLI.');
+  }
   if (name === 'memory_recall') {
     const db = openMemory({ readOnly: true });
     try {
-      const result = recall(db, args);
+      const result = recall(db, withProjectEnv(args));
       return result.text;
     } finally {
       db.close();
@@ -141,7 +151,7 @@ function callTool(name, args = {}) {
   if (name === 'history_search') {
     const db = openHistory({ readOnly: true });
     try {
-      return historySearch(db, args).text;
+      return historySearch(db, withProjectEnv(args)).text;
     } finally {
       db.close();
     }
@@ -149,7 +159,12 @@ function callTool(name, args = {}) {
   if (name === 'memory_remember') {
     const db = openMemory();
     try {
-      const result = remember(db, { ...args, scope: args.scope ?? 'project', source: 'mcp' });
+      const result = remember(db, {
+        ...withProjectEnv(args),
+        scope: args.scope ?? 'project',
+        source: 'mcp',
+        createProject: false,
+      });
       return `${result.action}: ${formatMemory(result.memory, { brief: true })}`;
     } finally {
       db.close();
@@ -196,7 +211,7 @@ function callTool(name, args = {}) {
         source: 'mcp',
       });
       if (result.errors.length) return `Draft not created: ${result.errors.join('; ')}`;
-      return `Skill ${result.name}: draft ${result.existed ? 'updated' : 'created'} at ${result.path}. A person must review and promote it.`;
+      return `Global skill ${result.name}: draft ${result.existed ? 'updated' : 'created'} at ${result.path}. A person must review and promote it.`;
     } finally {
       db.close();
     }
@@ -229,13 +244,14 @@ export function startMcp() {
           protocolVersion: params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
           serverInfo: { name: 'aks', version: '1.1.0' },
+          ...(MCP_DISABLED ? { instructions: 'AKS MCP is disabled for this session; use the AKS tools provided by BB.' } : {}),
         });
       } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
         // notification: no response
       } else if (method === 'ping') {
         respond(id, {});
       } else if (method === 'tools/list') {
-        respond(id, { tools: TOOLS });
+        respond(id, { tools: MCP_DISABLED ? [] : TOOLS });
       } else if (method === 'tools/call') {
         try {
           const text = callTool(params?.name, params?.arguments ?? {});

@@ -66,8 +66,10 @@ export function remember(db, input = {}) {
 
   let project = null;
   if (scope === 'project' || scope === 'task' || (scope === 'agent' && input.project)) {
-    project = input.project ? projectById(db, input.project) : currentProject(db, { cwd: input.cwd });
-    if (!project) throw new Error('No project detected. Run inside a project or pass --project.');
+    project = input.project
+      ? projectById(db, input.project)
+      : currentProject(db, { cwd: input.cwd, create: input.createProject !== false });
+    if (!project) throw new Error('No registered project detected. Run inside a registered project, pass project, or run aks project init --code ABC.');
   }
 
   let domain = input.domain ?? null;

@@ -11,3 +11,4 @@ Generated from AKS. Do not edit manually.
 | AKS-5 | BB+AKS integration: canonical projects and lifecycle | done |
 | AKS-6 | claude-mem migration, project skills, roles, workflow docs | done |
 | AKS-7 | Закрыть обходы ворот DoR/TDD/DoD и самопроверку (P0) | done |
+| AKS-8 | Убрать дубли MCP и выровнять контекст/инструкции AKS для OpenCode и BB | done |

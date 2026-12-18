@@ -213,7 +213,11 @@ aks timers status
 
 ### MCP (optional)
 
-OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
+OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
+
+- `AKS_MCP_DISABLE=1` disables the MCP tool surface for the session (returns an empty `tools/list` and a clear error on calls). BB sets it for OpenCode provider threads because `bb-bridge` already exposes the richer `aks_*` tools.
+- `AKS_PROJECT_ID` sets the default project for MCP memory and history calls when the cwd is not a registered project.
+- MCP writes never auto-create projects from an unregistered cwd; pass `project` or `AKS_PROJECT_ID`, or run `aks project init --code ABC` first.
 
 ## Areas and isolation
 
