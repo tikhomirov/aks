@@ -434,6 +434,8 @@ test('full task lifecycle over integration API with gates, operation ids and rev
   fs.writeFileSync(report.file, `# ${taskId}. API lifecycle\n\nRED: life.test failed before implementation.\nGREEN: life.test passed after implementation.\n`);
 
   assert.throws(() => store.taskVerify(context, { taskId, role: 'human', note: 'not allowed' }), /human|verifier/i);
+  assert.throws(() => store.taskVerify(context, { taskId, note: 'unassigned check' }), /no assignee|assigned implementer/i);
+  store.taskAssign(context, { taskId, role: 'implementer', assignee: 'agent-implementer' });
   const verified = store.taskVerify(context, { taskId, note: 'independent checks passed', operationId: 'verify-1' });
   assert.equal(verified.verification.role, 'verifier');
   const afterVerify = store.taskGet(context, { taskId });

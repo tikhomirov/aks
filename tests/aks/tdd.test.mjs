@@ -86,6 +86,29 @@ test('TDD start hook blocks implementation without a failing test and allows tag
   }
 });
 
+test('agent cannot bypass gates via status done, gate flags or missing quality file', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const docs = s.json(['task', 'start', 'Documents only', '--kind', 'docs']);
+    const directDone = s.run(['task', 'status', docs.task.id, 'done']);
+    assert.equal(directDone.status, 1, 'task status done must not bypass DoD gates');
+    assert.match(directDone.stderr, /task done|Definition of Done/i);
+    assert.equal(s.json(['task', 'show', docs.task.id]).status, 'in_progress');
+
+    const flags = s.run(['task', 'start', 'Disable gates', '--tag', 'code', '--require-failing-test=false', '--require-dor=false']);
+    assert.equal(flags.status, 1, 'agent must not disable DoR/TDD gates with flags');
+    assert.match(flags.stderr, /cannot disable|not allowed/i);
+
+    fs.rmSync(path.join(s.project, '.ai', 'quality.yml'));
+    const noQuality = s.run(['task', 'start', 'Code without quality file']);
+    assert.equal(noQuality.status, 1, 'code task without quality.yml must still require TDD');
+    assert.match(noQuality.stderr, /TDD violation: no failing test recorded/);
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('code tag enables TDD start hook by default', () => {
   const s = sandbox();
   try {
@@ -183,7 +206,10 @@ test('bounded repair loop blocks after 3 attempts, writes report and unblock res
     assert.match(report, /Attempt 1/);
     assert.match(report, /assertion C failed/);
 
-    const unblocked = s.json(['task', 'unblock', '--task', id]);
+    const noReason = s.run(['task', 'unblock', '--task', id]);
+    assert.equal(noReason.status, 1, 'unblock after repair limit requires an explicit note');
+    assert.match(noReason.stderr, /explicit note/i);
+    const unblocked = s.json(['task', 'unblock', '--task', id, '--note', 'reviewed by a person']);
     assert.equal(unblocked.task.status, 'in_progress');
     assert.equal(unblocked.task.repair_attempts, 0);
   } finally {
@@ -195,21 +221,52 @@ test('DoR filter blocks start with readable missing fields list and passes after
   const s = sandbox();
   try {
     s.init();
-    const blocked = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code', '--require-failing-test=false']);
+    const blocked = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code']);
     assert.equal(blocked.status, 1);
     assert.match(blocked.stderr, /DoR incomplete for task TDD-\d+\. Missing fields: acceptance_criteria, test_plan, dependencies, constraints/);
     const id = taskIdFromError(blocked.stderr);
 
     s.json(['task', 'set-dor', '--task', id, '--field', 'acceptance_criteria', '--value', 'Returns 400 on empty input']);
-    const partial = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code', '--require-failing-test=false']);
+    const partial = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code']);
     assert.equal(partial.status, 1);
     assert.match(partial.stderr, /Missing fields: test_plan, dependencies, constraints/);
 
     setDor(s, id, { acceptance_criteria: 'Returns 400 on empty input' });
-    const started = s.json(['task', 'start', 'Feature with DoR', '--tag', 'code', '--require-failing-test=false']);
+    const noRed = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code']);
+    assert.equal(noRed.status, 1);
+    assert.match(noRed.stderr, /TDD violation/);
+    s.json(['test', 'record', '--task', id, '--status', 'failing', '--name', 'feature.test']);
+    const started = s.json(['task', 'start', 'Feature with DoR', '--tag', 'code']);
     assert.equal(started.task.id, id);
     assert.equal(started.task.status, 'in_progress');
     assert.equal(started.task.dor.acceptance_criteria, 'Returns 400 on empty input');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('late test and metric writes are rejected after done and duplicate status writes do not add events', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const id = startCodeTask(s, 'Late writes task');
+    const first = s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    const eventsBefore = s.json(['task', 'show', id]).events.filter((event) => event.action === 'test:passing').length;
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    const eventsAfter = s.json(['task', 'show', id]).events.filter((event) => event.action === 'test:passing').length;
+    assert.equal(eventsAfter, eventsBefore, 'repeating the same test status must not create another event');
+    assert.ok(first.test.status === 'passing');
+    s.json(['test', 'coverage', '--task', id, '--percent', '85']);
+    writeReport(s, id);
+    s.json(['task', 'verify', '--task', id, '--note', 'independent checks passed']);
+    const done = s.json(['task', 'done', id]);
+    assert.equal(done.task.status, 'done');
+
+    const lateTest = s.run(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    assert.equal(lateTest.status, 1);
+    assert.match(lateTest.stderr, /closed|cannot|done/i);
+    const lateCoverage = s.run(['test', 'coverage', '--task', id, '--percent', '90']);
+    assert.equal(lateCoverage.status, 1);
   } finally {
     s.cleanup();
   }
@@ -296,7 +353,7 @@ test('role skills define the TDD order and verifier or human approval gates done
     assert.equal(humanRequired.status, 1);
     assert.match(humanRequired.stderr, /human review is required for: security/);
 
-    s.json(['task', 'verify', '--task', id, '--role', 'human', '--note', 'approved by a person']);
+    s.json(['task', 'verify', '--task', id, '--role', 'human', '--confirm-human', '--note', 'approved by a person']);
     const done = s.json(['task', 'done', id]);
     assert.equal(done.task.status, 'done');
   } finally {

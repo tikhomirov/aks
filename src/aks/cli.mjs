@@ -101,7 +101,7 @@ Main:
   aks project list|info|status|current [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
-  aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] | tdd-status --task <ID>
+  aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
   aks test record --task <ID> --status failing|passing --name <name> | repair --task <ID> [--error text]
   aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>
   aks policy print [bootstrap|routing] | aks policy sync
@@ -1129,6 +1129,7 @@ export async function run(argv = process.argv.slice(2)) {
           role: flags.role ?? 'verifier',
           actor: flags.actor ?? agentId ?? 'verifier',
           agentId,
+          humanApproval: flags['confirm-human'] === true,
         });
         output(result, { json, text: `${result.verification.role} ${result.verification.status}: ${result.task.id}` });
         return 0;

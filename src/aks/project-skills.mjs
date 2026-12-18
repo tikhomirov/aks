@@ -16,6 +16,56 @@ function skillFile(project, name) {
   return path.join(projectDir(project), name, 'SKILL.md');
 }
 
+function syncBbProjectSkillLinks(db, project, { dryRun = false } = {}) {
+  const report = { linked: [], removed: [] };
+  if (!project?.path) return report;
+  const sourceRoot = path.resolve(projectDir(project));
+  const targetDir = path.join(project.path, '.bb', 'skills');
+  const rows = db.prepare('SELECT * FROM project_skills WHERE project_id = ?').all(project.id);
+  const active = new Map(rows
+    .filter((row) => row.status === 'active' && fs.existsSync(row.path))
+    .map((row) => [row.name, row]));
+  const resolvedTarget = (link) => {
+    try {
+      const target = fs.readlinkSync(link);
+      return path.resolve(path.dirname(link), target);
+    } catch {
+      return null;
+    }
+  };
+  const within = (value, root) => value === root || value.startsWith(`${root}${path.sep}`);
+  if (active.size && !fs.existsSync(targetDir) && !dryRun) fs.mkdirSync(targetDir, { recursive: true });
+  for (const [name, row] of active) {
+    const link = path.join(targetDir, name);
+    const desired = path.dirname(row.path);
+    const existing = fs.lstatSync(link, { throwIfNoEntry: false });
+    if (existing) {
+      if (!existing.isSymbolicLink()) continue;
+      const current = resolvedTarget(link);
+      if (current && path.resolve(current) === path.resolve(desired)) continue;
+      if (!current || !within(path.resolve(current), sourceRoot)) continue;
+      if (!dryRun) fs.unlinkSync(link);
+    }
+    if (!dryRun) {
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.symlinkSync(path.relative(targetDir, desired), link, 'dir');
+    }
+    report.linked.push(name);
+  }
+  if (fs.existsSync(targetDir)) {
+    for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const link = path.join(targetDir, entry.name);
+      const current = resolvedTarget(link);
+      if (!current || !within(path.resolve(current), sourceRoot)) continue;
+      if (active.has(entry.name)) continue;
+      if (!dryRun) fs.unlinkSync(link);
+      report.removed.push(entry.name);
+    }
+  }
+  return report;
+}
+
 function normalizeName(value) {
   return slugify(String(value ?? '').trim());
 }
@@ -151,16 +201,18 @@ export function projectSkillTransition(db, project, { name, action, p = null } =
   } else {
     db.prepare("UPDATE project_skills SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), row.id);
   }
+  syncBbProjectSkillLinks(db, project);
   return withScope(projectRow(db, project, slug), 'project');
 }
 
 export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}) {
   const dir = projectDir(project);
-  const report = { dir, removedSymlinks: [], registered: [], updated: [], removed: [], dryRun };
+  const report = { dir, removedSymlinks: [], registered: [], updated: [], removed: [], bbLinks: { linked: [], removed: [] }, dryRun };
   if (!fs.existsSync(dir)) {
     const rows = db.prepare('SELECT * FROM project_skills WHERE project_id = ?').all(project.id);
     if (!dryRun && rows.length) db.prepare('DELETE FROM project_skills WHERE project_id = ?').run(project.id);
     report.removed = rows.map((row) => row.name);
+    report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun });
     return report;
   }
   const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
@@ -214,6 +266,7 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
       report.removed.push(row.name);
     }
   }
+  report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun });
   return report;
 }
 

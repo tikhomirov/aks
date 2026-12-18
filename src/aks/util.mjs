@@ -60,7 +60,7 @@ export function parseArgs(argv) {
   const positional = [];
   const flags = {};
   const aliases = { '-n': '--limit', '-p': '--project', '-h': '--help', '-j': '--json' };
-  const booleanFlags = new Set(['require-failing-test', 'suggest-rules', 'fail']);
+  const booleanFlags = new Set(['require-failing-test', 'suggest-rules', 'fail', 'confirm-human']);
   for (let i = 0; i < argv.length; i += 1) {
     let arg = argv[i];
     if (arg === '--') {

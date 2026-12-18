@@ -310,10 +310,7 @@ export function qualitySettings(root) {
 }
 
 export function defaultGatingEnabled(quality) {
-  if (!quality?.exists) return false;
-  if (quality.tdd?.configured !== true || quality.dor?.configured !== true || quality.dod?.configured !== true) return false;
-  if (quality.tdd?.enabled === false || quality.tdd?.required === false) return false;
-  if (quality.dor?.enabled === false || quality.dod?.enabled === false) return false;
+  if (quality?.tdd?.enabled === false || quality?.tdd?.required === false) return false;
   return true;
 }
 
@@ -445,6 +442,8 @@ export function startTask(db, {
 }) {
   if (!project.code) throw new Error(`Project ${project.name} has no code. Run: aks project init --code ABC`);
   requireQualityProjectPath(project);
+  if (requireFailingTest === false) throw new Error('Cannot disable the required failing test gate');
+  if (requireDor === false) throw new Error('Cannot disable the DoR gate');
   if (expectedRevision !== undefined && expectedRevision !== null && !taskId) {
     throw new Error('expectedRevision requires taskId');
   }
@@ -663,6 +662,9 @@ function applyStatus(db, task, status, { score = null, reportPath = null, qualit
 
 export function setTaskStatus(db, { project, taskId, status, note = null }) {
   const task = findTask(db, project, taskId);
+  if (status === 'done' || status === 'not_done') {
+    throw new Error(`Cannot set ${task.id} to ${status} via task status. Use aks task done for gated completion.`);
+  }
   return applyStatus(db, task, status, { note });
 }
 
@@ -705,8 +707,14 @@ export function recordTest(db, { project, taskId, name, status, operationId = nu
     expectedRevision,
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (isFinalStatus(current.status)) {
+      throw new Error(`Cannot record test for closed task ${current.id}: ${TASK_STATUSES[current.status]}`);
+    }
     const timestamp = now();
     const existing = db.prepare('SELECT * FROM task_tests WHERE task_id = ? AND name = ?').get(current.id, cleanName);
+    if (existing && existing.status === status) {
+      return { task: current, test: existing, tdd: tddStatus(db, current, quality) };
+    }
     if (existing) {
       db.prepare('UPDATE task_tests SET status = ?, ever_failed = MAX(ever_failed, ?), updated_at = ? WHERE id = ?')
         .run(status, status === 'failing' ? 1 : 0, timestamp, existing.id);
@@ -840,6 +848,9 @@ export function unblockTask(db, { project, taskId, note = null, operationId = nu
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (current.status !== 'blocked') throw new Error(`Task ${current.id} is not blocked: ${TASK_STATUSES[current.status]}`);
+    if (Number(current.repair_attempts ?? 0) > 0 && !String(note ?? '').trim()) {
+      throw new Error(`Unblocking task ${current.id} after failed repairs requires an explicit note`);
+    }
     const tags = taskTags(current);
     const everStarted = db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND to_status = 'in_progress' LIMIT 1").get(current.id);
     if (!everStarted) {
@@ -879,12 +890,16 @@ export function verifyTask(db, {
   actor = 'verifier',
   role = 'verifier',
   agentId = null,
+  humanApproval = false,
 }) {
   const task = findTask(db, project, taskId);
   requireQualityProjectPath(project);
   const quality = qualitySettings(project.path ?? null);
   const cleanRole = String(role ?? 'verifier').trim().toLowerCase();
   if (!['verifier', 'human'].includes(cleanRole)) throw new Error('Verification role must be verifier or human');
+  if (cleanRole === 'human' && !humanApproval) {
+    throw new Error('Human approval requires explicit confirmation (--confirm-human) or a trusted human interface');
+  }
   return runTaskOperation(db, {
     operationId,
     action: 'task_verify',
@@ -896,6 +911,9 @@ export function verifyTask(db, {
     if (isFinalStatus(current.status)) throw new Error(`Task ${current.id} is already closed: ${TASK_STATUSES[current.status]}`);
     if (current.assignee && agentId && String(current.assignee) === String(agentId)) {
       throw new Error('Verifier must be a different agent/thread than assignee');
+    }
+    if (cleanRole === 'verifier' && agentId && !current.assignee) {
+      throw new Error(`Task ${current.id} has no assignee; an independent verifier requires an assigned implementer`);
     }
     const status = fail ? 'fail' : 'pass';
     if (!fail && cleanRole === 'verifier') {
@@ -1103,6 +1121,12 @@ export function recordCoverage(db, { project, taskId, percent, operationId = nul
     expectedRevision,
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (isFinalStatus(current.status)) {
+      throw new Error(`Cannot record coverage for closed task ${current.id}: ${TASK_STATUSES[current.status]}`);
+    }
+    if (current.coverage_percent !== null && current.coverage_percent !== undefined && Number(current.coverage_percent) === value) {
+      return { task: current, coverage_percent: value, tdd: tddStatus(db, current, quality) };
+    }
     db.prepare('UPDATE tasks SET coverage_percent = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
       .run(value, now(), current.id);
     recordEvent(db, current, 'coverage', { note: `${value}%` });
@@ -1125,6 +1149,12 @@ export function recordMutation(db, { project, taskId, score, operationId = null,
     expectedRevision,
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (isFinalStatus(current.status)) {
+      throw new Error(`Cannot record mutation score for closed task ${current.id}: ${TASK_STATUSES[current.status]}`);
+    }
+    if (current.mutation_score !== null && current.mutation_score !== undefined && Number(current.mutation_score) === value) {
+      return { task: current, mutation_score: value, tdd: tddStatus(db, current, quality) };
+    }
     db.prepare('UPDATE tasks SET mutation_score = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
       .run(value, now(), current.id);
     recordEvent(db, current, 'mutation_score', { note: String(value) });

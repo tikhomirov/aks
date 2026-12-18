@@ -644,7 +644,7 @@ test('skills learn accepts stdin via --file -, report uses custom quality thresh
       '      "10": "done"',
       '',
     ].join('\n'));
-    const task = s.json(['task', 'start', 'Check release flow']);
+    const task = s.json(['task', 'start', 'Check release flow', '--kind', 'docs']);
     const report = s.json(['task', 'report', task.task.id, '--force']);
     const reportText = fs.readFileSync(report.file, 'utf8');
     assert.match(reportText, /Score: —\/10\. Pass threshold: 7\. Criteria: \.ai\/quality\.yml\./);

@@ -245,12 +245,16 @@ test('project skills have a separate scope, conflict with global skills and sync
 
     const promoted = s.json(['project', 'skills', 'promote', 'project-deploy']);
     assert.equal(promoted.skill.status, 'active');
+    const bbLink = path.join(s.project, '.bb', 'skills', 'project-deploy');
+    assert.equal(fs.lstatSync(bbLink).isSymbolicLink(), true, 'active project skill must be visible to BB');
+    assert.equal(path.resolve(path.dirname(bbLink), fs.readlinkSync(bbLink)), path.join(s.project, '.agents', 'skills', 'project-deploy'));
     const effective = s.json(['project', 'skills', 'list']);
     assert.ok(effective.effective.some((item) => item.name === 'project-deploy' && item.scope === 'project'));
     assert.ok(effective.effective.some((item) => item.name === 'global-skill' && item.scope === 'global'));
 
     const archived = s.json(['project', 'skills', 'archive', 'project-deploy']);
     assert.equal(archived.skill.status, 'archived');
+    assert.equal(fs.lstatSync(bbLink, { throwIfNoEntry: false }), undefined, 'archived project skill must disappear from BB catalog');
     const defaultList = s.json(['project', 'skills', 'list']);
     assert.equal(defaultList.project.some((item) => item.name === 'project-deploy'), false);
     const allList = s.json(['project', 'skills', 'list', '--all']);
@@ -276,6 +280,8 @@ test('project skills have a separate scope, conflict with global skills and sync
 
     const afterSync = s.json(['project', 'skills', 'list', '--all']);
     assert.ok(afterSync.project.some((item) => item.name === 'manual-skill' && item.status === 'active' && item.origin === 'user'));
+    const manualBbLink = path.join(s.project, '.bb', 'skills', 'manual-skill');
+    assert.equal(fs.lstatSync(manualBbLink).isSymbolicLink(), true, 'manually registered active project skill must be visible to BB');
     assert.ok(!afterSync.project.some((item) => item.name === 'stale-skill'));
   } finally {
     s.cleanup();
