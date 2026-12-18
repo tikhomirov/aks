@@ -1,6 +1,7 @@
 ---
 name: skills-protocol
 description: "Use when working with skills: sync from sources, project skills scope, draft, audit, curate and archive skills"
+source: aks
 version: 1.0.0
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: task-protocol
 description: "Use when working with project tasks: start, track, close, score and report tasks with AKS (task system like Jira, but simple)"
+source: aks
 version: 1.0.0
 ---
 

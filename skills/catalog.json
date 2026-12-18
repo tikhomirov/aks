@@ -30,7 +30,7 @@
     {
       "id": "frontend",
       "when": { "frameworks": ["react", "vue", "svelte", "next", "nuxt"] },
-      "skills": ["dandy-design", "frontend-skill", "frontend-ui-ux-design"],
+      "skills": ["dandy-design"],
       "choice": "frontend",
       "recommended": "dandy-design",
       "reason": "frontend present"
@@ -40,12 +40,6 @@
       "when": { "integrations": ["iiko", "telegram", "stripe", "bitrix", "amocrm", "webhook"] },
       "skills": ["api-integrations"],
       "reason": "external integrations"
-    },
-    {
-      "id": "obsidian",
-      "when": { "packages": ["obsidian"] },
-      "skills": ["obsidian"],
-      "reason": "Obsidian detected"
     }
   ]
 }

@@ -1,6 +1,7 @@
 ---
 name: ai-docs-setup
 description: "Use when setting up a new project from scratch (goals, modules, rules) or checking project memory and rules (AGENTS.md, .ai/), migrating previous AI Docs or resolving conflicts of truth sources"
+source: aks
 version: 2.1.0
 ---
 
