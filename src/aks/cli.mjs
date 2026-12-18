@@ -32,6 +32,7 @@ import {
   projectLinkSkills,
   projectStatus as projectDetailedStatus,
   pruneLegacyProjects,
+  pruneNoiseProjects,
   rebindIntegrationProject,
   upgradeQualityFile,
 } from './project.mjs';
@@ -113,11 +114,12 @@ Main:
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
   aks import markdown [files...] [--project id] [--dry-run]
   aks import claude-mem [--dry-run] [--apply] [--json]
-  aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum]
+  aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum] [--archive-auto-proposed] [--proposed-older-days N]
   aks skills list|search <topic>|sync [--update] [--force] [--dry-run] [--agent bb]|sources|learn|promote <name> [--agent bb]|archive <name>|audit [path]|curate
   aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]
   aks project skills list [--all] [--json] | draft --name N --description D --body B | promote <name> | archive <name> | sync
   aks project prune-legacy [--dry-run] [--apply] [--json]
+  aks project prune-noise [--dry-run] [--apply] [--json]
   aks project merge --from <id|code|path> --to <id|code|path> [--apply] [--json]
   aks project quality [--upgrade] [--dry-run]   # show or safely add missing quality.yml sections
   aks project rebind --server <id> --external <id> --to <id|code|path> [--from <id>] [--dry-run]
@@ -1113,8 +1115,16 @@ export async function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
-      const result = maintain(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, vacuum: flags.vacuum === true });
-      output(result, { json, text: `Dedup ${result.deduped}, decay ${result.decayed}, stale ${result.stale}, archived ${result.archived}${result.dryRun ? ' (dry-run)' : ''}` });
+      const result = maintain(memoryDb, historyDb, {
+        dryRun: flags['dry-run'] === true,
+        vacuum: flags.vacuum === true,
+        archiveAutoProposed: flags['archive-auto-proposed'] === true,
+        proposedOlderDays: flags['proposed-older-days'] ? Number(flags['proposed-older-days']) : 0,
+      });
+      output(result, {
+        json,
+        text: `Dedup ${result.deduped}, decay ${result.decayed}, stale ${result.stale}, archived ${result.archived}, auto-proposed ${result.proposedArchived}${result.dryRun ? ' (dry-run)' : ''}`,
+      });
       return 0;
     } finally {
       memoryDb.close();
@@ -1383,6 +1393,18 @@ export async function run(argv = process.argv.slice(2)) {
         } finally {
           historyDb.close();
         }
+      }
+      if (action === 'prune-noise') {
+        const dryRun = flags['dry-run'] === true || flags.apply !== true;
+        const result = pruneNoiseProjects(memoryDb, { dryRun, cwd });
+        const listed = dryRun ? result.wouldArchive : result.archived;
+        const lines = [
+          `noise projects ${dryRun ? 'dry-run' : 'applied'}: scanned ${result.counts.scanned}, archived ${result.counts.archived}, kept ${result.counts.kept}`,
+        ];
+        if (listed.length) lines.push(`${dryRun ? 'Would archive' : 'Archived'}: ${listed.map((item) => `${item.id}(${item.name})`).join(', ')}`);
+        if (dryRun) lines.push('dry-run: nothing changed (use --apply).');
+        output(result, { json, text: lines.join('\n') });
+        return 0;
       }
       if (action === 'merge') {
         if (!flags.from || !flags.to) throw new Error('Need --from <id|code|path> and --to <id|code|path> for project merge');

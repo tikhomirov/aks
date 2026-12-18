@@ -17,6 +17,15 @@ function asList(value) {
   return String(value).split(',').map((item) => item.trim()).filter(Boolean);
 }
 
+function toTimestamp(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && String(value).trim() !== '') return numeric;
+  const parsed = Date.parse(String(value));
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 export function buildGraph(db, {
   projectIds = null,
   scopes = null,
@@ -40,8 +49,21 @@ export function buildGraph(db, {
   const cutoff = days ? now() - Number(days) * 86400000 : null;
 
   const projects = db.prepare('SELECT id, name, code FROM projects WHERE archived_at IS NULL').all();
+  const dataProjectIds = new Set();
+  for (const table of ['memories', 'tasks', 'project_skills', 'strategies', 'plans', 'cycles']) {
+    try {
+      for (const row of db.prepare(`SELECT DISTINCT project_id FROM ${table} WHERE project_id IS NOT NULL`).all()) {
+        dataProjectIds.add(row.project_id);
+      }
+    } catch { /* table may not exist in an older database */ }
+  }
   const projectSet = new Set(projectFilter ?? []);
-  const allowedProjects = projectFilter ? projects.filter((p) => projectSet.has(p.id) || projectSet.has(p.code ?? '')) : projects;
+  const matchesFilter = (project) => projectSet.has(project.id) || projectSet.has(project.code ?? '');
+  const allowedProjects = projects.filter((project) => (
+    projectFilter
+      ? matchesFilter(project)
+      : dataProjectIds.has(project.id)
+  ));
   const allowedIds = new Set(allowedProjects.map((p) => p.id));
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
 
@@ -115,8 +137,8 @@ export function buildGraph(db, {
       confidence: Number(row.confidence),
       evidence_count: row.evidence_count,
       pinned: Boolean(row.pinned),
-      created_at: row.created_at,
-      updated_at: row.updated_at,
+      created_at: toTimestamp(row.created_at),
+      updated_at: toTimestamp(row.updated_at),
       size: 1 + Math.log1p(Number(row.evidence_count) || 0) + Number(row.confidence || 0),
       flags,
       metadata: {
@@ -161,8 +183,8 @@ export function buildGraph(db, {
       status: row.status,
       role: row.role,
       assignee: row.assignee,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
+      created_at: toTimestamp(row.created_at),
+      updated_at: toTimestamp(row.updated_at),
       size: 1.4 + (row.status === 'done' ? 0.2 : 0),
       flags: row.status === 'blocked' ? ['blocked'] : [],
       metadata: { score: row.score, kind: row.kind, tags: parseJsonList(row.tags) },
@@ -181,8 +203,8 @@ export function buildGraph(db, {
         subtitle: row.description ?? row.origin ?? 'skill',
         project_id: null,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.updated_at),
         size: 1.2,
         flags: [],
         metadata: { scope: row.scope, origin: row.origin },
@@ -197,8 +219,8 @@ export function buildGraph(db, {
         subtitle: row.description ?? 'project skill',
         project_id: row.project_id,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.updated_at),
         size: 1.1,
         flags: [],
         metadata: { scope: 'project', origin: row.origin },
@@ -217,8 +239,8 @@ export function buildGraph(db, {
         subtitle: row.status,
         project_id: row.project_id,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.updated_at),
         size: 1.8,
         flags: [],
         metadata: { vision: row.vision, value: row.value_proposition, differentiation: row.differentiation },
@@ -234,8 +256,8 @@ export function buildGraph(db, {
         subtitle: row.status,
         project_id: row.project_id,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.updated_at),
         size: 1.6,
         flags: [],
         metadata: { goal: row.goal, risks: row.risks, rollback: row.rollback_plan },
@@ -251,8 +273,8 @@ export function buildGraph(db, {
         subtitle: row.verdict ?? row.status,
         project_id: row.project_id,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.closed_at ?? row.created_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.closed_at ?? row.created_at),
         size: 1.2,
         flags: row.guardrail_violation ? ['guardrail'] : [],
         metadata: { hypothesis: row.hypothesis, improvement: row.improvement, verdict: row.verdict, stop_reason: row.stop_reason },
@@ -270,8 +292,8 @@ export function buildGraph(db, {
         subtitle: row.role,
         project_id: null,
         status: row.status,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
+        created_at: toTimestamp(row.created_at),
+        updated_at: toTimestamp(row.updated_at),
         size: 1.1,
         flags: [],
         metadata: { role: row.role },
@@ -334,6 +356,24 @@ export function buildGraph(db, {
 
   let filteredNodes = nodes;
   let filteredEdges = edges;
+  const referencedProjects = new Set();
+  for (const node of filteredNodes) {
+    if (node.kind !== 'project' && node.project_id) referencedProjects.add(node.project_id);
+  }
+  for (const edge of filteredEdges) {
+    for (const endpoint of [edge.source, edge.target]) {
+      if (endpoint.startsWith('project:')) referencedProjects.add(endpoint.slice('project:'.length));
+    }
+  }
+  const visibleProjects = allowedProjects.filter((project) => (
+    referencedProjects.has(project.id) || (projectFilter && matchesFilter(project))
+  ));
+  const visibleProjectIds = new Set(visibleProjects.map((project) => project.id));
+  filteredNodes = filteredNodes.filter((node) => node.kind !== 'project' || visibleProjectIds.has(node.project_id));
+  filteredEdges = filteredEdges.filter((edge) => (
+    (!edge.source.startsWith('project:') || visibleProjectIds.has(edge.source.slice('project:'.length)))
+    && (!edge.target.startsWith('project:') || visibleProjectIds.has(edge.target.slice('project:'.length)))
+  ));
   if (query) {
     const keep = new Set(nodes.filter((node) => `${node.label} ${node.subtitle} ${node.id}`.toLowerCase().includes(query)).map((node) => node.id));
     filteredNodes = nodes.filter((node) => keep.has(node.id));
@@ -348,7 +388,7 @@ export function buildGraph(db, {
     filteredEdges = filteredEdges.filter((edge) => keep.has(edge.source) && keep.has(edge.target));
   }
 
-  const byProject = allowedProjects.map((project) => ({
+  const byProject = visibleProjects.map((project) => ({
     id: project.id,
     name: project.name,
     code: project.code ?? null,
@@ -373,7 +413,7 @@ export function buildGraph(db, {
       tasks: { total: taskRows.length, byStatus: tasksByStatus },
       cycles: { total: cyclesTotal, open: cyclesOpen },
       skills: { total: skillsTotal },
-      projects: allowedProjects.length,
+      projects: visibleProjects.length,
       byProject,
     },
     meta: {

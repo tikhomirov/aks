@@ -1001,6 +1001,58 @@ export function pruneLegacyProjects(memoryDb, { historyDb = null, dryRun = true 
   };
 }
 
+export function pruneNoiseProjects(memoryDb, { dryRun = true, cwd = process.cwd() } = {}) {
+  const hasArchivedColumn = Boolean(memoryDb.prepare('PRAGMA table_info(projects)').all().some((column) => column.name === 'archived_at'));
+  const rows = memoryDb.prepare(`SELECT * FROM projects ${hasArchivedColumn ? 'WHERE archived_at IS NULL' : ''} ORDER BY id`).all();
+  const hasTasks = Boolean(memoryDb.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'").get());
+  const hasSkills = Boolean(memoryDb.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_skills'").get());
+  const normalizedCwd = normalizePath(cwd);
+  const noise = [];
+  const kept = [];
+  for (const row of rows) {
+    const counts = {
+      memories: Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_id = ?').get(row.id).count),
+      tasks: hasTasks ? Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM tasks WHERE project_id = ?').get(row.id).count) : 0,
+      projectSkills: hasSkills ? Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM project_skills WHERE project_id = ?').get(row.id).count) : 0,
+      bindings: Number(memoryDb.prepare('SELECT COUNT(*) AS count FROM integration_projects WHERE project_id = ?').get(row.id).count),
+    };
+    if (counts.memories || counts.tasks || counts.projectSkills || counts.bindings) {
+      kept.push({ ...row, counts });
+      continue;
+    }
+    const projectPath = String(row.path ?? '');
+    const isCurrent = Boolean(projectPath) && (normalizedCwd === projectPath || normalizedCwd.startsWith(`${projectPath}${path.sep}`));
+    const isNoise = !projectPath
+      || row.id.startsWith('legacy_')
+      || projectPath.startsWith('/tmp/')
+      || projectPath.startsWith('/var/tmp/')
+      || /\/worktrees?\//.test(projectPath)
+      || projectPath.includes('/.bb/')
+      || /^claude-mem-/.test(row.name ?? '')
+      || /-wt-\d+/i.test(row.name ?? '')
+      || /^browser-rpg-wt/.test(row.name ?? '')
+      || /^thr_/.test(row.name ?? '')
+      || row.name === 'tmp'
+      || row.name === 'provider-maintenance-workspace';
+    if (isNoise && !isCurrent) noise.push({ ...row, counts });
+    else kept.push({ ...row, counts });
+  }
+  if (!dryRun && noise.length) {
+    transaction(memoryDb, () => {
+      const timestamp = now();
+      const update = memoryDb.prepare('UPDATE projects SET archived_at = ? WHERE id = ?');
+      for (const row of noise) update.run(timestamp, row.id);
+    });
+  }
+  return {
+    dryRun,
+    archived: dryRun ? [] : noise.map((row) => ({ id: row.id, name: row.name, path: row.path, counts: row.counts })),
+    wouldArchive: dryRun ? noise.map((row) => ({ id: row.id, name: row.name, path: row.path, counts: row.counts })) : [],
+    remaining: kept.map((row) => ({ id: row.id, name: row.name, path: row.path, counts: row.counts })),
+    counts: { scanned: rows.length, noise: noise.length, archived: dryRun ? 0 : noise.length, kept: kept.length },
+  };
+}
+
 export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = true } = {}) {
   const source = projectById(memoryDb, from);
   const target = projectById(memoryDb, to);

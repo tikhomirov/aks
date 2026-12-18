@@ -19,3 +19,5 @@ Generated from AKS. Do not edit manually.
 | AKS-13 | Стратегический контур: Strategy, Plan, Cycle, stop-rule и роли strategist/planner | done |
 | AKS-14 | Опциональный семантический поиск и эвристические метрики памяти | done |
 | AKS-15 | Graph API для облака памяти: узлы, связи, фильтры, показатели | done |
+| AKS-16 | Порядок в памяти: скрывать пустые проекты, prune-noise и архивация auto-proposed | done |
+| AKS-17 | Нормализация legacy ISO-дат в Graph API | done |

@@ -6,8 +6,28 @@ function archive(db, id, actor, note) {
   db.prepare('INSERT INTO memory_events(memory_id, action, actor, note, created_at) VALUES(?,?,?,?,?)').run(id, 'archived', actor, note, now());
 }
 
-export function maintain(memoryDb, historyDb, { dryRun = false, vacuum = false } = {}) {
-  const stats = { deduped: 0, decayed: 0, stale: 0, archived: 0, claimsExpired: 0, reindexed: false, vacuumed: false };
+export function maintain(memoryDb, historyDb, {
+  dryRun = false,
+  vacuum = false,
+  archiveAutoProposed = false,
+  proposedOlderDays = 0,
+} = {}) {
+  const stats = { deduped: 0, decayed: 0, stale: 0, archived: 0, proposedArchived: 0, claimsExpired: 0, reindexed: false, vacuumed: false };
+  const days = Math.max(0, Number(proposedOlderDays) || 0);
+  if (archiveAutoProposed) {
+    const cutoff = days > 0 ? now() - days * 86400000 : null;
+    const rows = (cutoff
+      ? memoryDb.prepare("SELECT id FROM memories WHERE status = 'proposed' AND source LIKE 'reflect:%' AND confidence <= 0.5 AND created_at <= ?").all(cutoff)
+      : memoryDb.prepare("SELECT id FROM memories WHERE status = 'proposed' AND source LIKE 'reflect:%' AND confidence <= 0.5").all());
+    stats.proposedArchived = rows.length;
+    if (!dryRun) {
+      for (const row of rows) {
+        memoryDb.prepare("UPDATE memories SET status = 'archived', updated_at = ?, revision = revision + 1 WHERE id = ?").run(now(), row.id);
+        memoryDb.prepare('INSERT INTO memory_events(memory_id, action, actor, note, created_at) VALUES(?,?,?,?,?)')
+          .run(row.id, 'archived', 'maintain', 'auto-proposed', now());
+      }
+    }
+  }
   const stamp = now();
   if (dryRun) {
     const row = memoryDb.prepare("SELECT COUNT(*) AS count FROM memory_claims WHERE status = 'active' AND expires_at <= ?").get(stamp);
