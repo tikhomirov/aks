@@ -155,7 +155,13 @@ function writeReport(s, taskId, text = '# Report\n\n## Self-check\nRED: feature.
   fs.writeFileSync(path.join(s.project, 'Reports', `${taskId}.md`), `# ${taskId}. Report\n\n${text}`);
 }
 
-test('quality gates block done when tests_pass is false and reduce score on mutation failure', () => {
+function recordChecks(s, taskId, names = ['lint', 'typecheck', 'build']) {
+  for (const name of names) {
+    s.json(['check', 'record', '--task', taskId, '--name', name, '--status', 'passed', '--command', `npm run ${name}`]);
+  }
+}
+
+test('quality gates block done on mutation failure, missing checks and low tests_pass', () => {
   const s = sandbox();
   try {
     s.init();
@@ -174,9 +180,17 @@ test('quality gates block done when tests_pass is false and reduce score on muta
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
     s.json(['test', 'mutation', '--task', id, '--score', '40']);
     s.json(['task', 'verify', '--task', id, '--note', 'independent verification passed']);
+    const lowMutation = s.run(['task', 'done', id, '--score', '8', '--report']);
+    assert.equal(lowMutation.status, 1, 'mutation below threshold must block done by default');
+    assert.match(lowMutation.stderr, /mutation_score 40 is below minimum 60/);
+    assert.match(lowMutation.stderr, /check lint is missing/);
+    assert.ok(s.json(['task', 'show', id]).tdd.score_penalty >= 1, 'mutation failure must reduce score');
+
+    recordChecks(s, id);
+    s.json(['test', 'mutation', '--task', id, '--score', '70']);
     const done = s.json(['task', 'done', id, '--score', '8', '--report']);
     assert.equal(done.task.status, 'done');
-    assert.equal(done.task.score, 7, 'mutation_score below threshold must reduce score');
+    assert.equal(done.task.score, 8, 'passing mutation score must not reduce score');
   } finally {
     s.cleanup();
   }
@@ -257,6 +271,8 @@ test('late test and metric writes are rejected after done and duplicate status w
     assert.equal(eventsAfter, eventsBefore, 'repeating the same test status must not create another event');
     assert.ok(first.test.status === 'passing');
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
+    s.json(['test', 'mutation', '--task', id, '--score', '70']);
+    recordChecks(s, id);
     writeReport(s, id);
     s.json(['task', 'verify', '--task', id, '--note', 'independent checks passed']);
     const done = s.json(['task', 'done', id]);
@@ -299,6 +315,8 @@ test('DoD blocks done for missing report, coverage, verifier and RED/GREEN confi
     assert.match(lowCoverage.stderr, /coverage 60% is below minimum 80%/);
 
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
+    s.json(['test', 'mutation', '--task', id, '--score', '70']);
+    recordChecks(s, id);
     const noVerifier = s.run(['task', 'done', id]);
     assert.equal(noVerifier.status, 1);
     assert.match(noVerifier.stderr, /verifier approval is missing/);
@@ -313,6 +331,8 @@ test('DoD blocks done for missing report, coverage, verifier and RED/GREEN confi
       const id2 = startCodeTask(s2, 'Report without RED/GREEN');
       s2.json(['test', 'record', '--task', id2, '--status', 'passing', '--name', 'feature.test']);
       s2.json(['test', 'coverage', '--task', id2, '--percent', '90']);
+      s2.json(['test', 'mutation', '--task', id2, '--score', '75']);
+      recordChecks(s2, id2);
       s2.json(['task', 'verify', '--task', id2]);
       writeReport(s2, id2, 'Implemented and checked manually.');
       const rejected = s2.run(['task', 'done', id2]);
@@ -342,6 +362,8 @@ test('role skills define the TDD order and verifier or human approval gates done
     const id = startCodeTask(s, 'Role separated code task', ['security']);
     s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
+    s.json(['test', 'mutation', '--task', id, '--score', '70']);
+    recordChecks(s, id);
     writeReport(s, id);
 
     const implementerDone = s.run(['task', 'done', id]);
@@ -352,7 +374,9 @@ test('role skills define the TDD order and verifier or human approval gates done
     const humanRequired = s.run(['task', 'done', id]);
     assert.equal(humanRequired.status, 1);
     assert.match(humanRequired.stderr, /human review is required for: security/);
+    assert.match(humanRequired.stderr, /security check dependency_audit is missing/);
 
+    recordChecks(s, id, ['dependency_audit', 'secret_scan']);
     s.json(['task', 'verify', '--task', id, '--role', 'human', '--confirm-human', '--note', 'approved by a person']);
     const done = s.json(['task', 'done', id]);
     assert.equal(done.task.status, 'done');
@@ -412,6 +436,7 @@ test('aks retro aggregates TDD adherence, score, rework and blocked reasons', ()
     s.json(['test', 'record', '--task', doneId, '--status', 'passing', '--name', 'feature.test']);
     s.json(['test', 'coverage', '--task', doneId, '--percent', '90']);
     s.json(['test', 'mutation', '--task', doneId, '--score', '75']);
+    recordChecks(s, doneId);
     writeReport(s, doneId);
     s.json(['task', 'verify', '--task', doneId]);
     s.json(['task', 'done', doneId, '--score', '8', '--report']);
@@ -522,6 +547,168 @@ test('old task database migrates to new TDD columns and planned/blocked statuses
     assert.equal(task.repair_attempts, 0);
     assert.equal(task.revision, 1);
     assert.equal(events.c, 1, 'task events must survive table migration');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('quality_level raises thresholds, requires integration tests and records checks', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const qualityFile = path.join(s.project, '.ai', 'quality.yml');
+    fs.writeFileSync(qualityFile, fs.readFileSync(qualityFile, 'utf8').replace('quality_level: 1', 'quality_level: 2'));
+    const id = startCodeTask(s, 'Level 2 task');
+    const status = s.json(['task', 'show', id]);
+    assert.equal(status.tdd.mutation_score_min, 70);
+    assert.ok(status.tdd.required_test_types.includes('integration'));
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    s.json(['test', 'coverage', '--task', id, '--percent', '86']);
+    s.json(['test', 'mutation', '--task', id, '--score', '75']);
+    recordChecks(s, id);
+    writeReport(s, id);
+    s.json(['task', 'verify', '--task', id]);
+    const missingIntegration = s.run(['task', 'done', id]);
+    assert.equal(missingIntegration.status, 1);
+    assert.match(missingIntegration.stderr, /no passing tests of type integration/);
+
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'api.test', '--type', 'integration']);
+    const done = s.json(['task', 'done', id]);
+    assert.equal(done.task.status, 'done');
+    const shown = s.json(['task', 'show', id]);
+    assert.ok(shown.tdd.tests.some((entry) => entry.name === 'api.test' && entry.type === 'integration'));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('quality_level 3 requires coverage 90, mutation 80 and contract tests', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const qualityFile = path.join(s.project, '.ai', 'quality.yml');
+    fs.writeFileSync(qualityFile, fs.readFileSync(qualityFile, 'utf8').replace('quality_level: 1', 'quality_level: 3'));
+    const id = startCodeTask(s, 'Level 3 task');
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'api.test', '--type', 'integration']);
+    s.json(['test', 'coverage', '--task', id, '--percent', '89']);
+    s.json(['test', 'mutation', '--task', id, '--score', '79']);
+    recordChecks(s, id);
+    writeReport(s, id);
+    s.json(['task', 'verify', '--task', id]);
+    const blocked = s.run(['task', 'done', id]);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /coverage 89% is below minimum 90%/);
+    assert.match(blocked.stderr, /mutation_score 79 is below minimum 80/);
+    assert.match(blocked.stderr, /no passing tests of type contract/);
+
+    s.json(['test', 'coverage', '--task', id, '--percent', '90']);
+    s.json(['test', 'mutation', '--task', id, '--score', '80']);
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'contract.test', '--type', 'contract']);
+    const done = s.json(['task', 'done', id]);
+    assert.equal(done.task.status, 'done');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('failed static check blocks done and check status is exposed in tdd status', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const id = startCodeTask(s, 'Checks gated task');
+    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    s.json(['test', 'coverage', '--task', id, '--percent', '85']);
+    s.json(['test', 'mutation', '--task', id, '--score', '70']);
+    recordChecks(s, id);
+    s.json(['check', 'record', '--task', id, '--name', 'lint', '--status', 'failed', '--command', 'npm run lint', '--output', '3 errors']);
+    writeReport(s, id);
+    s.json(['task', 'verify', '--task', id]);
+    const blocked = s.run(['task', 'done', id]);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /check lint failed/);
+    const status = s.json(['check', 'status', '--task', id]);
+    assert.equal(status.checks_passed, false);
+    assert.ok(status.checks.some((entry) => entry.name === 'lint' && entry.status === 'failed'));
+
+    s.json(['check', 'record', '--task', id, '--name', 'lint', '--status', 'passed', '--command', 'npm run lint']);
+    const done = s.json(['task', 'done', id]);
+    assert.equal(done.task.status, 'done');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('repair_limit from quality.yml controls escalation threshold', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const qualityFile = path.join(s.project, '.ai', 'quality.yml');
+    fs.writeFileSync(qualityFile, fs.readFileSync(qualityFile, 'utf8').replace('repair_limit: 3', 'repair_limit: 2'));
+    const started = s.json(['task', 'start', 'Repair config task', '--tag', 'docs']);
+    const id = started.task.id;
+    const first = s.run(['test', 'repair', '--task', id, '--error', 'first failure']);
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /Repair attempt 1\/2/);
+    const second = s.run(['test', 'repair', '--task', id, '--error', 'second failure']);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, new RegExp(`Repair limit reached for task ${id}\\. Escalating to human\\.`));
+    assert.equal(s.json(['task', 'show', id]).status, 'blocked');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('quality upgrade appends new gate sections and merges missing default quality_gates', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const qualityFile = path.join(s.project, '.ai', 'quality.yml');
+    fs.writeFileSync(qualityFile, [
+      'quality_level: 1',
+      'max: 10',
+      'pass: 5',
+      'tdd:',
+      '  required: true',
+      '  applies_to: [code]',
+      '  failing_test_exists: true',
+      '  tests_pass: true',
+      '  mutation_score_min: 60',
+      'test:',
+      '  coverage: 80',
+      'dor:',
+      '  applies_to: [code]',
+      '  required: [acceptance_criteria, test_plan, dependencies, constraints]',
+      'dod:',
+      '  applies_to: [code]',
+      '  require_tests: true',
+      '  coverage_min: 80',
+      '  require_report: true',
+      '  require_verifier: true',
+      'quality_gates:',
+      '  - failing_test_exists',
+      '  - tests_pass',
+      '  - coverage',
+      '  - report_filled',
+      '  - verifier',
+      '  - tdd_cycle',
+      'human_review_required_for:',
+      '  - security',
+      '',
+    ].join('\n'));
+    const upgraded = s.json(['project', 'quality', '--upgrade']);
+    assert.equal(upgraded.action, 'updated');
+    assert.ok(upgraded.added.includes('checks'));
+    assert.ok(upgraded.added.includes('security_checks_required_for'));
+    assert.ok(upgraded.gatesAdded.includes('mutation_score'));
+    assert.ok(upgraded.gatesAdded.includes('checks_passed'));
+    assert.ok(upgraded.gatesAdded.includes('test_types'));
+    const content = fs.readFileSync(qualityFile, 'utf8');
+    assert.match(content, /^checks:/m);
+    assert.match(content, /  - mutation_score/);
+    assert.match(content, /  - checks_passed/);
+    const again = s.json(['project', 'quality', '--upgrade']);
+    assert.equal(again.action, 'kept');
   } finally {
     s.cleanup();
   }

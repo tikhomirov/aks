@@ -509,7 +509,10 @@ export function projectStatus(db, project, { quality = null } = {}) {
   };
 }
 
-const QUALITY_SECTIONS = ['tdd', 'test', 'dor', 'dod', 'quality_gates', 'human_review_required_for'];
+const QUALITY_SECTIONS = [
+  'repair_limit', 'tdd', 'test', 'dor', 'dod', 'checks', 'quality_gates',
+  'human_review_required_for', 'security_checks_required_for', 'security_checks',
+];
 
 function templateSection(text, key) {
   const lines = text.split(/\r?\n/);
@@ -563,17 +566,50 @@ export function upgradeQualityFile(root, { dryRun = false } = {}) {
     return parsed[key] !== undefined;
   };
   const missing = QUALITY_SECTIONS.filter((key) => !has(key));
-  if (!missing.length) {
+  const blocks = missing.map((key) => templateSection(template, key)).filter(Boolean);
+  let next = missing.length ? `${text.trimEnd()}\n\n${blocks.join('\n\n')}\n` : text;
+  let gatesAdded = [];
+  if (!missing.includes('quality_gates')) {
+    const templateGates = templateSection(template, 'quality_gates').split(/\r?\n/)
+      .map((line) => line.match(/^\s*-\s+(.+?)\s*$/)?.[1]?.replace(/^["']|["']$/g, '').trim().toLowerCase())
+      .filter(Boolean);
+    if (templateGates.length) {
+      const lines = next.split(/\r?\n/);
+      const start = lines.findIndex((line) => /^quality_gates\s*:/.test(line));
+      if (start >= 0) {
+        let end = lines.length;
+        for (let i = start + 1; i < lines.length; i += 1) {
+          if (/^[A-Za-z_][A-Za-z0-9_-]*\s*:/.test(lines[i]) || /^#\s/.test(lines[i])) {
+            end = i;
+            break;
+          }
+        }
+        const block = lines.slice(start + 1, end);
+        const existing = new Set(block
+          .map((line) => line.match(/^\s*-\s+(.+?)\s*$/)?.[1]?.replace(/^["']|["']$/g, '').trim().toLowerCase())
+          .filter(Boolean));
+        gatesAdded = templateGates.filter((gate) => !existing.has(gate));
+        if (gatesAdded.length) {
+          const indent = block.find((line) => /^\s*-\s+/.test(line))?.match(/^(\s*)/)?.[1] ?? '  ';
+          let pos = end;
+          while (pos > start + 1 && !lines[pos - 1].trim()) pos -= 1;
+          lines.splice(pos, 0, ...gatesAdded.map((gate) => `${indent}- ${gate}`));
+          next = lines.join('\n');
+        }
+      }
+    }
+  }
+  if (!missing.length && !gatesAdded.length) {
     return { file, action: 'kept', added: [], kept: [...QUALITY_SECTIONS], backup: null, dryRun };
   }
-  const blocks = missing.map((key) => templateSection(template, key)).filter(Boolean);
-  const next = `${text.trimEnd()}\n\n${blocks.join('\n\n')}\n`;
+  if (!next.endsWith('\n')) next += '\n';
   const backup = dryRun ? null : backupFile(file);
   if (!dryRun) writeFileAtomic(file, next);
   return {
     file,
     action: dryRun ? 'would-update' : 'updated',
     added: missing,
+    gatesAdded,
     kept: QUALITY_SECTIONS.filter((key) => !missing.includes(key)),
     backup,
     dryRun,
@@ -963,6 +999,76 @@ export function pruneLegacyProjects(memoryDb, { historyDb = null, dryRun = true 
     remaining: remaining.map((row) => ({ id: row.id, name: row.name, path: row.path, counts: row.counts })),
     counts: { scanned: rows.length, empty: empty.length, remaining: remaining.length },
   };
+}
+
+export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = true } = {}) {
+  const source = projectById(memoryDb, from);
+  const target = projectById(memoryDb, to);
+  if (!source) throw new Error(`Unknown source project: ${from}`);
+  if (!target) throw new Error(`Unknown target project: ${to}`);
+  if (source.id === target.id) throw new Error('Source and target projects are the same');
+
+  const taskRows = memoryDb.prepare('SELECT id, number FROM tasks WHERE project_id = ? ORDER BY number').all(source.id);
+  const targetNumbers = new Map(
+    memoryDb.prepare('SELECT id, number FROM tasks WHERE project_id = ?').all(target.id).map((row) => [Number(row.number), row.id]),
+  );
+  const targetIds = new Set(memoryDb.prepare('SELECT id FROM tasks WHERE project_id = ?').all(target.id).map((row) => row.id));
+  const conflicts = [];
+  const warnings = [];
+  for (const task of taskRows) {
+    if (targetNumbers.has(Number(task.number))) {
+      conflicts.push({ type: 'task_number', taskId: task.id, number: Number(task.number), existingTaskId: targetNumbers.get(Number(task.number)) });
+    }
+    if (targetIds.has(task.id)) {
+      conflicts.push({ type: 'task_id', taskId: task.id, existingTaskId: task.id });
+    }
+  }
+  const hasProjectSkills = Boolean(memoryDb.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_skills'").get());
+  const skillRows = hasProjectSkills
+    ? memoryDb.prepare('SELECT name FROM project_skills WHERE project_id = ?').all(source.id).map((row) => row.name)
+    : [];
+  const targetSkillNames = new Set(hasProjectSkills
+    ? memoryDb.prepare('SELECT name FROM project_skills WHERE project_id = ?').all(target.id).map((row) => row.name)
+    : []);
+  for (const name of skillRows) {
+    if (targetSkillNames.has(name)) conflicts.push({ type: 'project_skill', name });
+  }
+
+  const counts = {
+    memories: Number(memoryDb.prepare('SELECT COUNT(*) AS n FROM memories WHERE project_id = ?').get(source.id).n),
+    tasks: taskRows.length,
+    projectSkills: skillRows.length,
+    turns: 0,
+    bindings: Number(memoryDb.prepare('SELECT COUNT(*) AS n FROM integration_projects WHERE project_id = ?').get(source.id).n),
+  };
+  if (historyDb) {
+    try {
+      counts.turns = Number(historyDb.prepare('SELECT COUNT(*) AS n FROM turns WHERE project_id = ?').get(source.id).n);
+    } catch { counts.turns = 0; }
+  }
+  const plan = {
+    dryRun: Boolean(dryRun),
+    from: source.id,
+    to: target.id,
+    names: { from: source.name, to: target.name },
+    counts,
+    conflicts,
+    warnings,
+    applied: false,
+  };
+  if (conflicts.length || dryRun) return plan;
+
+  transaction(memoryDb, () => {
+    memoryDb.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    memoryDb.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    if (hasProjectSkills) memoryDb.prepare('UPDATE project_skills SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    memoryDb.prepare('UPDATE integration_projects SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    if (hasArchivedColumn(memoryDb)) memoryDb.prepare('UPDATE projects SET archived_at = ? WHERE id = ?').run(now(), source.id);
+  });
+  if (historyDb && counts.turns) {
+    try { historyDb.prepare('UPDATE turns SET project_id = ? WHERE project_id = ?').run(target.id, source.id); } catch { /* older history schema */ }
+  }
+  return { ...plan, applied: true };
 }
 
 export function projectSummary(db, project) {

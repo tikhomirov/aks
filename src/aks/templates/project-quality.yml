@@ -1,13 +1,18 @@
 quality_level: 1
 max: 10
 pass: 5
+repair_limit: 3
 
 about: >
   Score is set only for complex tasks and only together with a report.
   Sum of groups — score 0–10. `score < pass` → `not done`, otherwise `done`.
   `quality_level` is the criteria version (like PHPStan level). Start at 1.
   Raising the level is a manual decision when the project is ready for stricter
-  requirements; it is not changed automatically.
+  requirements; it is not changed automatically. Level 2 raises the defaults to
+  coverage 85 and mutation 70 and requires integration tests and recorded checks;
+  level 3 raises them to coverage 90 and mutation 80 and requires contract tests.
+  Explicit values in this file can only make the requirements stricter than the
+  level defaults, never weaker.
 
 # Task completion criteria. Each group has levels 0..max; the score is the sum
 # of the chosen levels across all groups.
@@ -73,12 +78,24 @@ dod:
   coverage_min: 80
   require_report: true
   require_verifier: true
+  require_test_types: [unit]
+
+# Static analysis checks that must be recorded as passed before a code task can
+# close. Each key is a check name; the value is the command an agent runs.
+# Remove checks that do not apply to this project.
+checks:
+  lint: "npm run lint"
+  typecheck: "npm run typecheck"
+  build: "npm run build"
 
 # Automatic checks that must pass before a gated task can be closed as done.
 quality_gates:
   - failing_test_exists
   - tests_pass
   - coverage
+  - mutation_score
+  - checks_passed
+  - test_types
   - report_filled
   - verifier
   - tdd_cycle
@@ -88,3 +105,12 @@ human_review_required_for:
   - security
   - payments
   - data_migrations
+
+# Extra checks required for sensitive tags in addition to human approval.
+security_checks_required_for:
+  - security
+  - payments
+
+security_checks:
+  - dependency_audit
+  - secret_scan

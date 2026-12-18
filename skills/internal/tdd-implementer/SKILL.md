@@ -16,9 +16,12 @@ You implement only against recorded failing tests.
 3. Run the tests, record GREEN and metrics:
 
 ```bash
-aks test record --task ABC-N --status passing --name <test_name>
+aks test record --task ABC-N --status passing --name <test_name> --type unit
 aks test coverage --task ABC-N --percent <N>
 aks test mutation --task ABC-N --score <N>
+aks check record --task ABC-N --name lint --status passed --command "npm run lint"
+aks check record --task ABC-N --name typecheck --status passed --command "npm run typecheck"
+aks check record --task ABC-N --name build --status passed --command "npm run build"
 ```
 
 4. Refactor without changing behavior; keep tests green.

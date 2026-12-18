@@ -264,6 +264,8 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
   const report = [];
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
   const selected = names ? rows.filter((row) => names.includes(row.name)) : rows;
+  const activeNames = new Set(rows.map((row) => row.name));
+  const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
   for (const target of targets) {
     const dir = typeof target === 'string' ? target : target.path;
     for (const row of selected) {
@@ -282,6 +284,20 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
         fs.symlinkSync(path.resolve(src), link, 'dir');
       }
       report.push({ target: link, action: 'linked' });
+    }
+    if (!names && activeRoot && fs.existsSync(dir)) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isSymbolicLink() || activeNames.has(entry.name)) continue;
+        const link = path.join(dir, entry.name);
+        let resolved = null;
+        try {
+          // readlink works for broken links too: the skill directory is already archived.
+          resolved = path.resolve(path.dirname(link), fs.readlinkSync(link));
+        } catch { resolved = null; }
+        if (!resolved || (resolved !== activeRoot && !resolved.startsWith(`${activeRoot}${path.sep}`))) continue;
+        if (!dryRun) fs.unlinkSync(link);
+        report.push({ target: link, action: 'removed' });
+      }
     }
   }
   return report;

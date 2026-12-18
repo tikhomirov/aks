@@ -424,6 +424,12 @@ test('full task lifecycle over integration API with gates, operation ids and rev
   store.taskRecordTest(context, { taskId, name: 'life.test', status: 'passing', operationId: 'green-1' });
   store.taskCoverage(context, { taskId, percent: 90, operationId: 'cov-1' });
   store.taskMutation(context, { taskId, score: 70, operationId: 'mut-1' });
+  for (const check of ['lint', 'typecheck', 'build']) {
+    const recorded = store.taskCheck(context, {
+      taskId, name: check, status: 'passed', command: `npm run ${check}`, operationId: `check-${check}`,
+    });
+    assert.equal(recorded.check.status, 'passed');
+  }
   const dry = store.taskReport(context, { taskId, dryRun: true, operationId: 'report-dry' });
   assert.equal(dry.dryRun, true);
   assert.equal(fs.existsSync(path.join(projectDir, 'Reports', `${taskId}.md`)), false);

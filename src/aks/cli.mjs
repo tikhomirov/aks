@@ -19,6 +19,7 @@ import {
   currentProject,
   findProjectByNormalizedPath,
   listProjects,
+  mergeProjects,
   normalizePath,
   projectById,
   projectInit,
@@ -42,6 +43,7 @@ import {
   formatTask,
   getTask,
   listTasks,
+  recordCheck,
   recordCoverage,
   recordMutation,
   recordRepair,
@@ -92,18 +94,20 @@ Main:
   aks import markdown [files...] [--project id] [--dry-run]
   aks import claude-mem [--dry-run] [--apply] [--json]
   aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum]
-  aks skills list|search <topic>|sync [--update] [--force] [--dry-run]|sources|learn|promote <name>|archive <name>|audit [path]|curate
+  aks skills list|search <topic>|sync [--update] [--force] [--dry-run] [--agent bb]|sources|learn|promote <name> [--agent bb]|archive <name>|audit [path]|curate
   aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]
   aks project skills list [--all] [--json] | draft --name N --description D --body B | promote <name> | archive <name> | sync
   aks project prune-legacy [--dry-run] [--apply] [--json]
+  aks project merge --from <id|code|path> --to <id|code|path> [--apply] [--json]
   aks project quality [--upgrade] [--dry-run]   # show or safely add missing quality.yml sections
   aks project rebind --server <id> --external <id> --to <id|code|path> [--from <id>] [--dry-run]
   aks project list|info|status|current [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
-  aks test record --task <ID> --status failing|passing --name <name> | repair --task <ID> [--error text]
+  aks test record --task <ID> --status failing|passing --name <name> [--type unit|integration|e2e|contract] | repair --task <ID> [--error text]
   aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>
+  aks check record --task <ID> --name <name> --status passed|failed [--command CMD] [--output TEXT] | status --task <ID>
   aks policy print [bootstrap|routing] | aks policy sync
   aks doctor [--project] [--quiet] [--json]
   aks backup | aks timers install|remove|status | aks stats
@@ -156,13 +160,19 @@ function formatProject(row) {
 }
 
 function formatTddStatus(status) {
+  const checks = Array.isArray(status.checks) && status.checks.length
+    ? status.checks.map((entry) => `${entry.name}=${entry.status}`).join(', ')
+    : 'none';
+  const testTypes = Array.isArray(status.test_types) && status.test_types.length ? status.test_types.join(', ') : 'none';
   return [
     `TDD status ${status.task_id}${status.required ? ' (required)' : ''}`,
     `failing_test_exists: ${status.failing_test_exists}`,
     `tests_pass: ${status.tests_pass}`,
     `mutation_score: ${status.mutation_score ?? '—'}`,
     `coverage_percent: ${status.coverage_percent ?? '—'}`,
-    `repair_attempts: ${status.repair_attempts}`,
+    `repair_attempts: ${status.repair_attempts}/${status.repair_limit ?? '—'}`,
+    `test_types: ${testTypes}${status.required_test_types?.length ? ` (required: ${status.required_test_types.join(', ')})` : ''}`,
+    `checks_passed: ${status.checks_passed ?? '—'} (${checks})`,
     `verifier: ${status.verifier?.status ?? '—'}`,
     `score_penalty: ${status.score_penalty}`,
     `adjusted_score: ${status.adjusted_score}`,
@@ -653,7 +663,9 @@ export async function run(argv = process.argv.slice(2)) {
           manifest: flags.manifest ?? null,
         });
         if (!flags['dry-run'] && flags.offline !== true) {
-          const targets = (config.agents ?? []).map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
+          const extra = String(flags.agent ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+          const names = [...new Set([...(config.agents ?? []), ...extra])];
+          const targets = names.map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
           report.linked = targets.flatMap((dir) => linkSkillsToAgents(memoryDb, p, [{ path: dir }], { dryRun: flags['dry-run'] === true }));
         }
         const lines = [];
@@ -705,7 +717,9 @@ export async function run(argv = process.argv.slice(2)) {
         if (action === 'promote' && flags['dry-run'] !== true) {
           const config = loadConfig(p);
           const defs = agentDefinitions();
-          const targets = (config.agents ?? []).map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
+          const extra = String(flags.agent ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+          const names = [...new Set([...(config.agents ?? []), ...extra])];
+          const targets = names.map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
           linkSkillsToAgents(memoryDb, p, targets.map((dir) => ({ path: dir })));
         }
         output(moved, { json, text: `${name}: ${action === 'promote' ? 'activated' : 'archived'}` });
@@ -879,9 +893,33 @@ export async function run(argv = process.argv.slice(2)) {
           historyDb.close();
         }
       }
+      if (action === 'merge') {
+        if (!flags.from || !flags.to) throw new Error('Need --from <id|code|path> and --to <id|code|path> for project merge');
+        const dryRun = flags['dry-run'] === true || flags.apply !== true;
+        const historyDb = openHistory({ p, readOnly: dryRun });
+        try {
+          const result = mergeProjects(memoryDb, { from: flags.from, to: flags.to, historyDb, dryRun });
+          if (result.applied) {
+            for (const id of [result.to, result.from]) {
+              const row = projectById(memoryDb, id);
+              if (row?.path) syncTasksFile(memoryDb, row);
+            }
+          }
+          const counts = `memories ${result.counts.memories}, tasks ${result.counts.tasks}, project skills ${result.counts.projectSkills}, turns ${result.counts.turns}, bindings ${result.counts.bindings}`;
+          const lines = [result.dryRun
+            ? `Dry run: merge ${result.from} (${result.names.from}) → ${result.to} (${result.names.to}): ${counts}`
+            : `Merged ${result.from} (${result.names.from}) → ${result.to} (${result.names.to}): ${counts}`];
+          if (result.conflicts.length) lines.push(`Conflicts: ${result.conflicts.map((item) => item.taskId ?? item.name ?? item.type).join(', ')}`);
+          if (result.warnings.length) lines.push(`Warnings: ${result.warnings.map((item) => item.taskId ?? item.name ?? item.type).join(', ')}`);
+          if (result.dryRun) lines.push('dry-run: nothing changed (use --apply).');
+          output(result, { json, text: lines.join('\n') });
+          return result.conflicts.length ? 1 : 0;
+        } finally {
+          historyDb.close();
+        }
+      }
       if (action === 'list') {
-        const rows = listProjects(memoryDb, { all: flags.all === true });
-        output(rows, { json, text: rows.length ? rows.map((row) => `${formatProject(row)}${row.archived_at ? '  [archived]' : ''}`).join('\n') : 'No projects.' });
+        const rows = listProjects(memoryDb, { all: flags.all === true });        output(rows, { json, text: rows.length ? rows.map((row) => `${formatProject(row)}${row.archived_at ? '  [archived]' : ''}`).join('\n') : 'No projects.' });
         return 0;
       }
       if (action === 'current') {
@@ -1039,6 +1077,8 @@ export async function run(argv = process.argv.slice(2)) {
         if (task.tags.length) lines.push(`Tags: ${task.tags.join(', ')}`);
         if (Object.values(task.dor).some(Boolean)) lines.push(`DoR: ${JSON.stringify(task.dor)}`);
         lines.push(`TDD: failing_test_exists=${task.tdd.failing_test_exists}, tests_pass=${task.tdd.tests_pass}, mutation_score=${task.tdd.mutation_score ?? '—'}, repair_attempts=${task.tdd.repair_attempts}, penalty=${task.tdd.score_penalty}, verifier=${task.tdd.verifier?.status ?? '—'}`);
+        if (task.tdd.tests?.length) lines.push(`Tests: ${task.tdd.tests.map((entry) => `${entry.name}[${entry.type}]=${entry.status}`).join(', ')}`);
+        if (task.tdd.checks?.length) lines.push(`Checks: ${task.tdd.checks.map((entry) => `${entry.name}=${entry.status}`).join(', ')}`);
         if (task.report_path) lines.push(`Report: ${task.report_path}`);
         if (task.quality_level) lines.push(`quality-level: ${task.quality_level}`);
         if (task.score_breakdown) lines.push(`Criteria: ${task.score_breakdown}`);
@@ -1174,10 +1214,11 @@ export async function run(argv = process.argv.slice(2)) {
           taskId,
           name: flags.name ?? flags.test ?? positional[3],
           status: flags.status,
+          type: flags.type,
           operationId: flags['operation-id'] ?? null,
           expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
         });
-        output(result, { json, text: `Test ${result.test.name}: ${result.test.status} recorded for ${result.task.id}` });
+        output(result, { json, text: `Test ${result.test.name}[${result.test.type ?? 'unit'}]: ${result.test.status} recorded for ${result.task.id}` });
         return 0;
       }
       if (action === 'repair') {
@@ -1220,6 +1261,40 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       throw new Error(`Unknown test command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'check') {
+    const action = positional[1] ?? 'status';
+    const memoryDb = openMemory({ p });
+    try {
+      const project = taskProject(memoryDb, { cwd, project: flags.project });
+      const taskId = flags.task ?? positional[2];
+      if (action === 'record') {
+        const result = recordCheck(memoryDb, {
+          project,
+          taskId,
+          name: flags.name ?? flags.check ?? positional[3],
+          status: flags.status,
+          command: flags.command ?? null,
+          output: flags.output ?? null,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        output(result, { json, text: `Check ${result.check.name}: ${result.check.status} recorded for ${result.task.id}` });
+        return 0;
+      }
+      if (action === 'status') {
+        const task = getTask(memoryDb, project, taskId);
+        const text = task.tdd.checks?.length
+          ? task.tdd.checks.map((entry) => `${entry.name}: ${entry.status}${entry.command ? ` (${entry.command})` : ''}`).join('\n')
+          : 'No checks recorded.';
+        output(task.tdd, { json, text });
+        return 0;
+      }
+      throw new Error(`Unknown check command: ${action}`);
     } finally {
       memoryDb.close();
     }

@@ -138,6 +138,7 @@ function migrate(db) {
     ['tasks', 'coverage_percent', 'REAL'],
     ['tasks', 'mutation_score', 'REAL'],
     ['tasks', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
+    ['task_tests', 'type', "TEXT NOT NULL DEFAULT 'unit'"],
   ];
   for (const [table, column, definition] of columns) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all();

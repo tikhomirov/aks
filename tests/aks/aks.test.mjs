@@ -426,6 +426,16 @@ test('skills draft gate, audit, promote, link and curate', () => {
     assert.equal(promoted.skill.status, 'active');
     assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/skills/deploy-check/SKILL.md')));
 
+    // Archiving must remove the agent link instead of leaving a broken symlink.
+    const smokeFile = path.join(s.root, 'smoke.md');
+    fs.writeFileSync(smokeFile, '# Smoke\n1. Run smoke.\n2. Check result.\n\n## Verification\n- smoke passes.\n');
+    s.json(['skills', 'learn', '--name', 'smoke-check', '--description', 'Use when running smoke checks.', '--file', smokeFile]);
+    s.json(['skills', 'archive', 'deploy-check']);
+    s.json(['skills', 'promote', 'smoke-check']);
+    const opencodeSkills = fs.readdirSync(path.join(s.home, '.config/opencode/skills'));
+    assert.equal(opencodeSkills.includes('deploy-check'), false, 'archived skill link must be removed');
+    assert.ok(opencodeSkills.includes('smoke-check'));
+
     const audit = s.run(['skills', 'audit']);
     assert.equal(audit.status, 0, audit.stdout);
     const missing = s.run(['skills', 'audit', path.join(s.root, 'missing', 'SKILL.md')]);
@@ -440,7 +450,7 @@ test('skills draft gate, audit, promote, link and curate', () => {
     assert.match(s.run(['skills', 'audit', emptyDir]).stdout, /could not read/);
 
     const refreshed = s.json(['skills', 'list']);
-    assert.equal(refreshed.length, 1);
+    assert.equal(refreshed.filter((item) => item.status === 'active').length, 1);
     const curate = s.json(['skills', 'curate', '--dry-run']);
     assert.equal(curate.dryRun, true);
   } finally {
@@ -520,8 +530,9 @@ test('skills sync installs internal and external repository skills', () => {
     }, null, 2)}\n`);
 
     s.json(['skills', 'learn', '--name', 'agent-owned', '--description', 'Use when checking conflicts.', '--body', '1. Do action first.\n2. Then check result and record output.', '--active']);
+    fs.mkdirSync(path.join(s.home, '.bb'), { recursive: true });
 
-    const first = s.json(['skills', 'sync', '--manifest', manifest]);
+    const first = s.json(['skills', 'sync', '--manifest', manifest, '--agent', 'bb']);
     assert.equal(first.ok, true);
     const installed = first.installed.map((item) => item.name);
     assert.ok(installed.includes('memory-protocol'));
@@ -531,6 +542,7 @@ test('skills sync installs internal and external repository skills', () => {
     for (const name of ['memory-protocol', 'ai-docs-setup', 'demo-skill']) {
       assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/active', name, 'SKILL.md')));
       assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/skills', name, 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(s.home, '.bb/skills', name, 'SKILL.md')), `BB skill link missing: ${name}`);
     }
     const list = s.json(['skills', 'list']);
     const origins = Object.fromEntries(list.map((row) => [row.name, row.origin]));

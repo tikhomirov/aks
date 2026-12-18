@@ -214,6 +214,76 @@ test('project prune-legacy archives only empty legacy projects and hides them fr
   }
 });
 
+test('project merge moves memories, tasks, skills, bindings and history and refuses hard conflicts', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    const other = path.join(s.root, 'other');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'package.json'), JSON.stringify({ name: 'other-demo' }));
+    s.json(['project', 'init', '--code', 'SRC']);
+    s.json(['project', 'init', '--code', 'DST'], { cwd: other });
+    const src = s.json(['project', 'info']).id;
+    const dst = s.json(['project', 'info'], { cwd: other }).id;
+
+    s.json(['task', 'start', 'Source task', '--tag', 'docs']);
+    s.json(['remember', 'Source memory', '--key', 'merge.source']);
+    s.json(['remember', 'Target memory', '--key', 'merge.target'], { cwd: other });
+    s.json(['project', 'skills', 'draft', '--name', 'merge-skill', '--description', 'Use when merging', '--body', 'Read the dry-run plan, resolve conflicts, then apply and verify every moved count.']);
+    s.json(['project', 'skills', 'promote', 'merge-skill']);
+
+    const memoryDbPath = path.join(s.aksHome, 'data', 'aks.db');
+    const historyDbPath = path.join(s.aksHome, 'data', 'history.db');
+    let db = new DatabaseSync(memoryDbPath);
+    const ts = Date.now();
+    try {
+      db.prepare("INSERT INTO integration_projects(server_id, external_project_id, project_id) VALUES('srv_merge','proj_merge',?)").run(src);
+    } finally { db.close(); }
+    const history = new DatabaseSync(historyDbPath);
+    try {
+      history.prepare("INSERT INTO sessions(id, agent, project_id, created_at) VALUES('s_merge','bb-plugin',?,?)").run(src, ts);
+      history.prepare("INSERT INTO turns(session_id, agent, project_id, role, text, ts, hash) VALUES('s_merge','bb-plugin',?,'user','merge turn',?,'merge-hash-1')").run(src, ts);
+    } finally { history.close(); }
+
+    const dry = s.json(['project', 'merge', '--from', src, '--to', dst]);
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.applied, false);
+    assert.deepEqual(dry.counts, { memories: 1, tasks: 1, projectSkills: 1, turns: 1, bindings: 1 });
+
+    db = new DatabaseSync(memoryDbPath);
+    try {
+      db.prepare("INSERT INTO project_skills(project_id, name, status, origin, path, created_at, updated_at) VALUES(?,?,'active','user','/tmp/conflict',?,?)").run(dst, 'merge-skill', ts, ts);
+    } finally { db.close(); }
+    const refused = s.run(['project', 'merge', '--from', src, '--to', dst, '--json']);
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.ok(JSON.parse(refused.stdout).conflicts.some((item) => item.type === 'project_skill'));
+    db = new DatabaseSync(memoryDbPath);
+    try {
+      db.prepare("DELETE FROM project_skills WHERE project_id = ? AND name = 'merge-skill'").run(dst);
+    } finally { db.close(); }
+
+    const applied = s.json(['project', 'merge', '--from', src, '--to', dst, '--apply']);
+    assert.equal(applied.applied, true);
+
+    db = new DatabaseSync(memoryDbPath);
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM memories WHERE project_id = ?').get(src).n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM memories WHERE project_id = ?').get(dst).n, 2);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?').get(src).n, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?').get(dst).n, 1);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_skills WHERE project_id = ?').get(dst).n, 1);
+      assert.equal(db.prepare("SELECT project_id FROM integration_projects WHERE external_project_id = 'proj_merge'").get().project_id, dst);
+      assert.ok(db.prepare('SELECT archived_at FROM projects WHERE id = ?').get(src).archived_at > 0);
+    } finally { db.close(); }
+    const movedHistory = new DatabaseSync(historyDbPath);
+    try {
+      assert.equal(movedHistory.prepare('SELECT project_id FROM turns WHERE hash = ?').get('merge-hash-1').project_id, dst);
+    } finally { movedHistory.close(); }
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('project skills have a separate scope, conflict with global skills and sync removes old symlinks', () => {
   const s = sandbox();
   try {

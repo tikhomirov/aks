@@ -9,6 +9,9 @@ apply by default to tasks tagged `code`. In a project with configured
 ## Configuration
 
 ```yaml
+quality_level: 1        # 1: base gates; 2: +integration tests, coverage 85, mutation 70; 3: +contract tests, coverage 90, mutation 80
+repair_limit: 3
+
 tdd:
   required: true
   applies_to: [code]
@@ -35,25 +38,43 @@ dod:
   coverage_min: 80
   require_report: true
   require_verifier: true
+  require_test_types: [unit]
+
+checks:
+  lint: "npm run lint"
+  typecheck: "npm run typecheck"
+  build: "npm run build"
 
 quality_gates:
   - failing_test_exists
   - tests_pass
   - coverage
+  - mutation_score
+  - checks_passed
+  - test_types
   - report_filled
   - verifier
   - tdd_cycle
 
-review:
-  human_required:
-    - security
-    - payments
-    - data_migrations
+human_review_required_for:
+  - security
+  - payments
+  - data_migrations
+
+security_checks_required_for:
+  - security
+  - payments
+
+security_checks:
+  - dependency_audit
+  - secret_scan
 ```
 
 Aliases `definition_of_done.checks` (for `quality_gates`),
-`review.human_required` (for `human_review_required_for`), `test.coverage` and
-`test.mutation_score` are accepted too.
+`review.human_required` (for `human_review_required_for`), `test.coverage`,
+`test.mutation_score` and `quality_checks` (for `checks`) are accepted too.
+`quality_level` sets minimum thresholds and required test types: explicit values
+in the file can raise requirements, never lower them below the level defaults.
 
 ## Gates
 
@@ -64,11 +85,14 @@ A gated task can close as `done` only when all configured checks pass:
 | `failing_test_exists` | A test with `failing` status or recorded red phase exists |
 | `tests_pass` | Every recorded test currently has `passing` status |
 | `coverage` | `aks test coverage` result is not below `test.coverage` / `dod.coverage_min` |
-| `mutation_score` | If listed as a gate, recorded score is not below threshold; otherwise below-threshold score only reduces the task score |
+| `mutation_score` | Recorded score is not below `tdd.mutation_score_min` (a hard gate in the default template) |
+| `checks_passed` | Every required check from `checks` (`lint`, `typecheck`, `build`) is recorded as passed with `aks check record` |
+| `test_types` | For every type in `dod.require_test_types` (`unit`, `integration`, `e2e`, `contract`) at least one passing test is recorded with `--type` |
 | `report_filled` | `Reports/ABC-N.md` exists, has real content and (for TDD tasks) explicit RED and GREEN confirmation |
 | `tdd_cycle` | RED was recorded before implementation, tests are green and the report confirms RED/GREEN |
-| `verifier` | `aks task verify --task ABC-N` recorded a passing independent verifier approval |
-| human review | Tasks tagged with a category from `review.human_required` need `aks task verify --task ABC-N --role human` |
+| `verifier` | `aks task verify --task ABC-N` recorded a passing independent verifier approval from a different agent/thread |
+| human review | Tasks tagged with a category from `human_review_required_for` need `aks task verify --task ABC-N --role human` |
+| security checks | Tasks tagged with a category from `security_checks_required_for` need every `security_checks` entry recorded as passed (e.g. `dependency_audit`, `secret_scan`) |
 
 When any gate fails, `aks task done` returns an error listing every unmet check
 and does not change the task status. For scored tasks, unmet TDD criteria also
@@ -83,16 +107,19 @@ aks task set-dor --task ABC-1 --field acceptance_criteria --value "Given ... the
 aks test record --task ABC-1 --status failing --name feature.test
 aks task start ABC-1                                # blocked -> in_progress
 # implement minimal code
-aks test record --task ABC-1 --status passing --name feature.test
+aks test record --task ABC-1 --status passing --name feature.test --type unit
 aks test coverage --task ABC-1 --percent 85
 aks test mutation --task ABC-1 --score 70
+aks check record --task ABC-1 --name lint --status passed --command "npm run lint"
+aks check record --task ABC-1 --name typecheck --status passed --command "npm run typecheck"
+aks check record --task ABC-1 --name build --status passed --command "npm run build"
 # fill Reports/ABC-1.md including RED/GREEN and self-check answers
 aks task verify --task ABC-1 --note "verified independently"
 aks task done ABC-1 --score 8 --report
 ```
 
-After three failed `aks test repair` attempts the task becomes `blocked`,
-`Reports/ABC-N.md` gets the repair log, and a human must run
+After `repair_limit` (default 3) failed `aks test repair` attempts the task
+becomes `blocked`, `Reports/ABC-N.md` gets the repair log, and a human must run
 `aks task unblock --task ABC-N`.
 
 ## Retrospective and lessons

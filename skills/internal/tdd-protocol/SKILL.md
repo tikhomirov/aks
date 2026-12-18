@@ -33,11 +33,13 @@ value, can be closed independently and has its own TDD subtask.
 3. Record the red phase before implementation:
 
 ```bash
-aks test record --task ABC-N --status failing --name <test_name>
+aks test record --task ABC-N --status failing --name <test_name> --type unit
 aks task start ABC-N                              # or re-run the same start command
 ```
 
 `aks task start` is blocked with `TDD violation` until a failing test is recorded.
+Use `--type unit|integration|e2e|contract` to mark the test level; level 2 requires
+integration tests and level 3 requires contract tests.
 
 ## 3. GREEN
 
@@ -45,10 +47,17 @@ Write the minimal implementation that turns the test green. Do not add speculati
 features. Record the result:
 
 ```bash
-aks test record --task ABC-N --status passing --name <test_name>
+aks test record --task ABC-N --status passing --name <test_name> --type unit
 aks test coverage --task ABC-N --percent 85
-aks test mutation --task ABC-N --score 70         # optional, threshold in quality.yml
+aks test mutation --task ABC-N --score 70         # required by default
+aks check record --task ABC-N --name lint --status passed --command "npm run lint"
+aks check record --task ABC-N --name typecheck --status passed --command "npm run typecheck"
+aks check record --task ABC-N --name build --status passed --command "npm run build"
 ```
+
+Record every check configured in `.ai/quality.yml` (`checks`). For tasks tagged
+`security` or `payments`, also record the configured `security_checks` such as
+`dependency_audit` and `secret_scan`.
 
 ## 4. REFACTOR
 

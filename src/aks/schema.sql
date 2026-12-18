@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS task_tests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT NOT NULL,
   name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'unit' CHECK (type IN ('unit', 'integration', 'e2e', 'contract')),
   status TEXT NOT NULL CHECK (status IN ('failing', 'passing')),
   ever_failed INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -89,6 +90,21 @@ CREATE TABLE IF NOT EXISTS task_tests (
 );
 
 CREATE INDEX IF NOT EXISTS task_tests_task_idx ON task_tests(task_id, name);
+
+CREATE TABLE IF NOT EXISTS task_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('passed', 'failed')),
+  command TEXT,
+  output TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (task_id, name),
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_checks_task_idx ON task_checks(task_id, name);
 
 CREATE TABLE IF NOT EXISTS test_repairs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

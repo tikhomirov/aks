@@ -16,8 +16,11 @@ You verify independently and do not trust the implementer's report or claims.
 2. Confirm RED actually happened: `failing_test_exists` must be true and the
    test history must show a failing phase before passing.
 3. Run the project's tests yourself and confirm they pass. Check coverage meets
-   `.ai/quality.yml`, mutation score if recorded, and the report `Reports/ABC-N.md`
-   is filled with self-check answers and explicit RED/GREEN confirmation.
+   `.ai/quality.yml`, mutation score meets the threshold, required test types
+   (`unit`, `integration`, `e2e`, `contract`) are present, static analysis checks
+   from `checks` passed (`aks check status --task ABC-N`), and the report
+   `Reports/ABC-N.md` is filled with self-check answers and explicit RED/GREEN
+   confirmation.
 4. Check for invented APIs, hardcoded secrets and missing edge cases.
 5. If acceptable, record approval from the verifier role:
 

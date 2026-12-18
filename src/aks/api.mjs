@@ -25,6 +25,7 @@ import {
   listTasks,
   normalizeTags,
   qualitySettings,
+  recordCheck,
   recordCoverage,
   recordMutation,
   recordRepair,
@@ -373,13 +374,28 @@ export function createKnowledgeStore({ home } = {}) {
       return computeRetro(db, own);
     },
     taskRecordTest(context, input = {}) {
-      allowKeys(input, ['taskId', 'name', 'status', 'operationId', 'expectedRevision']);
+      allowKeys(input, ['taskId', 'name', 'status', 'type', 'operationId', 'expectedRevision']);
       const own = project(context);
       return recordTest(db, {
         project: own,
         taskId: required(input.taskId, 'Task ID'),
         name: input.name,
         status: input.status,
+        type: input.type,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskCheck(context, input = {}) {
+      allowKeys(input, ['taskId', 'name', 'status', 'command', 'output', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordCheck(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        name: input.name,
+        status: input.status,
+        command: input.command ?? null,
+        output: input.output ?? null,
         operationId: taskOperationId(context, input.operationId),
         expectedRevision: input.expectedRevision,
       });
