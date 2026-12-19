@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createKnowledgeStore } from '../../src/aks/api.mjs';
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-strategy-api-'));
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'project');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = createKnowledgeStore({ home });
+  t.after(() => {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const a = store.bindProject({ serverId: 'server', externalProjectId: 'a', name: 'Alpha', path: workspace, code: 'ALP' });
+  const b = store.bindProject({ serverId: 'server', externalProjectId: 'b', name: 'Beta', code: 'BET' });
+  return {
+    store,
+    a,
+    b,
+    contextA: { projectId: a.id, agentId: 'agent-a', role: 'strategist' },
+    contextB: { projectId: b.id, agentId: 'agent-b', role: 'strategist' },
+  };
+}
+
+test('strategy, plan and cycle API is project-scoped and computes the stop rule', (t) => {
+  const { store, contextA, contextB } = fixture(t);
+  const createdStrategy = store.strategyCreate(contextA, {
+    title: 'Shared memory direction',
+    vision: 'Local-first knowledge',
+    valueProposition: 'Agents share one durable store',
+    differentiation: 'SQLite + BB integration',
+    goals: ['Adoption', 'Trust'],
+    metrics: ['quality=8', 'coverage=90'],
+    guardrails: ['coverage>=80'],
+    horizon: 'quarter',
+  });
+  assert.equal(createdStrategy.strategy.project_id, contextA.projectId);
+  assert.deepEqual(createdStrategy.strategy.goals, ['Adoption', 'Trust']);
+  assert.equal(store.strategyList(contextA).length, 1);
+  assert.equal(store.strategyList(contextB).length, 0);
+  assert.equal(store.strategyGet(contextA, { id: createdStrategy.strategy.id }).title, 'Shared memory direction');
+  assert.throws(() => store.strategyGet(contextB, { id: createdStrategy.strategy.id }), /not found/i);
+
+  const createdPlan = store.planCreate(contextA, {
+    strategyId: createdStrategy.strategy.id,
+    title: 'MVP plan',
+    goal: 'Ship cycles and roles',
+    scope: 'core and BB',
+    risks: 'schema migration',
+    rollbackPlan: 'revert cycle',
+  });
+  assert.equal(createdPlan.plan.project_id, contextA.projectId);
+  assert.equal(createdPlan.plan.strategy_id, createdStrategy.strategy.id);
+  assert.equal(store.planList(contextA, { strategyId: createdStrategy.strategy.id }).length, 1);
+  assert.equal(store.planList(contextB).length, 0);
+  assert.equal(store.planGet(contextA, { id: createdPlan.plan.id }).title, 'MVP plan');
+  assert.throws(() => store.planGet(contextB, { id: createdPlan.plan.id }), /not found/i);
+  assert.throws(() => store.planCreate(contextB, {
+    strategyId: createdStrategy.strategy.id, title: 'Cross project', goal: 'Must fail',
+  }), /another project/i);
+
+  const first = store.cycleStart(contextA, {
+    kind: 'implementation',
+    planId: createdPlan.plan.id,
+    hypothesis: 'Guardrails keep quality',
+    baseline: 'score=7;coverage=88',
+    guardrails: ['coverage>=80'],
+  });
+  assert.equal(first.cycle.project_id, contextA.projectId);
+  assert.equal(first.cycle.iteration, 1);
+  assert.equal(store.cycleGet(contextA, { id: first.cycle.id }).status, 'open');
+  assert.throws(() => store.cycleGet(contextB, { id: first.cycle.id }), /not found/i);
+  assert.equal(store.cycleList(contextB).length, 0);
+  assert.throws(() => store.cycleClose(contextB, {
+    id: first.cycle.id, evaluation: 'score=8;coverage=90', verdict: 'keep',
+  }), /not found/i);
+  assert.throws(() => store.cycleStart(contextB, {
+    planId: createdPlan.plan.id, hypothesis: 'Cross project cycle',
+  }), /another project/i);
+
+  const closed = store.cycleClose(contextA, {
+    id: first.cycle.id,
+    evaluation: 'score=8;coverage=90',
+    verdict: 'keep',
+    note: 'improved',
+  });
+  assert.equal(closed.cycle.status, 'closed');
+  assert.equal(closed.cycle.improvement, 3);
+  assert.equal(closed.cycle.guardrail_violation, 0);
+
+  for (const iteration of [2, 3]) {
+    const started = store.cycleStart(contextA, {
+      kind: 'implementation',
+      planId: createdPlan.plan.id,
+      hypothesis: `No-op ${iteration}`,
+      baseline: 'score=8;coverage=90',
+      guardrails: ['coverage>=80'],
+    });
+    assert.equal(started.cycle.iteration, iteration);
+    store.cycleClose(contextA, {
+      id: started.cycle.id,
+      evaluation: 'score=8;coverage=90',
+      verdict: 'iterate',
+      note: 'nothing new',
+    });
+  }
+  const status = store.cycleStatus(contextA, { planId: createdPlan.plan.id, patience: 2 });
+  assert.equal(status.recommended, 'stop');
+  assert.equal(status.no_improvement_streak, 2);
+  assert.equal(status.cycles.length, 3);
+  assert.equal(store.cycleStatus(contextB, { planId: createdPlan.plan.id }).cycles.length, 0);
+  assert.equal(store.cycleList(contextA, { planId: createdPlan.plan.id }).length, 3);
+  assert.equal(store.cycleList(contextB, { planId: createdPlan.plan.id }).length, 0);
+});
+
+test('open blocking decisions block task start and unblock until resolved', (t) => {
+  const { store, contextA, contextB } = fixture(t);
+  const decision = store.decisionCreate(contextA, {
+    key: 'storage',
+    title: 'Choose storage engine',
+    context: 'Before implementing the storage layer',
+    options: ['SQLite', 'Postgres'],
+    blocking: true,
+  });
+  assert.equal(decision.decision.status, 'open');
+  assert.equal(decision.decision.blocking, 1);
+  assert.equal(store.decisionList(contextA).length, 1);
+  assert.equal(store.decisionList(contextB).length, 0);
+
+  assert.throws(() => store.taskStart(contextA, {
+    description: 'Storage task', kind: 'docs',
+  }), /blocking decision m_\d+.*Choose storage engine/i);
+  const blockedTasks = store.taskList(contextA);
+  assert.equal(blockedTasks.length, 1);
+  assert.equal(blockedTasks[0].status, 'blocked');
+  assert.match(blockedTasks[0].id, /^ALP-1$/);
+
+  assert.throws(() => store.taskUnblock(contextA, {
+    taskId: blockedTasks[0].id, note: 'Try anyway',
+  }), /blocking decision/i);
+
+  const resolved = store.decisionResolve(contextA, {
+    id: `m_${decision.memory.id}`,
+    choice: 1,
+    rationale: 'Local-first and offline',
+  });
+  assert.equal(resolved.decision.status, 'resolved');
+  assert.equal(resolved.decision.chosen_option, 1);
+
+  const unblocked = store.taskUnblock(contextA, {
+    taskId: blockedTasks[0].id, note: 'Decision resolved',
+  });
+  assert.equal(unblocked.status, 'in_progress');
+  assert.equal(store.decisionList(contextA).length, 0);
+});
+
+test('reopened blocking decision blocks again and non-blocking decisions do not block', (t) => {
+  const { store, contextA } = fixture(t);
+  const nonBlocking = store.decisionCreate(contextA, {
+    key: 'naming', title: 'Naming preference', options: ['A', 'B'],
+  });
+  assert.equal(nonBlocking.decision.blocking, 0);
+  const started = store.taskStart(contextA, { description: 'Unblocked task', kind: 'docs' });
+  assert.equal(started.status, 'in_progress');
+
+  const blocking = store.decisionCreate(contextA, {
+    key: 'storage', title: 'Blocking storage choice', options: ['SQLite', 'Postgres'], blocking: true,
+  });
+  store.decisionResolve(contextA, {
+    id: `m_${blocking.memory.id}`, choice: 1, rationale: 'Chosen',
+  });
+  store.decisionReopen(contextA, { id: `m_${blocking.memory.id}`, note: 'Reconsider' });
+  assert.equal(store.decisionList(contextA).length, 2);
+  assert.throws(() => store.taskStart(contextA, {
+    description: 'Another task', kind: 'docs',
+  }), /blocking decision.*Blocking storage choice/i);
+});

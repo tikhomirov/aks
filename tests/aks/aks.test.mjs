@@ -615,6 +615,10 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
       'skills_get',
       'task_board',
       'skills_learn',
+      'strategy',
+      'plan',
+      'cycle',
+      'decision',
     ]);
     assert.match(responses[2].result.content[0].text, /Docker/);
 

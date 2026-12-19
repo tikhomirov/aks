@@ -132,7 +132,9 @@ aks drift resolve 1 --accept --role human --rule "All timestamps are UTC ISO" --
 
 - Зарегистрированный агент получает права по роли; `agent revoke` ставит явный deny на namespace, `agent grant` возвращает разрешение. Незарегистрированные агенты сохраняют совместимое поведение.
 - Решение — запись памяти `decision` со статусом `candidate|open|resolved|superseded`, вариантами и обоснованием выбора.
+- Открытое `blocking`-решение проекта (или глобальное) блокирует `aks task start`, `task unblock`, `task reopen` и перевод задачи в `in_progress`: задача создаётся/остаётся `blocked`, а ошибка называет id решения и команду `aks decision resolve`. После `resolve` задача разблокируется; повторное `reopen` снова блокирует.
 - Drift сообщает о расхождении кода и правила. Принять или отклонить drift и сформировать новое правило может только роль `human`; агент лишь создаёт запись в inbox.
+- API: `store.decisionCreate`, `store.decisionList`, `store.decisionResolve`, `store.decisionReopen` (строгий контекст проекта, `allowKeys`).
 
 ### Стратегия, план и циклы до идеального результата
 
@@ -144,9 +146,11 @@ aks cycle close 1 --evaluation "score=8;coverage=90" --verdict keep --note "impr
 aks cycle status --plan 1 --patience 2
 ```
 
-- Ключевые роли: `strategist` (CTO / Product Strategy) задаёт направление и ценность, `planner` (Product & Project Manager) превращает стратегию в план и задачи.
+- Ключевые роли: `strategist` (CTO / Product Strategy) задаёт направление и ценность, `planner` (Product & Project Manager) превращает стратегию в план и задачи. Внутренние навыки: `skills/internal/strategist/SKILL.md`, `planner/SKILL.md`.
 - Cycle хранит гипотезу, baseline, оценку, дельту метрик, guardrail-нарушения, вердикт и причину остановки.
-- `cycle status` рекомендует `stop`, когда улучшения исчерпаны (`patience` циклов без прироста), guardrail нарушен или последний вердикт `revert`/`stop`.
+- `cycle status` рекомендует `stop`, когда улучшения исчерпаны (`patience` циклов без прироста), guardrail нарушен или последний вердикт `revert`/`stop`. `cycle list|status` по умолчанию ограничены текущим проектом (`--all` снимает фильтр).
+- API: `store.strategyCreate|strategyList|strategyGet`, `store.planCreate|planList|planGet`, `store.cycleStart|cycleClose|cycleList|cycleGet|cycleStatus`; все операции строго привязаны к проекту из trusted context, чужие id не читаются и не изменяются.
+- MCP: инструменты `strategy`, `plan`, `cycle`, `decision` с action-режимами и проверкой проекта.
 
 ### Семантика (опционально) и метрики памяти
 
@@ -300,7 +304,7 @@ aks timers status
 
 ### MCP (optional)
 
-OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
+OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`, `strategy`, `plan`, `cycle`, `decision`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
 
 - `AKS_MCP_DISABLE=1` disables the MCP tool surface for the session (returns an empty `tools/list` and a clear error on calls). BB sets it for OpenCode provider threads because `bb-bridge` already exposes the richer `aks_*` tools.
 - `AKS_PROJECT_ID` sets the default project for MCP memory and history calls when the cwd is not a registered project.

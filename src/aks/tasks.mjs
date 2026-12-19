@@ -12,6 +12,7 @@ import {
   redFailureIsEnvironment,
   redReasonMatches,
 } from './evidence.mjs';
+import { blockingDecisionMessages, openBlockingDecisions } from './governance.mjs';
 import { hashText, now, withFileLock, writeFileAtomic } from './util.mjs';
 
 export const TASK_STATUSES = {
@@ -763,6 +764,8 @@ export function startTask(db, {
     let task = null;
     let created = false;
     let descriptionText = '';
+    const decisionBlockers = openBlockingDecisions(db, project.id);
+    const decisionMessages = blockingDecisionMessages(decisionBlockers);
     if (requestedTaskId) {
       task = findTask(db, project, requestedTaskId);
       if (taskRole !== null || taskAssignee !== null || taskKind !== null) {
@@ -792,7 +795,7 @@ export function startTask(db, {
         const number = allocateTaskNumber(db, project);
         const id = `${project.code}-${number}`;
         const timestamp = now();
-        if (!previewTdd && !previewDor) {
+        if (!previewTdd && !previewDor && !decisionMessages.length) {
           db.prepare(`INSERT INTO tasks(id, project_id, number, description, role, assignee, kind, status, tags, tdd_required, dor, created_at, updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
             id, project.id, number, descriptionText, taskRole, taskAssignee, taskKind, 'in_progress', JSON.stringify(inputTags), 0, '{}', timestamp, timestamp,
@@ -828,7 +831,7 @@ export function startTask(db, {
       db.prepare('UPDATE tasks SET tdd_required = ?, updated_at = ? WHERE id = ?').run(tddRequired ? 1 : 0, now(), task.id);
       task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     }
-    const messages = [];
+    const messages = [...decisionMessages];
 
     if (dorRequired) {
       const dor = taskDor(task);
@@ -958,6 +961,10 @@ export function setTaskStatus(db, { project, taskId, status, note = null, operat
     if (status === 'done' || status === 'not_done') {
       throw new Error(`Cannot set ${task.id} to ${status} via task status. Use aks task done for gated completion.`);
     }
+    if (status === 'in_progress') {
+      const blockers = blockingDecisionMessages(openBlockingDecisions(db, project.id));
+      if (blockers.length) throw new Error(`Cannot move ${task.id} to in_progress: ${blockers.join('; ')}`);
+    }
     return applyStatus(db, task, status, { note });
   });
 }
@@ -973,6 +980,8 @@ export function reopenTask(db, { project, taskId, note = null, operationId = nul
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (!isFinalStatus(current.status)) throw new Error(`Task ${current.id} is not closed: ${TASK_STATUSES[current.status]}`);
+    const blockers = blockingDecisionMessages(openBlockingDecisions(db, project.id));
+    if (blockers.length) throw new Error(`Cannot reopen ${current.id}: ${blockers.join('; ')}`);
     const timestamp = now();
     db.prepare('UPDATE tasks SET status = ?, score = NULL, score_breakdown = NULL, closed_at = NULL, evidence_epoch = evidence_epoch + 1, updated_at = ?, revision = revision + 1 WHERE id = ?')
       .run('in_progress', timestamp, current.id);
@@ -1372,6 +1381,8 @@ export function unblockTask(db, { project, taskId, note = null, operationId = nu
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (current.status !== 'blocked') throw new Error(`Task ${current.id} is not blocked: ${TASK_STATUSES[current.status]}`);
+    const blockers = blockingDecisionMessages(openBlockingDecisions(db, project.id));
+    if (blockers.length) throw new Error(`Cannot unblock task ${current.id}: ${blockers.join('; ')}`);
     if (Number(current.repair_attempts ?? 0) > 0 && !String(note ?? '').trim()) {
       throw new Error(`Unblocking task ${current.id} after failed repairs requires an explicit note`);
     }

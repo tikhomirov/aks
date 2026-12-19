@@ -4,9 +4,23 @@ import { loadConfig, openHistory, openMemory } from './db.mjs';
 import { historySearch } from './history.mjs';
 import { formatMemory, getMemory, recall, remember } from './memory.mjs';
 import { taskBoard } from './board.mjs';
+import { createDecision, listDecisions, reopenDecision, resolveDecision } from './governance.mjs';
 import { currentProject, projectById } from './project.mjs';
 import { paths } from './paths.mjs';
 import { learnSkill, listSkills, officialSkillsSearch, parseSkillFile } from './skills.mjs';
+import {
+  closeCycle,
+  createPlan,
+  createStrategy,
+  cycleStatus,
+  getCycle,
+  getPlan,
+  getStrategy,
+  listCycles,
+  listPlans,
+  listStrategies,
+  startCycle,
+} from './strategy.mjs';
 import { parseId } from './util.mjs';
 
 const MCP_DISABLED = process.env.AKS_MCP_DISABLE === '1' || process.env.AKS_MCP_DISABLE === 'true';
@@ -142,7 +156,111 @@ const TOOLS = [
       required: ['name', 'description', 'body'],
     },
   },
+  {
+    name: 'strategy',
+    description: 'Work with AKS strategies for the current project: create, list or get a strategy (vision, value, differentiation, goals, metrics, guardrails).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'list', 'get'] },
+        id: { type: 'number' },
+        title: { type: 'string' },
+        vision: { type: 'string' },
+        valueProposition: { type: 'string' },
+        differentiation: { type: 'string' },
+        goals: { type: 'array', items: { type: 'string' } },
+        metrics: { type: 'array', items: { type: 'string' } },
+        guardrails: { type: 'array', items: { type: 'string' } },
+        horizon: { type: 'string' },
+        owner: { type: 'string' },
+        status: { type: 'string' },
+        project: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'plan',
+    description: 'Work with AKS plans for the current project: create, list or get a plan linked to a strategy with scope, assumptions, risks and rollback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'list', 'get'] },
+        id: { type: 'number' },
+        strategyId: { type: 'number' },
+        title: { type: 'string' },
+        goal: { type: 'string' },
+        scope: { type: 'string' },
+        assumptions: { type: 'string' },
+        risks: { type: 'string' },
+        rollbackPlan: { type: 'string' },
+        status: { type: 'string' },
+        project: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'cycle',
+    description: 'Run AKS development cycles: start, close, list, get or check stop-rule status with hypothesis, baseline, evaluation, verdict, metrics delta and guardrail violations.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'close', 'list', 'get', 'status'] },
+        id: { type: 'number' },
+        kind: { type: 'string', enum: ['strategy', 'planning', 'implementation'] },
+        strategyId: { type: 'number' },
+        planId: { type: 'number' },
+        taskId: { type: 'string' },
+        hypothesis: { type: 'string' },
+        baseline: { type: 'string' },
+        guardrails: { type: 'array', items: { type: 'string' } },
+        parentCycleId: { type: 'number' },
+        evaluation: { type: 'string' },
+        verdict: { type: 'string', enum: ['keep', 'iterate', 'revert', 'stop'] },
+        note: { type: 'string' },
+        patience: { type: 'number' },
+        minDelta: { type: 'number' },
+        project: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'decision',
+    description: 'Work with AKS decisions: create a decision with options, list open/resolved decisions, resolve or reopen it. Blocking decisions block task start and unblock until resolved.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'list', 'resolve', 'reopen'] },
+        id: { type: 'string' },
+        scope: { type: 'string', enum: ['project', 'global'] },
+        key: { type: 'string' },
+        title: { type: 'string' },
+        context: { type: 'string' },
+        text: { type: 'string' },
+        options: { type: 'array', items: { type: 'string' } },
+        blocking: { type: 'boolean' },
+        status: { type: 'string' },
+        all: { type: 'boolean' },
+        choice: { type: 'number' },
+        rationale: { type: 'string' },
+        note: { type: 'string' },
+        project: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
 ];
+
+function mcpProject(db, args = {}) {
+  const projectRef = args.project ?? process.env.AKS_PROJECT_ID;
+  const project = projectRef
+    ? projectById(db, projectRef)
+    : currentProject(db, { cwd: process.cwd(), create: false, touch: false });
+  if (!project) throw new Error('No registered project detected');
+  return project;
+}
 
 function callTool(name, args = {}) {
   if (MCP_DISABLED) {
@@ -253,6 +371,179 @@ function callTool(name, args = {}) {
       });
       if (result.errors.length) return `Draft not created: ${result.errors.join('; ')}`;
       return `Global skill ${result.name}: draft ${result.existed ? 'updated' : 'created'} at ${result.path}. A person must review and promote it.`;
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'strategy') {
+    const action = String(args.action ?? 'list');
+    const db = action === 'list' || action === 'get' ? openMemory({ readOnly: true }) : openMemory();
+    try {
+      const project = mcpProject(db, args);
+      if (action === 'create') {
+        const result = createStrategy(db, {
+          project,
+          title: args.title,
+          vision: args.vision ?? null,
+          valueProposition: args.valueProposition ?? null,
+          differentiation: args.differentiation ?? null,
+          goals: args.goals ?? [],
+          metrics: args.metrics ?? [],
+          guardrails: args.guardrails ?? [],
+          horizon: args.horizon ?? null,
+          owner: args.owner ?? null,
+        });
+        return JSON.stringify(result.strategy, null, 2);
+      }
+      if (action === 'list') {
+        const rows = listStrategies(db, { projectId: project.id, status: args.status ?? null });
+        return rows.length ? JSON.stringify(rows, null, 2) : 'No strategies.';
+      }
+      if (action === 'get') {
+        const row = getStrategy(db, Number(args.id));
+        if (!row || row.project_id !== project.id) return 'Strategy not found.';
+        return JSON.stringify(row, null, 2);
+      }
+      throw new Error(`Unknown strategy action: ${action}`);
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'plan') {
+    const action = String(args.action ?? 'list');
+    const db = action === 'list' || action === 'get' ? openMemory({ readOnly: true }) : openMemory();
+    try {
+      const project = mcpProject(db, args);
+      if (action === 'create') {
+        const result = createPlan(db, {
+          project,
+          strategyId: args.strategyId ?? null,
+          title: args.title,
+          goal: args.goal,
+          scope: args.scope ?? null,
+          assumptions: args.assumptions ?? null,
+          risks: args.risks ?? null,
+          rollbackPlan: args.rollbackPlan ?? null,
+          status: args.status ?? 'ready',
+        });
+        return JSON.stringify(result.plan, null, 2);
+      }
+      if (action === 'list') {
+        const rows = listPlans(db, {
+          projectId: project.id,
+          status: args.status ?? null,
+          strategyId: args.strategyId ?? null,
+        });
+        return rows.length ? JSON.stringify(rows, null, 2) : 'No plans.';
+      }
+      if (action === 'get') {
+        const row = getPlan(db, Number(args.id));
+        if (!row || row.project_id !== project.id) return 'Plan not found.';
+        return JSON.stringify(row, null, 2);
+      }
+      throw new Error(`Unknown plan action: ${action}`);
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'cycle') {
+    const action = String(args.action ?? 'list');
+    const db = action === 'list' || action === 'get' || action === 'status'
+      ? openMemory({ readOnly: true })
+      : openMemory();
+    try {
+      const project = mcpProject(db, args);
+      if (action === 'start') {
+        const result = startCycle(db, {
+          project,
+          kind: args.kind ?? 'implementation',
+          strategyId: args.strategyId ?? null,
+          planId: args.planId ?? null,
+          taskId: args.taskId ?? null,
+          hypothesis: args.hypothesis,
+          baseline: args.baseline ?? null,
+          guardrails: args.guardrails ?? [],
+          parentCycleId: args.parentCycleId ?? null,
+        });
+        return JSON.stringify(result.cycle, null, 2);
+      }
+      if (action === 'close') {
+        const result = closeCycle(db, Number(args.id), {
+          evaluation: args.evaluation ?? null,
+          verdict: args.verdict ?? 'iterate',
+          note: args.note ?? null,
+        });
+        return JSON.stringify(result.cycle, null, 2);
+      }
+      if (action === 'list') {
+        const rows = listCycles(db, {
+          projectId: project.id,
+          kind: args.kind ?? null,
+          strategyId: args.strategyId ?? null,
+          planId: args.planId ?? null,
+          taskId: args.taskId ?? null,
+        });
+        return rows.length ? JSON.stringify(rows, null, 2) : 'No cycles.';
+      }
+      if (action === 'get') {
+        const row = getCycle(db, Number(args.id));
+        if (!row || row.project_id !== project.id) return 'Cycle not found.';
+        return JSON.stringify(row, null, 2);
+      }
+      if (action === 'status') {
+        return JSON.stringify(cycleStatus(db, {
+          projectId: project.id,
+          kind: args.kind ?? null,
+          strategyId: args.strategyId ?? null,
+          planId: args.planId ?? null,
+          taskId: args.taskId ?? null,
+          patience: args.patience ?? 2,
+          minDelta: args.minDelta ?? 0.01,
+        }), null, 2);
+      }
+      throw new Error(`Unknown cycle action: ${action}`);
+    } finally {
+      db.close();
+    }
+  }
+  if (name === 'decision') {
+    const action = String(args.action ?? 'list');
+    const db = action === 'list' ? openMemory({ readOnly: true }) : openMemory();
+    try {
+      const project = mcpProject(db, args);
+      if (action === 'create') {
+        const scope = args.scope ?? 'project';
+        const result = createDecision(db, {
+          project: scope === 'project' ? project : null,
+          scope,
+          key: args.key,
+          title: args.title,
+          context: args.context ?? null,
+          text: args.text ?? null,
+          options: args.options ?? [],
+          blocking: args.blocking === true,
+          agentId: args.agentId ?? null,
+          actor: 'mcp',
+        });
+        return JSON.stringify(result, null, 2);
+      }
+      if (action === 'list') {
+        const status = args.all === true ? null : (args.status ?? 'open');
+        return JSON.stringify(listDecisions(db, { status, projectId: project.id }), null, 2);
+      }
+      if (action === 'resolve' || action === 'reopen') {
+        const id = parseId(args.id);
+        if (!id) throw new Error('Decision ID is required (m_12)');
+        const row = db.prepare('SELECT project_id FROM decisions WHERE memory_id = ?').get(id);
+        if (!row || (row.project_id !== null && row.project_id !== project.id)) {
+          throw new Error(`Decision not found: m_${id}`);
+        }
+        const result = action === 'resolve'
+          ? resolveDecision(db, id, { choice: args.choice, rationale: args.rationale, actor: 'mcp' })
+          : reopenDecision(db, id, { actor: 'mcp', note: args.note ?? null });
+        return JSON.stringify(result.decision, null, 2);
+      }
+      throw new Error(`Unknown decision action: ${action}`);
     } finally {
       db.close();
     }

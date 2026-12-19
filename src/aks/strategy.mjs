@@ -119,8 +119,10 @@ export function createPlan(db, {
   const target = String(goal ?? '').trim();
   if (!name) throw new Error('Plan title is required (--title)');
   if (!target) throw new Error('Plan goal is required (--goal)');
-  if (strategyId !== null && strategyId !== undefined && !getStrategy(db, strategyId)) {
-    throw new Error(`Strategy not found: ${strategyId}`);
+  if (strategyId !== null && strategyId !== undefined) {
+    const strategy = getStrategy(db, strategyId);
+    if (!strategy) throw new Error(`Strategy not found: ${strategyId}`);
+    if (strategy.project_id !== project.id) throw new Error(`Strategy ${strategyId} belongs to another project`);
   }
   const allowed = ['draft', 'ready', 'in_progress', 'blocked', 'done', 'cancelled'];
   if (!allowed.includes(status)) throw new Error(`Unknown plan status: ${status}`);
@@ -141,6 +143,11 @@ export function listPlans(db, { projectId = null, status = null, strategyId = nu
   return db.prepare(`SELECT * FROM plans ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id DESC`).all(...args);
 }
 
+export function getPlan(db, id) {
+  const row = db.prepare('SELECT * FROM plans WHERE id = ?').get(Number(id));
+  return row ?? null;
+}
+
 export function startCycle(db, {
   project,
   kind = 'implementation',
@@ -156,6 +163,25 @@ export function startCycle(db, {
   if (!['strategy', 'planning', 'implementation'].includes(kind)) throw new Error(`Unknown cycle kind: ${kind}`);
   const text = String(hypothesis ?? '').trim();
   if (!text) throw new Error('Cycle hypothesis is required (--hypothesis)');
+  if (strategyId !== null && strategyId !== undefined) {
+    const strategy = getStrategy(db, strategyId);
+    if (!strategy) throw new Error(`Strategy not found: ${strategyId}`);
+    if (strategy.project_id !== project.id) throw new Error(`Strategy ${strategyId} belongs to another project`);
+  }
+  if (planId !== null && planId !== undefined) {
+    const plan = getPlan(db, planId);
+    if (!plan) throw new Error(`Plan not found: ${planId}`);
+    if (plan.project_id !== project.id) throw new Error(`Plan ${planId} belongs to another project`);
+  }
+  if (taskId !== null && taskId !== undefined) {
+    const task = db.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ?').get(String(taskId), project.id);
+    if (!task) throw new Error(`Task ${taskId} not found in this project`);
+  }
+  if (parentCycleId !== null && parentCycleId !== undefined) {
+    const parent = getCycle(db, parentCycleId);
+    if (!parent) throw new Error(`Parent cycle not found: ${parentCycleId}`);
+    if (parent.project_id !== project.id) throw new Error(`Parent cycle ${parentCycleId} belongs to another project`);
+  }
   const baselineObject = parseMetrics(baseline);
   const guardrailList = parseGuardrails(guardrails);
   const iterationRow = db.prepare(`
@@ -220,6 +246,7 @@ export function closeCycle(db, id, { evaluation = null, verdict = 'iterate', not
 }
 
 export function cycleStatus(db, {
+  projectId = null,
   kind = null,
   planId = null,
   strategyId = null,
@@ -229,6 +256,7 @@ export function cycleStatus(db, {
 } = {}) {
   const filters = [];
   const args = [];
+  if (projectId) { filters.push('project_id = ?'); args.push(projectId); }
   if (kind) { filters.push('kind = ?'); args.push(kind); }
   if (planId) { filters.push('plan_id = ?'); args.push(Number(planId)); }
   if (strategyId) { filters.push('strategy_id = ?'); args.push(Number(strategyId)); }
@@ -270,9 +298,10 @@ export function cycleStatus(db, {
   };
 }
 
-export function listCycles(db, { kind = null, planId = null, strategyId = null, taskId = null } = {}) {
+export function listCycles(db, { projectId = null, kind = null, planId = null, strategyId = null, taskId = null } = {}) {
   const filters = [];
   const args = [];
+  if (projectId) { filters.push('project_id = ?'); args.push(projectId); }
   if (kind) { filters.push('kind = ?'); args.push(kind); }
   if (planId) { filters.push('plan_id = ?'); args.push(Number(planId)); }
   if (strategyId) { filters.push('strategy_id = ?'); args.push(Number(strategyId)); }

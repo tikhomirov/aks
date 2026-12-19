@@ -14,7 +14,21 @@ import {
 import { remember, recall, getMemory, forgetMemory, formatMemory, listConflicts, claimMemory, releaseMemory } from './memory.mjs';
 import { handoff as createHandoff, taskBoard } from './board.mjs';
 import { buildGraph } from './graph.mjs';
+import { createDecision, listDecisions, reopenDecision, resolveDecision } from './governance.mjs';
 import { historySearch } from './history.mjs';
+import {
+  closeCycle,
+  createPlan,
+  createStrategy,
+  cycleStatus as computeCycleStatus,
+  getCycle,
+  getPlan,
+  getStrategy,
+  listCycles,
+  listPlans,
+  listStrategies,
+  startCycle,
+} from './strategy.mjs';
 import {
   projectSkillDraft,
   projectSkillGet,
@@ -52,6 +66,17 @@ export const API_VERSION = 1;
 function required(value, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > 512) throw new Error(`${label} is required (1..512 characters)`);
   return value;
+}
+
+function requiredPositiveInt(value, label) {
+  const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`${label} must be a positive integer`);
+  return parsed;
+}
+
+function optionalPositiveInt(value, label) {
+  if (value === undefined || value === null) return null;
+  return requiredPositiveInt(value, label);
 }
 
 function allowKeys(input, keys) {
@@ -406,6 +431,164 @@ export function createKnowledgeStore({ home } = {}) {
       allowKeys(input, []);
       const own = project(context);
       return syncProjectSkills(db, own, { p });
+    },
+    strategyCreate(context, input = {}) {
+      allowKeys(input, ['title', 'vision', 'valueProposition', 'differentiation', 'goals', 'metrics',
+        'guardrails', 'horizon', 'owner']);
+      const own = project(context);
+      return createStrategy(db, {
+        ...input,
+        project: own,
+        owner: input.owner ?? context.agentId ?? null,
+      });
+    },
+    strategyList(context, input = {}) {
+      allowKeys(input, ['status']);
+      const own = project(context);
+      return listStrategies(db, { projectId: own.id, status: input.status ?? null });
+    },
+    strategyGet(context, input = {}) {
+      allowKeys(input, ['id']);
+      const own = project(context);
+      const row = getStrategy(db, requiredPositiveInt(input.id, 'Strategy ID'));
+      if (!row || row.project_id !== own.id) throw new Error(`Strategy not found: ${input.id}`);
+      return row;
+    },
+    planCreate(context, input = {}) {
+      allowKeys(input, ['strategyId', 'title', 'goal', 'scope', 'assumptions', 'risks', 'rollbackPlan', 'status']);
+      const own = project(context);
+      return createPlan(db, {
+        ...input,
+        project: own,
+        strategyId: optionalPositiveInt(input.strategyId, 'Strategy ID'),
+      });
+    },
+    planList(context, input = {}) {
+      allowKeys(input, ['status', 'strategyId']);
+      const own = project(context);
+      return listPlans(db, {
+        projectId: own.id,
+        status: input.status ?? null,
+        strategyId: optionalPositiveInt(input.strategyId, 'Strategy ID'),
+      });
+    },
+    planGet(context, input = {}) {
+      allowKeys(input, ['id']);
+      const own = project(context);
+      const row = getPlan(db, requiredPositiveInt(input.id, 'Plan ID'));
+      if (!row || row.project_id !== own.id) throw new Error(`Plan not found: ${input.id}`);
+      return row;
+    },
+    cycleStart(context, input = {}) {
+      allowKeys(input, ['kind', 'strategyId', 'planId', 'taskId', 'hypothesis', 'baseline', 'guardrails',
+        'parentCycleId']);
+      const own = project(context);
+      return startCycle(db, {
+        ...input,
+        project: own,
+        strategyId: optionalPositiveInt(input.strategyId, 'Strategy ID'),
+        planId: optionalPositiveInt(input.planId, 'Plan ID'),
+        taskId: input.taskId ?? context.taskId ?? null,
+        parentCycleId: optionalPositiveInt(input.parentCycleId, 'Parent cycle ID'),
+      });
+    },
+    cycleClose(context, input = {}) {
+      allowKeys(input, ['id', 'evaluation', 'verdict', 'note']);
+      const own = project(context);
+      const id = requiredPositiveInt(input.id, 'Cycle ID');
+      const cycle = getCycle(db, id);
+      if (!cycle || cycle.project_id !== own.id) throw new Error(`Cycle not found: ${id}`);
+      return closeCycle(db, id, {
+        evaluation: input.evaluation ?? null,
+        verdict: input.verdict ?? 'iterate',
+        note: input.note ?? null,
+      });
+    },
+    cycleList(context, input = {}) {
+      allowKeys(input, ['kind', 'strategyId', 'planId', 'taskId']);
+      const own = project(context);
+      return listCycles(db, {
+        projectId: own.id,
+        kind: input.kind ?? null,
+        strategyId: optionalPositiveInt(input.strategyId, 'Strategy ID'),
+        planId: optionalPositiveInt(input.planId, 'Plan ID'),
+        taskId: input.taskId ?? null,
+      });
+    },
+    cycleGet(context, input = {}) {
+      allowKeys(input, ['id']);
+      const own = project(context);
+      const id = requiredPositiveInt(input.id, 'Cycle ID');
+      const cycle = getCycle(db, id);
+      if (!cycle || cycle.project_id !== own.id) throw new Error(`Cycle not found: ${id}`);
+      return cycle;
+    },
+    cycleStatus(context, input = {}) {
+      allowKeys(input, ['kind', 'strategyId', 'planId', 'taskId', 'patience', 'minDelta']);
+      const own = project(context);
+      return computeCycleStatus(db, {
+        projectId: own.id,
+        kind: input.kind ?? null,
+        strategyId: optionalPositiveInt(input.strategyId, 'Strategy ID'),
+        planId: optionalPositiveInt(input.planId, 'Plan ID'),
+        taskId: input.taskId ?? null,
+        patience: input.patience ?? 2,
+        minDelta: input.minDelta ?? 0.01,
+      });
+    },
+    decisionCreate(context, input = {}) {
+      allowKeys(input, ['scope', 'key', 'title', 'context', 'text', 'options', 'blocking']);
+      const scope = input.scope ?? 'project';
+      if (scope !== 'project' && scope !== 'global') throw new Error('Decision scope must be project or global');
+      const own = scope === 'project' ? project(context) : null;
+      const blocking = optionalBoolean(input.blocking, 'blocking') === true;
+      return createDecision(db, {
+        project: own,
+        scope,
+        key: input.key,
+        title: input.title,
+        context: input.context ?? null,
+        text: input.text ?? null,
+        options: input.options ?? [],
+        blocking,
+        agentId: context.agentId ?? null,
+        actor: context.agentId ?? context.source ?? 'api',
+      });
+    },
+    decisionList(context, input = {}) {
+      allowKeys(input, ['status', 'all']);
+      const own = project(context);
+      const status = input.all === true ? null : (input.status ?? 'open');
+      return listDecisions(db, { status, projectId: own.id });
+    },
+    decisionResolve(context, input = {}) {
+      allowKeys(input, ['id', 'choice', 'rationale']);
+      const own = project(context);
+      const id = parseId(input.id);
+      if (!id) throw new Error('Decision ID is required (m_12)');
+      const row = db.prepare('SELECT project_id FROM decisions WHERE memory_id = ?').get(id);
+      if (!row || (row.project_id !== null && row.project_id !== own.id)) {
+        throw new Error(`Decision not found: m_${id}`);
+      }
+      return resolveDecision(db, id, {
+        choice: input.choice,
+        rationale: input.rationale,
+        actor: context.agentId ?? context.source ?? 'api',
+      });
+    },
+    decisionReopen(context, input = {}) {
+      allowKeys(input, ['id', 'note']);
+      const own = project(context);
+      const id = parseId(input.id);
+      if (!id) throw new Error('Decision ID is required (m_12)');
+      const row = db.prepare('SELECT project_id FROM decisions WHERE memory_id = ?').get(id);
+      if (!row || (row.project_id !== null && row.project_id !== own.id)) {
+        throw new Error(`Decision not found: m_${id}`);
+      }
+      return reopenDecision(db, id, {
+        actor: context.agentId ?? context.source ?? 'api',
+        note: input.note ?? null,
+      });
     },
     tddStatus(context, input = {}) {
       allowKeys(input, ['taskId']);

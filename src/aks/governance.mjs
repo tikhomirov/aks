@@ -79,6 +79,23 @@ export function createDecision(db, {
   });
 }
 
+export function openBlockingDecisions(db, projectId) {
+  if (!projectId) return [];
+  return db.prepare(`
+    SELECT d.memory_id, d.project_id, d.status, d.blocking, d.context, m.title, m.body, m.revision
+    FROM decisions d JOIN memories m ON m.id = d.memory_id
+    WHERE d.status = 'open' AND d.blocking = 1 AND (d.project_id = ? OR d.project_id IS NULL)
+    ORDER BY d.memory_id
+  `).all(projectId);
+}
+
+export function blockingDecisionMessages(decisions = []) {
+  return decisions.map((decision) => (
+    `Blocked by open blocking decision m_${decision.memory_id}: ${decision.title}. `
+    + `Resolve it with: aks decision resolve m_${decision.memory_id} --choice N --rationale "<reason>"`
+  ));
+}
+
 export function listDecisions(db, { status = null, projectId = null } = {}) {
   const filters = [];
   const args = [];

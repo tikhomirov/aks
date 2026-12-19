@@ -736,6 +736,7 @@ export async function run(argv = process.argv.slice(2)) {
       }
       if (action === 'list') {
         const rows = listCycles(memoryDb, {
+          projectId: flags.all === true ? null : project.id,
           kind: flags.kind ?? null,
           planId: flags.plan !== undefined ? Number(flags.plan) : null,
           strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
@@ -746,6 +747,7 @@ export async function run(argv = process.argv.slice(2)) {
       }
       if (action === 'status') {
         const result = cycleStatus(memoryDb, {
+          projectId: flags.all === true ? null : project.id,
           kind: flags.kind ?? null,
           planId: flags.plan !== undefined ? Number(flags.plan) : null,
           strategyId: flags.strategy !== undefined ? Number(flags.strategy) : null,
