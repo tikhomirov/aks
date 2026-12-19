@@ -20,6 +20,10 @@ test('access matrix and decision options work on a fresh database', (t) => {
     assert.equal(canMemory(db, { agentId: 'impl', scope: 'project', channel: 'shared', action: 'write' }), false);
     setAgentPermission(db, 'impl', { namespace: 'project', read: true, write: true });
     assert.equal(canMemory(db, { agentId: 'impl', scope: 'project', channel: 'shared', action: 'write' }), true);
+    registerAgent(db, { id: 'review', role: 'verifier', name: 'Verifier' });
+    assert.equal(canMemory(db, { agentId: 'review', scope: 'project', channel: 'shared', action: 'read' }), true);
+    assert.equal(canMemory(db, { agentId: 'review', scope: 'project', channel: 'shared', action: 'write' }), false);
+    assert.equal(canMemory(db, { agentId: 'review', scope: 'task', channel: 'shared', action: 'write' }), false);
     assert.throws(() => remember(db, {
       scope: 'global', key: 'x', text: 'Blocked', agentId: 'impl',
     }), /access denied/i);

@@ -917,3 +917,25 @@ test('BB agent definition is detected when ~/.bb exists', () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('project init refusal over existing docs leaves no project record', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const existingDocs = path.join(s.root, 'existing-docs');
+    fs.mkdirSync(existingDocs, { recursive: true });
+    fs.writeFileSync(path.join(existingDocs, 'package.json'), '{"name":"existing-docs"}');
+    fs.writeFileSync(path.join(existingDocs, 'README.md'), '# Existing docs\n');
+    const refused = s.run(['project', 'init', '--code', 'DOC'], { cwd: existingDocs });
+    assert.notEqual(refused.status, 0);
+    assert.match(`${refused.stdout}\n${refused.stderr}`, /Existing project docs found/i);
+    const db = new DatabaseSync(path.join(s.aksHome, 'data', 'aks.db'));
+    try {
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM projects').get().count, 0);
+    } finally {
+      db.close();
+    }
+  } finally {
+    s.cleanup();
+  }
+});

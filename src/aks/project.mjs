@@ -912,15 +912,11 @@ export function projectInit(db, {
   const owner = db.prepare('SELECT * FROM projects WHERE code = ? AND id <> ?').get(finalCode, project.id);
   if (owner) throw new Error(`Code ${finalCode} is already taken by project ${owner.name} (${owner.id}).`);
 
-  if (!dryRun) project = registerProject(db, { ...project, code: finalCode });
-  else project = { ...project, code: finalCode };
-
   const report = [];
-  if (!existing) report.push({ file: 'project', action: dryRun ? 'would-register' : 'registered', note: project.id });
-  if (upgrade) report.push(...upgradeProjectFiles(root, paths(), { dryRun }));
 
   // Existing docs migration offer. Only for a project being registered for the first time;
-  // re-init of an already-AKS project keeps its docs. Decision is made in cli.mjs.
+  // re-init of an already-AKS project keeps its docs. Validate the choice before any
+  // database or filesystem mutation so a refusal leaves no project record behind.
   const docs = !existing ? detectExistingDocs(root) : [];
   if (docs.length && migrateDocs === 'ask' && !process.stdout.isTTY) {
     throw new Error('Existing project docs found. Choose: --migrate-docs full|partial|none');
@@ -929,7 +925,7 @@ export function projectInit(db, {
     return {
       ok: true,
       dryRun,
-      project,
+      project: { ...project, code: finalCode },
       code: finalCode,
       registered: false,
       migrateDocsRequired: true,
@@ -939,6 +935,15 @@ export function projectInit(db, {
       report,
     };
   }
+  if (docs.length && !['full', 'partial', 'none'].includes(migrateDocs)) {
+    throw new Error('Invalid --migrate-docs value. Choose: full|partial|none');
+  }
+
+  if (!dryRun) project = registerProject(db, { ...project, code: finalCode });
+  else project = { ...project, code: finalCode };
+
+  if (!existing) report.push({ file: 'project', action: dryRun ? 'would-register' : 'registered', note: project.id });
+  if (upgrade) report.push(...upgradeProjectFiles(root, paths(), { dryRun }));
   if (docs.length) {
     if (migrateDocs === 'full') {
       report.push({ file: 'docs', action: 'migrate-full', note: docs.join(', ') });

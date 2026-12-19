@@ -7,7 +7,7 @@ const WRITE_SCOPES = {
   orchestrator: ['project', 'task', 'agent'],
   'test-writer': ['project', 'task', 'agent'],
   implementer: ['project', 'task', 'agent'],
-  verifier: ['project', 'task', 'agent'],
+  verifier: [],
   worker: ['project', 'task', 'agent'],
 };
 
