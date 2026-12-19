@@ -56,7 +56,7 @@ test('init --dry-run does not create files, real init is idempotent and configur
     assert.ok(opencode.mcp.servers.aks, 'AKS MCP must be registered');
     assert.ok(opencode.mcp.servers['claude-mem'], '--no-import must not disable claude-mem');
     assert.equal(first.diagnostics.ok, true);
-    assert.equal(first.timers.files.length, 12);
+    assert.equal(first.timers.files.length, 14);
 
     const agentsBefore = fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8');
     const timerFile = path.join(s.aksHome, 'systemd/aks-capture.service');
@@ -65,7 +65,7 @@ test('init --dry-run does not create files, real init is idempotent and configur
     assert.equal(second.ok, true);
     assert.equal(fs.readFileSync(path.join(s.home, '.config/opencode/AGENTS.md'), 'utf8'), agentsBefore);
     assert.equal(fs.statSync(timerFile).mtimeMs, timerBefore);
-    assert.equal(second.timers.files.filter((f) => f.action === 'kept').length, 12);
+    assert.equal(second.timers.files.filter((f) => f.action === 'kept').length, 14);
   } finally {
     s.cleanup();
   }

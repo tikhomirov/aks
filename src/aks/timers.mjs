@@ -7,6 +7,8 @@ import { paths } from './paths.mjs';
 
 const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../bin/aks');
 
+export const TRACKER_SYNC_INTERVAL_MINUTES = 15;
+
 export const JOBS = [
   { name: 'aks-capture', command: 'ingest --all', calendar: '*-*-* *:05,20,35,50:00', cron: '5,20,35,50 * * * *', description: 'AKS: pick up new agent sessions' },
   { name: 'aks-reflect', command: 'reflect', calendar: '*-*-* 03:10:00', cron: '10 3 * * *', description: 'AKS: extract memory candidates' },
@@ -14,6 +16,13 @@ export const JOBS = [
   { name: 'aks-curator', command: 'skills curate', calendar: 'Sun *-*-* 05:10:00', cron: '10 5 * * 0', description: 'AKS: skills curator' },
   { name: 'aks-backup', command: 'backup', calendar: '*-*-* 02:20:00', cron: '20 2 * * *', description: 'AKS: database backup' },
   { name: 'aks-doctor', command: 'doctor --quiet', calendar: 'Mon *-*-* 06:10:00', cron: '10 6 * * 1', description: 'AKS: state check' },
+  {
+    name: 'aks-tracker-sync',
+    command: 'tracker sync --limit 20 --budget-ms 5000 --quiet',
+    calendar: `*-*-* *:00/${TRACKER_SYNC_INTERVAL_MINUTES}:00`,
+    cron: `*/${TRACKER_SYNC_INTERVAL_MINUTES} * * * *`,
+    description: 'AKS: push pending tracker operations',
+  },
 ];
 
 export function timersDir(p = paths()) {

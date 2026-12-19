@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import { backupDatabases, restoreBackupSet } from './backup.mjs';
 import { doctor } from './doctor.mjs';
-import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory } from './db.mjs';
+import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './eval.mjs';
 import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './history.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
@@ -85,9 +85,10 @@ import {
 import { listSkillSources, syncSkills } from './sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './timers.mjs';
 import { agentDefinitions, unapplyAgent } from './agents.mjs';
-import { parseArgs, parseId, slugify, truncate } from './util.mjs';
+import { parseArgs, parseId, redact, slugify, truncate } from './util.mjs';
 import { addTrackerAccount, bindTrackerProject, getTrackerAccount, listTrackerAccounts, publicTrackerAccount, removeTrackerAccount, trackerStatus } from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
+import { syncProject } from './integrations/sync.mjs';
 
 const VERSION = '1.2.0';
 
@@ -136,6 +137,7 @@ Main:
   aks tracker list [--json] | remove <id> [--yes] | test <id>
   aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--json]
   aks tracker status [--project CODE] [--json]
+  aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -1965,7 +1967,45 @@ export async function run(argv = process.argv.slice(2)) {
         output(result, { json, text: lines.join('\n') });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, status`);
+      if (action === 'sync') {
+        const project = flags.project ? projectById(memoryDb, flags.project) : null;
+        if (flags.project && !project) throw new Error(`Project not found: ${flags.project}`);
+        if (flags.limit === true) throw new Error('Need --limit <N>');
+        const limit = flags.limit === undefined ? 50 : Number(flags.limit);
+        if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer');
+        let budgetMs;
+        if (flags['budget-ms'] !== undefined) {
+          if (flags['budget-ms'] === true) throw new Error('Need --budget-ms <MS>');
+          budgetMs = Number(flags['budget-ms']);
+          if (!Number.isFinite(budgetMs) || budgetMs <= 0) throw new Error('--budget-ms must be a positive number');
+        }
+        const offline = flags.offline === true || process.env.AKS_OFFLINE === '1' || process.env.AKS_OFFLINE === 'true';
+        const dryRun = flags['dry-run'] === true;
+        const wait = flags.wait === true;
+        let result;
+        try {
+          result = await syncProject(memoryDb, {
+            project,
+            limit,
+            offline,
+            dryRun,
+            wait,
+            budgetMs,
+            deps: { p },
+          });
+        } catch (error) {
+          if (!dryRun) {
+            try { recordJob(memoryDb, 'aks-tracker-sync', 'error', null, redact(error?.message ?? String(error))); } catch { /* ignore */ }
+          }
+          throw error;
+        }
+        if (!dryRun) {
+          try { recordJob(memoryDb, 'aks-tracker-sync', 'ok', result); } catch { /* ignore */ }
+        }
+        if (json || !flags.quiet) output(result, { json, text: result.human });
+        return 0;
+      }
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, sync, status`);
     } finally {
       memoryDb.close();
     }
