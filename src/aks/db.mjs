@@ -70,6 +70,7 @@ const TASKS_COLUMNS_SQL = `
   coverage_percent REAL,
   mutation_score REAL,
   revision INTEGER NOT NULL DEFAULT 1,
+  evidence_epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
@@ -85,7 +86,7 @@ function migrateTasksStatus(db) {
   const columns = [
     'id', 'project_id', 'number', 'description', 'role', 'assignee', 'kind', 'status', 'score', 'quality_level', 'score_breakdown',
     'report_path', 'tags', 'tdd_required', 'dor', 'repair_attempts', 'coverage_percent', 'mutation_score', 'revision',
-    'created_at', 'updated_at', 'closed_at',
+    'evidence_epoch', 'created_at', 'updated_at', 'closed_at',
   ];
   const expressions = {
     role: select('role', 'NULL'),
@@ -98,6 +99,7 @@ function migrateTasksStatus(db) {
     coverage_percent: select('coverage_percent', 'NULL'),
     mutation_score: select('mutation_score', 'NULL'),
     revision: select('revision', '1'),
+    evidence_epoch: select('evidence_epoch', '0'),
   };
   db.exec('PRAGMA foreign_keys = OFF');
   try {
@@ -141,6 +143,14 @@ function migrate(db) {
     ['tasks', 'coverage_percent', 'REAL'],
     ['tasks', 'mutation_score', 'REAL'],
     ['tasks', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
+    ['tasks', 'evidence_epoch', 'INTEGER NOT NULL DEFAULT 0'],
+    ['task_verifications', 'artifact_id', 'TEXT'],
+    ['task_verifications', 'epoch', 'INTEGER NOT NULL DEFAULT 0'],
+    ['agent_permissions', 'can_create', 'INTEGER NOT NULL DEFAULT -1'],
+    ['agent_permissions', 'can_draft', 'INTEGER NOT NULL DEFAULT -1'],
+    ['agent_permissions', 'can_promote', 'INTEGER NOT NULL DEFAULT -1'],
+    ['agent_permissions', 'can_replace', 'INTEGER NOT NULL DEFAULT -1'],
+    ['agent_permissions', 'can_forget', 'INTEGER NOT NULL DEFAULT -1'],
     ['task_tests', 'type', "TEXT NOT NULL DEFAULT 'unit'"],
   ];
   for (const [table, column, definition] of columns) {

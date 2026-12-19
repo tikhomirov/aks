@@ -174,6 +174,28 @@ export function listSkills(db) {
   return db.prepare('SELECT * FROM skills ORDER BY status, name').all();
 }
 
+export function skillsJournalPath(p) {
+  return path.join(p.dataDir, 'skills.journal.json');
+}
+
+export function readSkillsJournal(p) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(skillsJournalPath(p), 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeSkillsJournal(p, entries) {
+  const file = skillsJournalPath(p);
+  if (!entries.length) {
+    fs.rmSync(file, { force: true });
+    return;
+  }
+  writeFileAtomic(file, `${JSON.stringify(entries, null, 2)}\n`);
+}
+
 export function registerExternalSkill(db, p, input = {}) {
   const name = slugify(input.name);
   const file = input.path;
@@ -189,7 +211,7 @@ export function registerExternalSkill(db, p, input = {}) {
     name,
     file,
     input.origin ?? 'external',
-    input.status ?? 'active',
+    input.status ?? 'draft',
     input.scope ?? 'global',
     parsed.meta.description ?? '',
     hash,
@@ -212,16 +234,101 @@ export function moveSkill(db, p, name, toStatus, { dryRun = false } = {}) {
   const fromDir = path.dirname(row.path);
   const toDir = skillDirFor(p, toStatus, name);
   const toFile = path.join(toDir, 'SKILL.md');
+  const sourceFile = path.join(fromDir, 'SKILL.md');
+  if (toStatus === 'active' && !fs.existsSync(sourceFile)) {
+    return { error: `skill file not found: ${sourceFile}` };
+  }
+  if (toStatus === 'active') {
+    const parsed = parseSkillFile(sourceFile);
+    if (!parsed) return { error: `skill file is invalid: ${sourceFile}` };
+    const errors = validateSkillContent({
+      name: parsed.meta?.name ?? name,
+      description: parsed.meta?.description ?? '',
+      body: parsed.body,
+    });
+    if (errors.length) return { error: `skill file is invalid: ${errors.join('; ')}` };
+  }
   if (!dryRun) {
     if (fs.existsSync(toDir) && fromDir !== toDir) return { error: `destination already exists: ${toDir}` };
-    if (fs.existsSync(fromDir) && fromDir !== toDir) {
+    const moved = fs.existsSync(fromDir) && fromDir !== toDir;
+    if (moved) {
       fs.mkdirSync(path.dirname(toDir), { recursive: true, mode: 0o700 });
       fs.renameSync(fromDir, toDir);
     }
-    db.prepare('UPDATE skills SET status = ?, path = ?, updated_at = ? WHERE id = ?').run(toStatus, toFile, Date.now(), row.id);
-    db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, `status:${toStatus}`, 'cli', Date.now());
+    try {
+      if (!fs.existsSync(toFile)) throw new Error(`skill file missing after move: ${toFile}`);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE skills SET status = ?, path = ?, updated_at = ? WHERE id = ?').run(toStatus, toFile, Date.now(), row.id);
+        db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, `status:${toStatus}`, 'cli', Date.now());
+        db.exec('COMMIT');
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw error;
+      }
+    } catch (error) {
+      if (moved) {
+        try {
+          if (fs.existsSync(toDir)) fs.rmSync(toDir, { recursive: true, force: true });
+          fs.renameSync(fromDir, toDir);
+        } catch { /* best effort compensation */ }
+      }
+      return { error: error.message };
+    }
   }
   return { skill: { ...row, status: toStatus, path: toFile }, from: fromDir, to: toDir };
+}
+
+export function repairSkills(db, p, { dryRun = false } = {}) {
+  const report = { dryRun, journal: [], statusChanges: [], issues: [] };
+  const journal = readSkillsJournal(p);
+  const remaining = [];
+  for (const entry of journal) {
+    if (!entry || !entry.name || !entry.target) continue;
+    const targetFile = path.join(entry.target, 'SKILL.md');
+    const backupDir = entry.backup && fs.existsSync(entry.backup) ? entry.backup : null;
+    const targetValid = fs.existsSync(targetFile) && Boolean(parseSkillFile(targetFile));
+    if (!targetValid && backupDir) {
+      if (!dryRun) {
+        fs.rmSync(entry.target, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(entry.target), { recursive: true, mode: 0o700 });
+        fs.cpSync(backupDir, entry.target, { recursive: true });
+      }
+      report.journal.push({ name: entry.name, action: dryRun ? 'would-restore-backup' : 'restored-backup', target: entry.target });
+      continue;
+    }
+    if (targetValid) {
+      report.journal.push({ name: entry.name, action: dryRun ? 'would-finish-journal' : 'finished-journal', target: entry.target });
+      continue;
+    }
+    report.journal.push({ name: entry.name, action: dryRun ? 'would-drop-journal' : 'dropped-journal', target: entry.target });
+    if (entry.stage) fs.rmSync(entry.stage, { recursive: true, force: true });
+  }
+  if (!dryRun && journal.length) writeSkillsJournal(p, remaining);
+
+  const rows = db.prepare("SELECT * FROM skills WHERE status = 'active'").all();
+  for (const row of rows) {
+    const parsed = row.path && fs.existsSync(row.path) ? parseSkillFile(row.path) : null;
+    let problem = null;
+    if (!row.path || !fs.existsSync(row.path)) problem = 'missing-file';
+    else if (!parsed) problem = 'invalid-file';
+    else {
+      const errors = validateSkillContent({
+        name: parsed.meta?.name ?? row.name,
+        description: parsed.meta?.description ?? row.description ?? '',
+        body: parsed.body,
+      });
+      if (errors.length) problem = `invalid-content: ${errors.join('; ')}`;
+    }
+    if (!problem) continue;
+    report.issues.push({ name: row.name, problem, path: row.path });
+    if (!dryRun) {
+      db.prepare("UPDATE skills SET status = 'inactive', updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+      db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, 'repair:inactive', problem, Date.now());
+    }
+    report.statusChanges.push({ name: row.name, from: 'active', to: 'inactive', reason: problem });
+  }
+  return { ...report, ok: report.issues.length === 0 };
 }
 
 function walkSkillFiles(root) {
