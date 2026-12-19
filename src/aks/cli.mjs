@@ -34,6 +34,7 @@ import {
   pruneLegacyProjects,
   pruneNoiseProjects,
   rebindIntegrationProject,
+  unarchiveProject,
   upgradeQualityFile,
 } from './project.mjs';
 import {
@@ -127,6 +128,7 @@ Main:
   aks project rebind --server <id> --external <id> --to <id|code|path> [--from <id>] [--dry-run]
   aks project list|info|status|current [--json]
   aks project numbering [--project ID] [--json] | numbering set --start N [--project ID]
+  aks project unarchive <id|code>
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -1440,6 +1442,13 @@ export async function run(argv = process.argv.slice(2)) {
         } finally {
           historyDb.close();
         }
+      }
+      if (action === 'unarchive') {
+        const target = flags.project ?? positional[2];
+        if (!target) throw new Error('Need a project: aks project unarchive <id|code>');
+        const result = unarchiveProject(memoryDb, target);
+        output(result, { json, text: `Unarchived ${result.code ?? result.id} (${result.name})` });
+        return 0;
       }
       if (action === 'numbering') {
         const isSet = positional[2] === 'set';

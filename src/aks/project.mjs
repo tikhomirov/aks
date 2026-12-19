@@ -390,6 +390,60 @@ function recordIntegrationEvent(db, {
   );
 }
 
+const PROJECT_SCOPED_TABLES = ['strategies', 'plans', 'cycles', 'decisions', 'drift_reports', 'memory_conflicts'];
+
+function tableExists(db, table) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+}
+
+function sequencePlan(db, sourceId, targetId) {
+  if (!tableExists(db, 'project_sequences')) return null;
+  const source = db.prepare('SELECT * FROM project_sequences WHERE project_id = ?').get(sourceId);
+  const target = db.prepare('SELECT * FROM project_sequences WHERE project_id = ?').get(targetId);
+  const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS n FROM tasks WHERE project_id IN (?, ?)').get(sourceId, targetId).n);
+  return {
+    next_number: Math.max(Number(source?.next_number ?? 1), Number(target?.next_number ?? 1), max + 1),
+    last_issued: Math.max(Number(source?.last_issued ?? 0), Number(target?.last_issued ?? 0), max) || null,
+    source_next: source?.next_number ?? null,
+    target_next: target?.next_number ?? null,
+    max_task_number: max,
+  };
+}
+
+function applySequenceMerge(db, sourceId, targetId, plan) {
+  if (!plan) return;
+  db.prepare(`
+    INSERT INTO project_sequences(project_id, next_number, last_issued, updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      next_number = excluded.next_number, last_issued = excluded.last_issued, updated_at = excluded.updated_at
+  `).run(targetId, plan.next_number, plan.last_issued, now());
+  db.prepare('DELETE FROM project_sequences WHERE project_id = ?').run(sourceId);
+}
+
+function projectScopedCounts(db, projectId) {
+  const counts = {};
+  for (const table of PROJECT_SCOPED_TABLES) {
+    if (tableExists(db, table)) counts[table] = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ?`).get(projectId).n);
+  }
+  if (tableExists(db, 'project_skills')) counts.project_skills = Number(db.prepare('SELECT COUNT(*) AS n FROM project_skills WHERE project_id = ?').get(projectId).n);
+  return counts;
+}
+
+function moveProjectScoped(db, sourceId, targetId) {
+  for (const table of PROJECT_SCOPED_TABLES) {
+    if (tableExists(db, table)) db.prepare(`UPDATE ${table} SET project_id = ? WHERE project_id = ?`).run(targetId, sourceId);
+  }
+  if (tableExists(db, 'project_skills')) db.prepare('UPDATE project_skills SET project_id = ? WHERE project_id = ?').run(targetId, sourceId);
+}
+
+export function unarchiveProject(db, ref) {
+  const project = projectById(db, ref);
+  if (!project) throw new Error(`Unknown AKS project: ${ref}`);
+  if (hasArchivedColumn(db)) db.prepare('UPDATE projects SET archived_at = NULL WHERE id = ?').run(project.id);
+  return { ...project, archived_at: null, archived: false };
+}
+
 export function rebindIntegrationProject(db, {
   serverId,
   externalProjectId,
@@ -456,15 +510,32 @@ export function rebindIntegrationProject(db, {
       throw new Error(`Cannot rebind ${serverId}/${externalProjectId} from ${source.id} to ${target.id}: ${summary}`);
     }
     const memoryCount = Number(db.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_id = ?').get(source.id).count);
+    const scoped = projectScopedCounts(db, source.id);
+    const sequence = sequencePlan(db, source.id, target.id);
+    const skillConflicts = tableExists(db, 'project_skills')
+      ? db.prepare(`
+          SELECT s.name FROM project_skills s
+          WHERE s.project_id = ? AND EXISTS (SELECT 1 FROM project_skills t WHERE t.project_id = ? AND t.name = s.name)
+        `).all(source.id, target.id)
+      : [];
+    for (const row of skillConflicts) conflicts.push({ type: 'project_skill', name: row.name });
+    if (conflicts.length && !dryRun) {
+      const summary = conflicts.map((item) => `${item.taskId ?? item.name} conflicts on ${item.type}`).join('; ');
+      throw new Error(`Cannot rebind ${serverId}/${externalProjectId} from ${source.id} to ${target.id}: ${summary}`);
+    }
     const plan = {
       ...base,
       counts: { memories: memoryCount, tasks: taskRows.length },
+      scoped,
+      sequence,
       conflicts,
     };
     if (dryRun || conflicts.length) return plan;
 
     db.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
     db.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    moveProjectScoped(db, source.id, target.id);
+    applySequenceMerge(db, source.id, target.id, sequence);
     db.prepare('UPDATE integration_projects SET project_id = ? WHERE server_id = ? AND external_project_id = ?')
       .run(target.id, serverId, externalProjectId);
     recordIntegrationEvent(db, {
@@ -1092,6 +1163,8 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
     if (targetSkillNames.has(name)) conflicts.push({ type: 'project_skill', name });
   }
 
+  const scoped = projectScopedCounts(memoryDb, source.id);
+  const sequence = sequencePlan(memoryDb, source.id, target.id);
   const counts = {
     memories: Number(memoryDb.prepare('SELECT COUNT(*) AS n FROM memories WHERE project_id = ?').get(source.id).n),
     tasks: taskRows.length,
@@ -1110,6 +1183,8 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
     to: target.id,
     names: { from: source.name, to: target.name },
     counts,
+    scoped,
+    sequence,
     conflicts,
     warnings,
     applied: false,
@@ -1119,12 +1194,18 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
   transaction(memoryDb, () => {
     memoryDb.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
     memoryDb.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
-    if (hasProjectSkills) memoryDb.prepare('UPDATE project_skills SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    moveProjectScoped(memoryDb, source.id, target.id);
+    applySequenceMerge(memoryDb, source.id, target.id, sequence);
     memoryDb.prepare('UPDATE integration_projects SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
     if (hasArchivedColumn(memoryDb)) memoryDb.prepare('UPDATE projects SET archived_at = ? WHERE id = ?').run(now(), source.id);
   });
   if (historyDb && counts.turns) {
-    try { historyDb.prepare('UPDATE turns SET project_id = ? WHERE project_id = ?').run(target.id, source.id); } catch { /* older history schema */ }
+    try {
+      historyDb.prepare('UPDATE turns SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+      historyDb.prepare('UPDATE sessions SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    } catch (error) {
+      warnings.push({ type: 'history', message: error.message });
+    }
   }
   return { ...plan, applied: true };
 }
