@@ -181,5 +181,8 @@ export function normalizeJiraError(error) {
   normalized.name = 'JiraError';
   normalized.status = status;
   if (error?.code) normalized.code = error.code;
+  if (error?.retryable !== undefined) normalized.retryable = error.retryable;
+  if (error?.attempts !== undefined) normalized.attempts = error.attempts;
+  if (error?.retryAfterMs !== undefined) normalized.retryAfterMs = error.retryAfterMs;
   return normalized;
 }

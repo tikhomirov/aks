@@ -12,6 +12,8 @@ import { createTrackerAdapter } from './registry.mjs';
 export const MAX_ATTEMPTS = 8;
 export const BASE_BACKOFF_MS = 30_000;
 export const MAX_BACKOFF_MS = 15 * 60_000;
+export const BACKOFF_JITTER_MIN = 0.8;
+export const BACKOFF_JITTER_MAX = 1.2;
 export const STALE_RUNNING_MS = 10 * 60_000;
 export const DEFAULT_SYNC_LIMIT = 50;
 export const DEFAULT_SYNC_BUDGET_MS = 10_000;
@@ -59,8 +61,22 @@ function normalizeOperation(value) {
   return name;
 }
 
-function backoffMs(attempts) {
-  return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts));
+export function backoffMs(attempts, random = Math.random) {
+  const count = Math.max(0, Number(attempts) || 0);
+  const exponential = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** count);
+  const roll = Number(typeof random === 'function' ? random() : random);
+  const bounded = Number.isFinite(roll) ? Math.min(1, Math.max(0, roll)) : 0.5;
+  const factor = BACKOFF_JITTER_MIN + (BACKOFF_JITTER_MAX - BACKOFF_JITTER_MIN) * bounded;
+  return Math.max(0, Math.min(MAX_BACKOFF_MS, Math.round(exponential * factor)));
+}
+
+function retryAfterFromError(error) {
+  for (const candidate of [error?.retryAfterMs, error?.retry_after_ms]) {
+    if (candidate === null || candidate === undefined) continue;
+    const value = Number(candidate);
+    if (Number.isFinite(value) && value >= 0) return Math.round(value);
+  }
+  return null;
 }
 
 function errorMessage(error, secret) {
@@ -286,7 +302,7 @@ function permanentFailure(db, row, message, {
   return { outcome, status, operation, attempts, error: clean };
 }
 
-function handleFailure(db, row, error, { secret, clock, operation }) {
+function handleFailure(db, row, error, { secret, clock, operation, random }) {
   const timestamp = clock();
   const message = errorMessage(error, secret);
   const current = db.prepare('SELECT attempts FROM tracker_outbox WHERE id = ?').get(row.id);
@@ -296,9 +312,19 @@ function handleFailure(db, row, error, { secret, clock, operation }) {
       markOutboxFailure(db, row, { status: 'dead', attempts, timestamp, message, availableAt: null });
       return { outcome: 'dead', status: 'dead', operation, attempts, error: message };
     }
-    const availableAt = timestamp + backoffMs(attempts);
+    const retryAfter = retryAfterFromError(error);
+    const delay = retryAfter !== null ? retryAfter : backoffMs(attempts, random);
+    const availableAt = timestamp + delay;
     markOutboxFailure(db, row, { status: 'pending', attempts, timestamp, message, availableAt });
-    return { outcome: 'retried', status: 'pending', operation, attempts, error: message, availableAt };
+    return {
+      outcome: 'retried',
+      status: 'pending',
+      operation,
+      attempts,
+      error: message,
+      availableAt,
+      retryAfterMs: retryAfter,
+    };
   }
   markOutboxFailure(db, row, { status: 'failed', attempts, timestamp, message, availableAt: null });
   return { outcome: 'failed', status: 'failed', operation, attempts, error: message };
@@ -601,7 +627,7 @@ export async function processOp(db, opInput, deps = {}) {
     });
     return { outcome: 'done', status: 'done', operation, externalKey: link.external_key };
   } catch (error) {
-    return handleFailure(db, row, error, { secret, clock, operation });
+    return handleFailure(db, row, error, { secret, clock, operation, random: deps.random });
   }
 }
 
@@ -613,6 +639,7 @@ export async function syncProject(db, {
   budgetMs = DEFAULT_SYNC_BUDGET_MS,
   wait = false,
   now,
+  random,
   deps = {},
 } = {}) {
   const clock = makeClock(now ?? deps.now);
@@ -677,11 +704,48 @@ export async function syncProject(db, {
     budgetExhausted: false,
   };
   let remaining = max;
+  const baseDeps = random === undefined || deps.random !== undefined ? deps : { ...deps, random };
   const childDeps = {
-    ...deps,
+    ...baseDeps,
     now: clock,
-    p: deps.p ?? paths(),
-    env: deps.env ?? process.env,
+    p: baseDeps.p ?? paths(),
+    env: baseDeps.env ?? process.env,
+  };
+
+  const processBatch = async (batch) => {
+    if (!batch.length) return false;
+    // Keep all operations of a tracker project together and sequential: no
+    // concurrency across rows, and one active batch per pass (limit is enforced
+    // by claimOps and `remaining`).
+    const groups = new Map();
+    for (const row of batch) {
+      const key = row.tracker_project_id;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    const ordered = [];
+    for (const group of groups.values()) ordered.push(...group);
+    for (let index = 0; index < ordered.length; index += 1) {
+      if (!wait && clock() >= deadline) {
+        releaseOps(db, ordered.slice(index).map((row) => row.id), clock());
+        counts.budgetExhausted = true;
+        return true;
+      }
+      const result = await processOp(db, ordered[index], childDeps);
+      counts.claimed += 1;
+      if (result.outcome === 'done') counts.done += 1;
+      else if (result.outcome === 'dead') counts.dead += 1;
+      else if (result.outcome === 'conflict') counts.conflicts += 1;
+      else counts.failed += 1;
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (index + 1 < ordered.length) {
+          releaseOps(db, ordered.slice(index + 1).map((row) => row.id), clock());
+        }
+        return false;
+      }
+    }
+    return false;
   };
 
   while (remaining > 0) {
@@ -695,23 +759,7 @@ export async function syncProject(db, {
       trackerProjectIds: ids,
     });
     if (!batch.length) break;
-    let released = false;
-    for (let index = 0; index < batch.length; index += 1) {
-      if (!wait && clock() >= deadline) {
-        releaseOps(db, batch.slice(index).map((row) => row.id), clock());
-        counts.budgetExhausted = true;
-        released = true;
-        break;
-      }
-      const result = await processOp(db, batch[index], childDeps);
-      counts.claimed += 1;
-      if (result.outcome === 'done') counts.done += 1;
-      else if (result.outcome === 'dead') counts.dead += 1;
-      else if (result.outcome === 'conflict') counts.conflicts += 1;
-      else counts.failed += 1;
-      remaining -= 1;
-      if (remaining <= 0) break;
-    }
+    const released = await processBatch(batch);
     if (released) break;
   }
 

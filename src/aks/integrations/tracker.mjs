@@ -1,8 +1,12 @@
-import { now } from '../util.mjs';
+import { transaction } from '../db.mjs';
+import { now, redact, truncate } from '../util.mjs';
 import { DIRECTIONS, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
 
 const TRACKER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
+export const OUTBOX_STATUSES = Object.freeze(['pending', 'running', 'done', 'failed', 'dead']);
+export const TRACKER_LOG_DEFAULT_LIMIT = 20;
+const TRACKER_EVENT_DETAILS_LIMIT = 200;
 
 function accountConfig(row) {
   try {
@@ -36,14 +40,56 @@ export function publicBinding(row) {
   return {
     id: row.id,
     tracker_id: row.tracker_id,
+    account: row.tracker_id,
+    provider: row.provider ?? null,
     external_project_id: row.external_project_id,
     external_project_key: row.external_project_key,
+    external_key: row.external_project_key ?? row.external_project_id ?? null,
     project_id: row.project_id,
     project: row.project_code ?? null,
     direction: row.direction,
     last_sync_at: row.last_sync_at ?? null,
-    last_error: row.last_error ?? null,
+    last_error: row.last_error == null ? null : redact(row.last_error),
     revision: row.revision,
+  };
+}
+
+export function publicTaskLink(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    tracker_project_id: row.tracker_project_id,
+    tracker_id: row.tracker_id ?? null,
+    provider: row.provider ?? null,
+    external_id: row.external_id,
+    external_key: row.external_key,
+    external_url: row.external_url ?? null,
+    url: row.external_url ?? null,
+    sync_state: row.sync_state,
+    last_synced_at: row.last_synced_at ?? null,
+    last_error: row.last_error == null ? null : redact(row.last_error),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export function publicOutboxOperation(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    tracker_project_id: row.tracker_project_id,
+    task_id: row.task_id ?? null,
+    link_id: row.link_id ?? null,
+    operation: row.operation,
+    dedupe_key: row.dedupe_key,
+    status: row.status,
+    attempts: row.attempts,
+    available_at: row.available_at,
+    locked_at: row.locked_at ?? null,
+    last_error: row.last_error == null ? null : redact(row.last_error),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
   };
 }
 
@@ -161,28 +207,157 @@ export function bindTrackerProject(db, {
   return { binding: publicBinding(row), warning };
 }
 
-export function trackerStatus(db, { project = null } = {}) {
-  const accounts = listTrackerAccounts(db);
-  const filter = project ? 'WHERE tp.project_id = ?' : '';
-  const params = project ? [project.id] : [];
-  const rows = db.prepare(`SELECT tp.*, p.code AS project_code
-    FROM tracker_projects tp JOIN projects p ON p.id = tp.project_id
-    ${filter} ORDER BY tp.id`).all(...params);
-  const bindings = rows.map(publicBinding);
-  const counts = {
-    links: 0,
-    outbox: { pending: 0, running: 0, failed: 0, dead: 0 },
-  };
-  if (rows.length) {
-    const ids = rows.map((row) => row.id);
-    const placeholders = ids.map(() => '?').join(',');
-    counts.links = db.prepare(`SELECT COUNT(*) AS count FROM task_tracker_links WHERE tracker_project_id IN (${placeholders})`)
-      .get(...ids).count;
-    const outbox = db.prepare(`SELECT status, COUNT(*) AS count FROM tracker_outbox
-      WHERE tracker_project_id IN (${placeholders}) GROUP BY status`).all(...ids);
-    for (const row of outbox) {
-      if (Object.hasOwn(counts.outbox, row.status)) counts.outbox[row.status] = row.count;
-    }
+function emptyOutboxCounts() {
+  return Object.fromEntries(OUTBOX_STATUSES.map((status) => [status, 0]));
+}
+
+function resolveStatusTask(db, taskRef, project) {
+  if (!taskRef) return null;
+  const id = String(typeof taskRef === 'object' ? taskRef.id : taskRef).trim().toUpperCase();
+  const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+  if (!row) throw new Error(`Task not found: ${id || '—'}`);
+  if (project && row.project_id !== project.id) {
+    throw new Error(`Task ${row.id} does not belong to project ${project.code ?? project.id}`);
   }
-  return { accounts, bindings, counts };
+  return row;
+}
+
+export function trackerStatus(db, { project = null, task = null, taskId = null } = {}) {
+  const accounts = listTrackerAccounts(db);
+  const taskRow = resolveStatusTask(db, task ?? taskId, project);
+  const bindingRows = taskRow
+    ? db.prepare(`SELECT tp.*, p.code AS project_code, ta.provider AS provider
+        FROM tracker_projects tp
+        JOIN projects p ON p.id = tp.project_id
+        LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+        WHERE tp.id IN (SELECT DISTINCT tracker_project_id FROM task_tracker_links WHERE task_id = ?)
+        ORDER BY tp.id`).all(taskRow.id)
+    : project
+      ? db.prepare(`SELECT tp.*, p.code AS project_code, ta.provider AS provider
+          FROM tracker_projects tp
+          JOIN projects p ON p.id = tp.project_id
+          LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+          WHERE tp.project_id = ? ORDER BY tp.id`).all(project.id)
+      : db.prepare(`SELECT tp.*, p.code AS project_code, ta.provider AS provider
+          FROM tracker_projects tp
+          JOIN projects p ON p.id = tp.project_id
+          LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+          ORDER BY tp.id`).all();
+  const bindings = bindingRows.map(publicBinding);
+  const bindingIds = bindingRows.map((row) => row.id);
+
+  let linkRows = [];
+  let outboxRows = [];
+  if (taskRow) {
+    linkRows = db.prepare(`SELECT l.*, tp.tracker_id AS tracker_id, ta.provider AS provider
+      FROM task_tracker_links l
+      JOIN tracker_projects tp ON tp.id = l.tracker_project_id
+      LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+      WHERE l.task_id = ? ORDER BY l.id`).all(taskRow.id);
+    outboxRows = db.prepare('SELECT * FROM tracker_outbox WHERE task_id = ? ORDER BY id').all(taskRow.id);
+  } else if (bindingIds.length) {
+    const placeholders = bindingIds.map(() => '?').join(',');
+    linkRows = db.prepare(`SELECT l.*, tp.tracker_id AS tracker_id, ta.provider AS provider
+      FROM task_tracker_links l
+      JOIN tracker_projects tp ON tp.id = l.tracker_project_id
+      LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+      WHERE l.tracker_project_id IN (${placeholders}) ORDER BY l.id`).all(...bindingIds);
+    outboxRows = db.prepare(`SELECT * FROM tracker_outbox
+      WHERE tracker_project_id IN (${placeholders}) ORDER BY id`).all(...bindingIds);
+  }
+  const outboxCounts = emptyOutboxCounts();
+  for (const row of outboxRows) {
+    if (Object.hasOwn(outboxCounts, row.status)) outboxCounts[row.status] += 1;
+  }
+  const counts = {
+    links: linkRows.length,
+    outbox: outboxCounts,
+  };
+  return {
+    scope: taskRow ? 'task' : (project ? 'project' : 'all'),
+    project: project ? { id: project.id, code: project.code ?? null, name: project.name ?? null } : null,
+    task: taskRow
+      ? {
+        id: taskRow.id,
+        project_id: taskRow.project_id,
+        description: taskRow.description,
+        status: taskRow.status,
+      }
+      : null,
+    accounts,
+    bindings,
+    counts,
+    links: linkRows.map(publicTaskLink),
+    outbox: outboxRows.map(publicOutboxOperation),
+  };
+}
+
+export function trackerLog(db, { limit = TRACKER_LOG_DEFAULT_LIMIT } = {}) {
+  const parsed = Number(limit);
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error('--limit must be a positive integer');
+  const rows = db.prepare('SELECT * FROM tracker_events ORDER BY created_at DESC, id DESC LIMIT ?').all(parsed);
+  return rows.map((row) => ({
+    id: row.id,
+    tracker_project_id: row.tracker_project_id ?? null,
+    task_id: row.task_id ?? null,
+    action: row.action,
+    actor: row.actor ?? null,
+    created_at: row.created_at,
+    details: row.details === null || row.details === undefined
+      ? null
+      : truncate(redact(String(row.details)).replace(/\s+/g, ' ').trim(), TRACKER_EVENT_DETAILS_LIMIT),
+  }));
+}
+
+export function retryTrackerOutbox(db, outboxId, { now: clockNow = now, actor = 'cli' } = {}) {
+  const raw = typeof outboxId === 'number' ? outboxId : Number(String(outboxId ?? '').trim());
+  if (!Number.isInteger(raw) || raw < 1) {
+    throw new Error(`Tracker outbox operation not found: ${outboxId ?? '—'}`);
+  }
+  const row = db.prepare('SELECT * FROM tracker_outbox WHERE id = ?').get(raw);
+  if (!row) throw new Error(`Tracker outbox operation not found: ${raw}`);
+  if (row.status !== 'dead' && row.status !== 'failed') {
+    throw new Error(`Cannot retry tracker outbox ${raw}: status is ${row.status} (only dead or failed can be retried)`);
+  }
+  const timestamp = Number(typeof clockNow === 'function' ? clockNow() : clockNow);
+  const eventId = transaction(db, () => {
+    const info = db.prepare(`UPDATE tracker_outbox
+      SET status = 'pending', attempts = 0, available_at = ?, locked_at = NULL,
+          last_error = NULL, updated_at = ?
+      WHERE id = ? AND status IN ('dead', 'failed')`).run(timestamp, timestamp, raw);
+    if (!info.changes) throw new Error(`Cannot retry tracker outbox ${raw}: status changed concurrently`);
+    const details = JSON.stringify({
+      outboxId: raw,
+      previousStatus: row.status,
+      operation: row.operation,
+      lastError: row.last_error ? truncate(redact(row.last_error), 500) : null,
+    });
+    const inserted = db.prepare(`INSERT INTO tracker_events(
+        tracker_project_id, task_id, action, details, actor, created_at
+      ) VALUES(?,?,?,?,?,?)`).run(
+      row.tracker_project_id ?? null,
+      row.task_id ?? null,
+      'retry',
+      details,
+      String(actor ?? 'cli'),
+      timestamp,
+    );
+    return Number(inserted.lastInsertRowid);
+  });
+  const updated = db.prepare('SELECT * FROM tracker_outbox WHERE id = ?').get(raw);
+  const outbox = publicOutboxOperation(updated);
+  return {
+    ok: true,
+    retried: true,
+    id: raw,
+    previous_status: row.status,
+    previous_error: row.last_error == null ? null : redact(row.last_error),
+    event_id: eventId,
+    status: updated.status,
+    attempts: updated.attempts,
+    available_at: updated.available_at,
+    updated_at: updated.updated_at,
+    last_error: updated.last_error == null ? null : redact(updated.last_error),
+    outbox,
+  };
 }

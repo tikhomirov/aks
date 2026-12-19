@@ -86,7 +86,17 @@ import { listSkillSources, syncSkills } from './sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './timers.mjs';
 import { agentDefinitions, unapplyAgent } from './agents.mjs';
 import { parseArgs, parseId, redact, slugify, truncate } from './util.mjs';
-import { addTrackerAccount, bindTrackerProject, getTrackerAccount, listTrackerAccounts, publicTrackerAccount, removeTrackerAccount, trackerStatus } from './integrations/tracker.mjs';
+import {
+  addTrackerAccount,
+  bindTrackerProject,
+  getTrackerAccount,
+  listTrackerAccounts,
+  publicTrackerAccount,
+  removeTrackerAccount,
+  retryTrackerOutbox,
+  trackerLog,
+  trackerStatus,
+} from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
 import { syncProject } from './integrations/sync.mjs';
 
@@ -136,7 +146,9 @@ Main:
   aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
   aks tracker list [--json] | remove <id> [--yes] | test <id>
   aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--json]
-  aks tracker status [--project CODE] [--json]
+  aks tracker status [--project CODE] [--task ID] [--json]
+  aks tracker log [--limit N] [--json]
+  aks tracker retry <outbox-id> [--json]
   aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
@@ -198,6 +210,17 @@ function formatProject(row) {
 
 function formatTrackerAccount(row) {
   return `${row.id}  ${row.provider}  ${row.base_url}  auth=${row.auth_kind}  secret=${row.secret_ref ?? '—'}  ${row.status}`;
+}
+
+function formatOutboxCounts(outbox) {
+  return ['pending', 'running', 'done', 'failed', 'dead']
+    .map((status) => `${status} ${Number(outbox?.[status] ?? 0)}`)
+    .join(', ');
+}
+
+function formatTrackerEvent(event) {
+  const at = new Date(event.created_at).toISOString();
+  return `${at}  ${event.action}  task=${event.task_id ?? '—'}  actor=${event.actor ?? '—'}${event.details ? `  ${event.details}` : ''}`;
 }
 
 function formatTddStatus(status) {
@@ -1956,17 +1979,64 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       if (action === 'status') {
-        const project = flags.project ? projectById(memoryDb, flags.project) : null;
-        if (flags.project && !project) throw new Error(`Project not found: ${flags.project}`);
-        const result = trackerStatus(memoryDb, { project });
+        let project = null;
+        if (flags.project !== undefined) {
+          if (flags.project === true) throw new Error('Need --project <CODE> for tracker status');
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        }
+        if (flags.task === true) throw new Error('Need --task <ID> for tracker status');
+        const result = trackerStatus(memoryDb, { project, task: flags.task ?? null });
         const lines = [`Tracker accounts: ${result.accounts.length}`];
         if (!result.accounts.length) lines.push('  none');
         else for (const account of result.accounts) lines.push(`  ${formatTrackerAccount(account)}`);
-        lines.push('Bindings:');
-        if (!result.bindings.length) lines.push('  none');
-        else for (const binding of result.bindings) lines.push(`  ${binding.tracker_id}/${binding.external_project_key} -> ${binding.project} (${binding.direction})`);
-        lines.push(`Links: ${result.counts.links}; outbox pending ${result.counts.outbox.pending}, running ${result.counts.outbox.running}, failed ${result.counts.outbox.failed}, dead ${result.counts.outbox.dead}`);
+        if (result.scope === 'task') {
+          lines.push(`Task: ${result.task.id}  ${result.task.status}  ${result.task.description}`);
+          lines.push(`Links: ${result.counts.links}`);
+          if (!result.links.length) lines.push('  none');
+          else for (const link of result.links) {
+            lines.push(`  ${link.external_key}${link.external_url ? ` ${link.external_url}` : ''} state=${link.sync_state}${link.last_error ? ` error=${link.last_error}` : ''}`);
+          }
+          lines.push(`Outbox: ${formatOutboxCounts(result.counts.outbox)}`);
+          if (!result.outbox.length) lines.push('  none');
+          else for (const op of result.outbox) {
+            lines.push(`  #${op.id} ${op.operation} ${op.status} attempts=${op.attempts}${op.last_error ? ` error=${op.last_error}` : ''}`);
+          }
+        } else {
+          lines.push('Bindings:');
+          if (!result.bindings.length) lines.push('  none');
+          else for (const binding of result.bindings) {
+            const lastSync = binding.last_sync_at ? new Date(binding.last_sync_at).toISOString() : '—';
+            lines.push(`  ${binding.tracker_id}/${binding.external_project_key} -> ${binding.project} (${binding.direction}, ${binding.provider ?? '—'}) last_sync=${lastSync}${binding.last_error ? ` error=${binding.last_error}` : ''}`);
+          }
+          lines.push(`Links: ${result.counts.links}; outbox ${formatOutboxCounts(result.counts.outbox)}`);
+          if (result.links.length) {
+            lines.push('Links:');
+            for (const link of result.links) {
+              lines.push(`  ${link.task_id} -> ${link.external_key}${link.external_url ? ` ${link.external_url}` : ''} state=${link.sync_state}${link.last_error ? ` error=${link.last_error}` : ''}`);
+            }
+          }
+        }
         output(result, { json, text: lines.join('\n') });
+        return 0;
+      }
+      if (action === 'log') {
+        if (flags.limit === true) throw new Error('Need --limit <N>');
+        const limit = flags.limit === undefined ? 20 : Number(flags.limit);
+        if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer');
+        const rows = trackerLog(memoryDb, { limit });
+        const text = rows.length ? rows.map(formatTrackerEvent).join('\n') : 'No tracker events.';
+        output(rows, { json, text });
+        return 0;
+      }
+      if (action === 'retry') {
+        const id = positional[2];
+        if (!id) throw new Error('Need tracker outbox id: aks tracker retry <outbox-id>');
+        const result = retryTrackerOutbox(memoryDb, id, { actor: 'cli' });
+        output(result, {
+          json,
+          text: `Retried tracker outbox ${result.id}: ${result.previous_status} → pending (attempts reset to 0, available now)`,
+        });
         return 0;
       }
       if (action === 'sync') {
@@ -2007,7 +2077,7 @@ export async function run(argv = process.argv.slice(2)) {
         if (json || !flags.quiet) output(result, { json, text: result.human });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, sync, status`);
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, sync, status, log, retry`);
     } finally {
       memoryDb.close();
     }

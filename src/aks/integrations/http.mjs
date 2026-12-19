@@ -11,7 +11,15 @@ const MAX_BACKOFF_MS = 8000;
 const defaultSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 export class HttpError extends Error {
-  constructor(message, { status = null, method = null, url = null, attempts = 0, retryable = false, code = null } = {}) {
+  constructor(message, {
+    status = null,
+    method = null,
+    url = null,
+    attempts = 0,
+    retryable = false,
+    code = null,
+    retryAfterMs = null,
+  } = {}) {
     super(redact(message));
     this.name = 'HttpError';
     this.status = status;
@@ -20,6 +28,8 @@ export class HttpError extends Error {
     this.attempts = attempts;
     this.retryable = retryable;
     if (code) this.code = code;
+    const delay = retryAfterMs === null || retryAfterMs === undefined ? NaN : Number(retryAfterMs);
+    if (Number.isFinite(delay) && delay >= 0) this.retryAfterMs = Math.round(delay);
   }
 }
 
@@ -193,17 +203,19 @@ export function createHttpClient({
 
       const statusText = response.statusText ? ` ${response.statusText}` : '';
       const retryable = RETRYABLE_STATUS.has(status);
+      const retryAfter = retryAfterMs(response.headers, now());
       lastError = new HttpError(`${httpMethod} ${url} failed: ${status}${statusText}`, {
         status,
         method: httpMethod,
         url,
         attempts: attempt,
         retryable,
+        retryAfterMs: retryAfter,
       });
       await discard(response);
       if (!retryable || attempt >= maxAttempts) throw lastError;
 
-      const delay = retryAfterMs(response.headers, now()) ?? backoffMs(attempt, random);
+      const delay = retryAfter ?? backoffMs(attempt, random);
       await pause(delay, { attempt, startedAt, budgetMs, method: httpMethod, url, now, sleep });
     }
 

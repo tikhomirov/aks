@@ -13,7 +13,7 @@ import {
   redReasonMatches,
 } from './evidence.mjs';
 import { blockingDecisionMessages, openBlockingDecisions } from './governance.mjs';
-import { hashText, now, withFileLock, writeFileAtomic } from './util.mjs';
+import { hashText, now, redact, withFileLock, writeFileAtomic } from './util.mjs';
 
 export const TASK_STATUSES = {
   planned: 'planned',
@@ -903,6 +903,31 @@ export function listTasks(db, project, { status = null } = {}) {
   return rows;
 }
 
+function taskTrackerLinks(db, taskId) {
+  const rows = db.prepare(`SELECT l.*, tp.tracker_id AS tracker_id, ta.provider AS provider
+    FROM task_tracker_links l
+    JOIN tracker_projects tp ON tp.id = l.tracker_project_id
+    LEFT JOIN tracker_accounts ta ON ta.id = tp.tracker_id
+    WHERE l.task_id = ?
+    ORDER BY l.id`).all(taskId);
+  return rows.map((row) => ({
+    id: row.id,
+    task_id: row.task_id,
+    tracker_project_id: row.tracker_project_id,
+    tracker_id: row.tracker_id ?? null,
+    provider: row.provider ?? null,
+    external_id: row.external_id,
+    external_key: row.external_key,
+    external_url: row.external_url ?? null,
+    url: row.external_url ?? null,
+    sync_state: row.sync_state,
+    last_synced_at: row.last_synced_at ?? null,
+    last_error: row.last_error == null ? null : redact(row.last_error),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  }));
+}
+
 export function getTask(db, project, taskId) {
   const task = findTask(db, project, taskId);
   const events = db.prepare('SELECT * FROM task_events WHERE task_id = ? ORDER BY id').all(task.id);
@@ -911,6 +936,7 @@ export function getTask(db, project, taskId) {
     ...task,
     tags: taskTags(task),
     dor: taskDor(task),
+    tracker_links: taskTrackerLinks(db, task.id),
     tdd: tddStatus(db, task, quality, project),
     events,
   };
@@ -1955,5 +1981,13 @@ export function formatTask(task) {
   if (tags.length) details.push(tags.join(','));
   if (task.score !== null && task.score !== undefined) details.push(`score ${task.score}/10`);
   if (task.report_path) details.push(task.report_path);
-  return `${task.id}  ${TASK_STATUSES[task.status]}  ${task.description}${details.length ? `  (${details.join(', ')})` : ''}`;
+  const main = `${task.id}  ${TASK_STATUSES[task.status]}  ${task.description}${details.length ? `  (${details.join(', ')})` : ''}`;
+  const links = Array.isArray(task.tracker_links) ? task.tracker_links : [];
+  if (!links.length) return main;
+  const trackerLines = links.map((link) => {
+    const url = link.external_url ?? link.url ?? null;
+    const state = link.sync_state ? ` (${link.sync_state})` : '';
+    return `Tracker: ${link.external_key}${url ? ` ${url}` : ''}${state}`;
+  });
+  return [main, ...trackerLines].join('\n');
 }

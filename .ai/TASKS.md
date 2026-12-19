@@ -34,5 +34,6 @@ Generated from AKS. Do not edit manually.
 | AKS-28 | T-06: tracker-схема, аккаунты, binding, CLI tracker, конфиг секретов | done |
 | AKS-29 | T-07: Jira adapter REST v2 (DC): create/update/transition/comment/get/search | done |
 | AKS-30 | T-08: links + durable outbox + enqueue из recordEvent | done |
-| AKS-31 | T-09: outbox worker, aks tracker sync, timer, идемпотентный create | in progress |
+| AKS-31 | T-09: outbox worker, aks tracker sync, timer, идемпотентный create | done |
 | AKS-32 | T-09: outbox worker, tracker sync, timer, идемпотентный create | cancelled |
+| AKS-33 | T-10: tracker status/log/retry, link во внешних выводах задачи | in progress |

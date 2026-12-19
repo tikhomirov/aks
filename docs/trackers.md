@@ -2,7 +2,7 @@
 
 Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты.
 
-Текущий объём (T-06/T-07 / AKS-28, AKS-29): схема БД, аккаунты, привязка проекта, проверка подключения, валидация `.ai/integrations.yml` и Jira-адаптер Server/DC REST v2 (create/update/transition/comment/get/search). Outbox, `tracker sync` и pull/import — T-08…T-12.
+Текущий объём (T-06…T-10 / AKS-28…AKS-33): схема БД, аккаунты, привязка проекта, проверка подключения, валидация `.ai/integrations.yml`, Jira-адаптер Server/DC REST v2 (create/update/transition/comment/get/search), durable outbox, `tracker sync` с идемпотентным create и наблюдаемость (`status`/`log`/`retry`, ссылки трекера в задаче). Pull/import — T-11…T-12.
 
 ## Секреты
 
@@ -38,8 +38,22 @@ aks tracker remove jira-main [--yes]     # без --yes ничего не уда
 aks tracker bind --tracker jira-main --external PROJ --project AKS \
   [--external-id 10000] [--direction push|pull|both|off] [--json]
 
-aks tracker status [--project AKS] [--json]
+aks tracker status [--project AKS] [--task AKS-1] [--json]
+aks tracker log [--limit 20] [--json]
+aks tracker retry <outbox-id>
+
+# Синхронизация outbox с внешним трекером
+aks tracker sync [--project AKS] [--limit 50] [--offline] [--wait] [--dry-run] [--json]
 ```
+
+Наблюдаемость:
+
+- `tracker status --project CODE` — bindings (`tracker_id`, `provider`, внешний ключ, `direction`, `last_sync_at`, `last_error`), счётчики outbox (`pending`/`running`/`done`/`failed`/`dead`) и число links. Секреты не выводятся.
+- `tracker status --task ID` — ссылки `task_tracker_links` (`external_key`, `external_url`/`url`, `sync_state`, `last_synced_at`, `last_error`) и связанные операции outbox.
+- `tracker log [--limit N]` — последние `tracker_events` (новые первыми), `details` редактируются и обрезаются.
+- `tracker retry <outbox-id>` — только для `dead`/`failed`: возвращает операцию в `pending`, сбрасывает `attempts` и `last_error`, ставит `available_at`/`updated_at` на текущее время и пишет событие `retry` в `tracker_events`.
+- `aks task show ID` и `--json` (`tracker_links`) показывают внешние ссылки задачи строкой `Tracker: <KEY> <URL>` и массивом, не меняя прежние поля.
+- Backoff воркера — экспоненциальный с потолком 15 минут и jitter (0.8–1.2), учитывает `Retry-After` (секунды и HTTP-date) из ответа 429/503.
 
 Правила:
 
@@ -129,5 +143,5 @@ trackers:
 ## Ограничения текущей итерации
 
 - Jira-адаптер реализует `verify()`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `searchIssues` (диалект Server/DC v2, PAT); вложения и `resolveProject`-валидация прав — позже.
-- `tracker sync`, outbox worker и pull/import — T-08…T-12.
+- Pull/import из внешнего трекера — T-11/T-12.
 - Confluence-адаптер и `doc_links`-операции — T-17/T-18.
