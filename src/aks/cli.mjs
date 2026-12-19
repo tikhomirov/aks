@@ -85,6 +85,8 @@ import { listSkillSources, syncSkills } from './sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './timers.mjs';
 import { agentDefinitions, unapplyAgent } from './agents.mjs';
 import { parseArgs, parseId, slugify, truncate } from './util.mjs';
+import { addTrackerAccount, bindTrackerProject, getTrackerAccount, listTrackerAccounts, publicTrackerAccount, removeTrackerAccount, trackerStatus } from './integrations/tracker.mjs';
+import { verifyTrackerAccount } from './integrations/registry.mjs';
 
 const VERSION = '1.2.0';
 
@@ -129,6 +131,10 @@ Main:
   aks project list|info|status|current [--json]
   aks project numbering [--project ID] [--json] | numbering set --start N [--project ID]
   aks project unarchive <id|code>
+  aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
+  aks tracker list [--json] | remove <id> [--yes] | test <id>
+  aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--json]
+  aks tracker status [--project CODE] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -184,6 +190,10 @@ function formatProject(row) {
   }
   const code = row.code ?? '---';
   return `${code}  ${row.id}  ${row.name}  ${row.path ?? '(no path)'}${domains.length ? `  [${domains.join(', ')}]` : ''}`;
+}
+
+function formatTrackerAccount(row) {
+  return `${row.id}  ${row.provider}  ${row.base_url}  auth=${row.auth_kind}  secret=${row.secret_ref ?? '—'}  ${row.status}`;
 }
 
 function formatTddStatus(status) {
@@ -1846,6 +1856,90 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       throw new Error(`Unknown check command: ${action}`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'tracker') {
+    const action = positional[1] ?? 'status';
+    const memoryDb = openMemory({ p });
+    try {
+      if (action === 'add') {
+        if (flags.token !== undefined || flags['api-token'] !== undefined) {
+          throw new Error('Tokens are not accepted on the command line; use --secret-env <ENV>');
+        }
+        for (const required of ['provider', 'name', 'url', 'secret-env']) {
+          if (flags[required] === undefined || flags[required] === true) throw new Error(`Need --${required} <value> for tracker add`);
+        }
+        const account = addTrackerAccount(memoryDb, {
+          id: flags.name,
+          name: flags.name,
+          provider: flags.provider,
+          baseUrl: flags.url,
+          authKind: flags.auth ?? 'pat',
+          secretRef: flags['secret-env'],
+          email: flags.email ?? null,
+        });
+        const view = publicTrackerAccount(account);
+        output(view, { json, text: `Tracker ${view.id} added: ${view.provider} ${view.base_url} auth=${view.auth_kind} secret=${view.secret_ref}` });
+        return 0;
+      }
+      if (action === 'list') {
+        const rows = listTrackerAccounts(memoryDb);
+        output(rows, { json, text: rows.length ? rows.map(formatTrackerAccount).join('\n') : 'No tracker accounts.' });
+        return 0;
+      }
+      if (action === 'remove') {
+        const id = positional[2] ?? flags.name;
+        if (!id || id === true) throw new Error('Need a tracker account: aks tracker remove <id> [--yes]');
+        if (flags.yes !== true) throw new Error(`Refusing to remove tracker account ${id} without --yes`);
+        const result = removeTrackerAccount(memoryDb, id);
+        output(result, { json, text: `Removed tracker account ${result.id}${result.bindings ? ` (${result.bindings} binding(s))` : ''}` });
+        return 0;
+      }
+      if (action === 'test') {
+        const id = positional[2] ?? flags.name;
+        if (!id || id === true) throw new Error('Need a tracker account: aks tracker test <id>');
+        const account = getTrackerAccount(memoryDb, id);
+        if (!account) throw new Error(`Tracker account not found: ${id}`);
+        const result = await verifyTrackerAccount(account, { p });
+        const user = result.user?.displayName ?? result.user?.name ?? '—';
+        output(result, { json, text: `Tracker ${id}: ok (${account.provider}, user ${user})` });
+        return 0;
+      }
+      if (action === 'bind') {
+        if (flags.tracker === undefined || flags.tracker === true) throw new Error('Need --tracker <id> for tracker bind');
+        if (flags.external === undefined || flags.external === true) throw new Error('Need --external <PROJECT_KEY> for tracker bind');
+        const project = flags.project ? projectById(memoryDb, flags.project) : currentProject(memoryDb, { cwd, create: false });
+        if (!project) throw new Error('Project not found. Use --project <CODE> or run in a registered project directory.');
+        const result = bindTrackerProject(memoryDb, {
+          trackerId: flags.tracker,
+          project,
+          externalProjectKey: flags.external,
+          externalProjectId: flags['external-id'] ?? flags.external,
+          direction: flags.direction ?? 'push',
+        });
+        const lines = [`Bound ${result.binding.tracker_id}/${result.binding.external_project_key} to ${project.code} (direction ${result.binding.direction})`];
+        if (result.warning) lines.push(`Warning: ${result.warning}`);
+        output(result, { json, text: lines.join('\n') });
+        return 0;
+      }
+      if (action === 'status') {
+        const project = flags.project ? projectById(memoryDb, flags.project) : null;
+        if (flags.project && !project) throw new Error(`Project not found: ${flags.project}`);
+        const result = trackerStatus(memoryDb, { project });
+        const lines = [`Tracker accounts: ${result.accounts.length}`];
+        if (!result.accounts.length) lines.push('  none');
+        else for (const account of result.accounts) lines.push(`  ${formatTrackerAccount(account)}`);
+        lines.push('Bindings:');
+        if (!result.bindings.length) lines.push('  none');
+        else for (const binding of result.bindings) lines.push(`  ${binding.tracker_id}/${binding.external_project_key} -> ${binding.project} (${binding.direction})`);
+        lines.push(`Links: ${result.counts.links}; outbox pending ${result.counts.outbox.pending}, running ${result.counts.outbox.running}, failed ${result.counts.outbox.failed}, dead ${result.counts.outbox.dead}`);
+        output(result, { json, text: lines.join('\n') });
+        return 0;
+      }
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, status`);
     } finally {
       memoryDb.close();
     }

@@ -494,3 +494,112 @@ CREATE TABLE IF NOT EXISTS jobs (
   stats TEXT,
   error TEXT
 );
+
+-- Tracker integrations (Jira, Confluence, ...). See Reports/AKS-22.md §3.3.
+CREATE TABLE IF NOT EXISTS tracker_accounts (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  auth_kind TEXT NOT NULL,
+  secret_ref TEXT,
+  config TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracker_projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_id TEXT NOT NULL REFERENCES tracker_accounts(id) ON DELETE CASCADE,
+  external_project_id TEXT NOT NULL,
+  external_project_key TEXT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  direction TEXT NOT NULL DEFAULT 'push' CHECK (direction IN ('push', 'pull', 'both', 'off')),
+  config TEXT NOT NULL DEFAULT '{}',
+  cursor TEXT,
+  last_sync_at INTEGER,
+  last_error TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (tracker_id, external_project_id)
+);
+
+CREATE TABLE IF NOT EXISTS task_tracker_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  tracker_project_id INTEGER NOT NULL REFERENCES tracker_projects(id) ON DELETE CASCADE,
+  external_id TEXT NOT NULL,
+  external_key TEXT NOT NULL,
+  external_url TEXT,
+  remote_version TEXT,
+  sync_snapshot TEXT NOT NULL DEFAULT '{}',
+  sync_state TEXT NOT NULL DEFAULT 'linked' CHECK (sync_state IN ('pending', 'linked', 'diverged', 'conflict', 'orphaned', 'disabled')),
+  last_synced_at INTEGER,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (task_id, tracker_project_id),
+  UNIQUE (tracker_project_id, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS tracker_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_project_id INTEGER NOT NULL REFERENCES tracker_projects(id) ON DELETE CASCADE,
+  task_id TEXT,
+  link_id INTEGER,
+  operation TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'done', 'failed', 'dead')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  available_at INTEGER NOT NULL,
+  locked_at INTEGER,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (tracker_project_id, dedupe_key)
+);
+
+CREATE INDEX IF NOT EXISTS tracker_outbox_ready_idx ON tracker_outbox(status, available_at, id);
+
+CREATE TABLE IF NOT EXISTS tracker_conflicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  link_id INTEGER NOT NULL REFERENCES task_tracker_links(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  base_value TEXT,
+  local_value TEXT,
+  remote_value TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+  resolution TEXT,
+  resolved_by TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS doc_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_project_id INTEGER NOT NULL REFERENCES tracker_projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  target_id TEXT,
+  source_path TEXT,
+  external_id TEXT NOT NULL,
+  external_version INTEGER,
+  external_url TEXT,
+  content_hash TEXT,
+  remote_hash TEXT,
+  direction TEXT NOT NULL DEFAULT 'push',
+  last_synced_at INTEGER,
+  UNIQUE (tracker_project_id, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS tracker_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tracker_project_id INTEGER,
+  task_id TEXT,
+  action TEXT NOT NULL,
+  details TEXT,
+  actor TEXT,
+  created_at INTEGER NOT NULL
+);

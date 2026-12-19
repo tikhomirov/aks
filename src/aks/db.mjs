@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG = {
   privatePatterns: [],
   claudeMem: { path: '~/.claude-mem/claude-mem.db', imported: false, disabled: false },
   agents: [],
+  trackers: {},
 };
 
 function merge(base, extra) {
