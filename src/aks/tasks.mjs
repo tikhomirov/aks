@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { transaction } from './db.mjs';
+import { enqueueTrackerEvent } from './integrations/outbox.mjs';
 import { currentProject, projectById } from './project.mjs';
 import { hashText, now, withFileLock, writeFileAtomic } from './util.mjs';
 
@@ -220,8 +221,15 @@ function findTask(db, project, taskId) {
 }
 
 function recordEvent(db, task, action, { from = null, to = null, score = null, note = null } = {}) {
-  db.prepare('INSERT INTO task_events(task_id, action, from_status, to_status, score, note, created_at) VALUES(?,?,?,?,?,?,?)')
+  const info = db.prepare('INSERT INTO task_events(task_id, action, from_status, to_status, score, note, created_at) VALUES(?,?,?,?,?,?,?)')
     .run(task.id, action, from, to, score, note, now());
+  enqueueTrackerEvent(db, task, action, {
+    from,
+    to,
+    score,
+    note,
+    eventId: Number(info.lastInsertRowid),
+  });
 }
 
 function normalizeSection(raw, defaults) {

@@ -32,4 +32,5 @@ Generated from AKS. Do not edit manually.
 | AKS-26 | T-04: doctor предупреждает о несогласованной нумерации, документация и глоссарий | done |
 | AKS-27 | T-05: HTTP-слой интеграций - timeout, retry, redaction, бюджет | done |
 | AKS-28 | T-06: tracker-схема, аккаунты, binding, CLI tracker, конфиг секретов | done |
-| AKS-29 | T-07: Jira adapter REST v2 (DC): create/update/transition/comment/get/search | in progress |
+| AKS-29 | T-07: Jira adapter REST v2 (DC): create/update/transition/comment/get/search | done |
+| AKS-30 | T-08: links + durable outbox + enqueue из recordEvent | in progress |
