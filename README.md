@@ -58,7 +58,7 @@ AKS is shared between OpenCode, Claude Code, Codex, Pi and other agents on the s
 
 ## Installation
 
-Node.js 22+ and Git are required.
+Node.js 22.13+ and Git are required.
 
 ```bash
 git clone https://github.com/tikhomirov/aks.git
@@ -190,4 +190,4 @@ make test
 node --test tests/aks/aks.test.mjs
 ```
 
-Requirements: Node.js 22+, `node:sqlite` (built in). Tests use temporary directories and don't touch home data.
+Requirements: Node.js 22.13+, `node:sqlite` (built in). Tests use temporary directories and don't touch home data.

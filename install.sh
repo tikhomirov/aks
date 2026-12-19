@@ -104,9 +104,9 @@ ensure_deps "$SRC" || exit 1
 cd "$SRC"
 echo "🧠 Настраиваю AKS..."
 if [ -n "$SKILLS_REPO_URL" ]; then
-  AKS_SKILLS_REPO_URL="$SKILLS_REPO_URL" node "$SRC/bin/aks" init "${PASSTHRU[@]}"
+  AKS_SKILLS_REPO_URL="$SKILLS_REPO_URL" node "$SRC/bin/aks" init ${PASSTHRU[@]+"${PASSTHRU[@]}"}
 else
-  node "$SRC/bin/aks" init "${PASSTHRU[@]}"
+  node "$SRC/bin/aks" init ${PASSTHRU[@]+"${PASSTHRU[@]}"}
 fi
 
 if [ "$DRY_RUN" -eq 0 ]; then

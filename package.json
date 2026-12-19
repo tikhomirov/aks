@@ -7,7 +7,7 @@
     ".": "./src/aks/api.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "bin": {
     "aks": "bin/aks"
