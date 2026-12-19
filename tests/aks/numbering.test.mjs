@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { openMemory } from '../../src/aks/db.mjs';
+import { doctor } from '../../src/aks/doctor.mjs';
 import { paths } from '../../src/aks/paths.mjs';
 import { currentProject } from '../../src/aks/project.mjs';
 import { allocateTaskNumber, projectNumbering, setProjectNumbering } from '../../src/aks/tasks.mjs';
@@ -113,6 +114,63 @@ test('numbering helpers allocate, report and set numbers', () => {
     } finally {
       db.close();
     }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('doctor warns when the project sequence is missing or behind the highest task number', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    s.run(['task', 'start', 'first task', '--tag', 'docs']);
+    const numberingCheck = (checks) => checks.find((c) => c.name === 'project-numbering');
+    assert.equal(numberingCheck(s.json(['doctor', '--project']).checks).status, 'ok', 'fresh sequence must be consistent');
+
+    const db = s.openDb();
+    try {
+      db.prepare("UPDATE project_sequences SET next_number = 1 WHERE project_id = (SELECT id FROM projects WHERE code = 'NUM')").run();
+    } finally {
+      db.close();
+    }
+    const behind = numberingCheck(s.json(['doctor', '--project']).checks);
+    assert.equal(behind.status, 'warn');
+    assert.match(behind.detail, /NUM-1|next_number|sequence/i);
+
+    const db2 = s.openDb();
+    try {
+      db2.prepare("DELETE FROM project_sequences WHERE project_id = (SELECT id FROM projects WHERE code = 'NUM')").run();
+    } finally {
+      db2.close();
+    }
+    const missing = numberingCheck(s.json(['doctor', '--project']).checks);
+    assert.equal(missing.status, 'warn');
+
+    s.json(['project', 'numbering', 'set', '--start', '10']);
+    const restored = numberingCheck(s.json(['doctor', '--project']).checks);
+    assert.equal(restored.status, 'ok');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('doctor numbering check reports warn only for an inconsistent sequence', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    s.run(['task', 'start', 'first task', '--tag', 'docs']);
+    const p = paths({ home: s.aksHome });
+    const numbering = (result) => result.checks.find((c) => c.name === 'project-numbering');
+    assert.equal(numbering(doctor(p, { project: true, cwd: s.project })).status, 'ok');
+    const db = s.openDb();
+    try {
+      db.prepare("UPDATE project_sequences SET next_number = 1 WHERE project_id = (SELECT id FROM projects WHERE code = 'NUM')").run();
+    } finally {
+      db.close();
+    }
+    const warned = numbering(doctor(p, { project: true, cwd: s.project }));
+    assert.equal(warned.status, 'warn');
+    assert.match(warned.detail, /set --start/);
   } finally {
     s.cleanup();
   }

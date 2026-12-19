@@ -87,6 +87,15 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
         const qualityMdFile = path.join(found.path, '.ai', 'quality.md');
         const handoffDir = path.join(found.path, '.ai', 'HANDOFF');
         checks.push(check('project', 'ok', `${summary.name} (code ${summary.code ?? 'not set'}), memory: ${JSON.stringify(summary.memory)}, tasks: ${summary.tasks.total}`));
+        const sequence = memoryDb.prepare('SELECT next_number FROM project_sequences WHERE project_id = ?').get(found.id);
+        const maxNumber = Number(memoryDb.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(found.id).value);
+        if (!sequence && summary.tasks.total > 0) {
+          checks.push(check('project-numbering', 'warn', `${summary.tasks.total} tasks but no project sequence: aks project numbering set --start ${maxNumber + 1}`));
+        } else if (sequence && Number(sequence.next_number) <= maxNumber) {
+          checks.push(check('project-numbering', 'warn', `next_number ${sequence.next_number} is not above the highest task number ${maxNumber}: aks project numbering set --start ${maxNumber + 1}`));
+        } else {
+          checks.push(check('project-numbering', 'ok', `next ${sequence?.next_number ?? 1}, highest task ${maxNumber}`));
+        }
         checks.push(check('project-code', summary.code ? 'ok' : 'warn', summary.code ?? 'no code: aks project init --code ABC'));
         checks.push(check('project-agents', fs.existsSync(agentsFile) ? 'ok' : 'warn', agentsFile));
         checks.push(check('project-index', fs.existsSync(indexFile) ? 'ok' : 'warn', indexFile));

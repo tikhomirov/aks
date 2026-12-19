@@ -201,6 +201,8 @@ aks project status                    # path/code/quality/counts/bindings/duplic
 aks project quality                   # show quality.yml settings and missing sections
 aks project quality --upgrade [--dry-run]   # append missing gate sections with backup
 aks project rebind --server <id> --external <id> --to <id|code|path> [--dry-run]
+aks project numbering [--project ID]              # next number, last issued, highest task
+aks project numbering set --start 5001            # move the next number above the highest task
 aks doctor --project
 ```
 
@@ -232,6 +234,10 @@ aks task sync                                  # rebuild .ai/TASKS.md
 ```
 
 - ID: `ABC-{num}`, number only grows and is never reused.
+- Numbering is stored per project in `project_sequences` (`next_number`, `last_issued`): `aks project numbering` shows it, `aks project numbering set --start N` moves it (`N` must be above the highest task number).
+- Fallback: if the sequence row is missing or behind `MAX(number)` (for example after restoring an old database or a merge), the next number is `MAX(number)+1`; no collision is possible. `aks doctor --project` reports `project-numbering` as `warn` and prints the exact `set --start` command.
+- Migration: `project_sequences` is created automatically when AKS opens the database; existing projects keep working through the fallback and get a sequence row on the next `task start` or `set --start`.
+- Rollback: there is no destructive rollback for numbering; to undo `set --start` restore a database backup. Leaving the sequence behind is safe (fallback) and only produces a doctor warning.
 - Description — one line up to 100 characters.
 - Statuses: `planned`, `in_progress` (in progress), `blocked` (blocked), `done` (done), `not done` (not done), `cancelled` (cancelled).
 - `done`, `not done`, `cancelled` are final; return to work only via `aks task reopen`.

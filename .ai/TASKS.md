@@ -21,3 +21,12 @@ Generated from AKS. Do not edit manually.
 | AKS-15 | Graph API для облака памяти: узлы, связи, фильтры, показатели | done |
 | AKS-16 | Порядок в памяти: скрывать пустые проекты, prune-noise и архивация auto-proposed | done |
 | AKS-17 | Нормализация legacy ISO-дат в Graph API | done |
+| AKS-18 | Аудит AKS на слабые места: безопасность, устойчивость, целостность данных, тесты, docs/CLI, упаковка | done |
+| AKS-19 | Исправить P1/P2 аудита AKS-18: безопасность, устойчивость, данные (батч A) | done |
+| AKS-20 | Батч B: redact metadata/истории/remote, skills audit, numeric flags, file modes | done |
+| AKS-21 | Батч C: транзакции задач/governance/maintain, savepoints, busy retry, lock TASKS.md, ID задач | done |
+| AKS-22 | Анализ и дизайн интеграции AKS с Jira, Confluence и другими трекерами | done |
+| AKS-23 | План внедрения Jira/Confluence-интеграции по рекомендациям AKS-22 | done |
+| AKS-24 | T-01/T-02: последовательности номеров задач и CLI project numbering | done |
+| AKS-25 | T-03: merge/rebind project-scoped данных и последовательностей, project unarchive | done |
+| AKS-26 | T-04: doctor предупреждает о несогласованной нумерации, документация и глоссарий | in progress |
