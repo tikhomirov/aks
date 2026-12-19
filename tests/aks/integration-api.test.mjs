@@ -168,9 +168,13 @@ test('public memory roundtrip preserves redaction and full-record versions', (t)
 
 test('public API exposes TDD status, blocks done without green tests and deduplicates task operations', (t) => {
   const { home, store, context } = fixture(t);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-api-tdd-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(work, 'app.mjs'), 'export const value = 1;\n');
   const ts = Date.now();
   let db = openMemory({ p: paths({ home }) });
   try {
+    db.prepare('UPDATE projects SET path = ? WHERE id = ?').run(work, context.projectId);
     db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, tdd_required, dor, created_at, updated_at, revision)
       VALUES('TST-1', ?, 1, 'API TDD task', 'in_progress', '["code"]', 1, '{}', ?, ?, 1)`)
       .run(context.projectId, ts, ts);
@@ -183,13 +187,23 @@ test('public API exposes TDD status, blocks done without green tests and dedupli
   assert.equal(status.repair_attempts, 0);
   assert.throws(() => store.taskDone(context, { taskId: 'TST-1', operationId: 'done-1' }), /tests_pass|failing_test_exists/);
 
-  const first = store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'failing', operationId: 'rec-1' });
-  const retried = store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'failing', operationId: 'rec-1' });
-  assert.equal(retried.test.status, 'failing');
+  const first = store.taskRun(context, {
+    taskId: 'TST-1', name: 'api.test', kind: 'test', expect: 'fail', reason: 'AssertionError',
+    command: "node -e \"console.error('AssertionError: expected failure'); process.exit(1)\"", operationId: 'rec-1',
+  });
+  const retried = store.taskRun(context, {
+    taskId: 'TST-1', name: 'api.test', kind: 'test', expect: 'fail', reason: 'AssertionError',
+    command: "node -e \"console.error('AssertionError: expected failure'); process.exit(1)\"", operationId: 'rec-1',
+  });
+  assert.equal(retried.run.run_id, first.run.run_id);
+  assert.equal(retried.run.valid, true);
   assert.equal(first.tdd.failing_test_exists, true);
   assert.equal(store.tddStatus(context, { taskId: 'TST-1' }).tests_pass, false);
 
-  store.taskRecordTest(context, { taskId: 'TST-1', name: 'api.test', status: 'passing', operationId: 'rec-2' });
+  store.taskRun(context, {
+    taskId: 'TST-1', name: 'api.test', kind: 'test', expect: 'pass',
+    command: "node -e \"process.exit(0)\"", operationId: 'rec-2',
+  });
   status = store.tddStatus(context, { taskId: 'TST-1' });
   assert.equal(status.failing_test_exists, true);
   assert.equal(status.tests_pass, true);
@@ -409,11 +423,18 @@ test('full task lifecycle over integration API with gates, operation ids and rev
     taskId, field: 'acceptance_criteria', value: 'Different', operationId: 'dor-acceptance_criteria',
   }), /Operation ID/);
 
-  const red = store.taskRecordTest(context, { taskId, name: 'life.test', status: 'failing', operationId: 'red-1' });
+  const red = store.taskRun(context, {
+    taskId, name: 'life.test', kind: 'test', expect: 'fail', reason: 'AssertionError',
+    command: "node -e \"console.error('AssertionError: expected failure'); process.exit(1)\"", operationId: 'red-1',
+  });
   assert.equal(red.tdd.failing_test_exists, true);
   assert.equal(red.tdd.tests_pass, false);
-  const redReplay = store.taskRecordTest(context, { taskId, name: 'life.test', status: 'failing', operationId: 'red-1' });
-  assert.equal(redReplay.test.status, 'failing');
+  assert.equal(red.run.valid, true);
+  const redReplay = store.taskRun(context, {
+    taskId, name: 'life.test', kind: 'test', expect: 'fail', reason: 'AssertionError',
+    command: "node -e \"console.error('AssertionError: expected failure'); process.exit(1)\"", operationId: 'red-1',
+  });
+  assert.equal(redReplay.run.run_id, red.run.run_id);
 
   const started = store.taskStart(context, { description: 'API lifecycle task', operationId: 'start-1' });
   assert.equal(started.id, taskId, 'blocked start is not stored as a completed operation');
@@ -421,14 +442,18 @@ test('full task lifecycle over integration API with gates, operation ids and rev
   const alreadyStarted = store.taskStart(context, { taskId, operationId: 'start-2' });
   assert.equal(alreadyStarted.status, 'in_progress');
 
-  store.taskRecordTest(context, { taskId, name: 'life.test', status: 'passing', operationId: 'green-1' });
+  store.taskRun(context, {
+    taskId, name: 'life.test', kind: 'test', expect: 'pass',
+    command: "node -e \"process.exit(0)\"", operationId: 'green-1',
+  });
   store.taskCoverage(context, { taskId, percent: 90, operationId: 'cov-1' });
   store.taskMutation(context, { taskId, score: 70, operationId: 'mut-1' });
   for (const check of ['lint', 'typecheck', 'build']) {
-    const recorded = store.taskCheck(context, {
-      taskId, name: check, status: 'passed', command: `npm run ${check}`, operationId: `check-${check}`,
+    const recorded = store.taskRun(context, {
+      taskId, name: check, kind: 'check', expect: 'pass',
+      command: "node -e \"process.exit(0)\"", operationId: `check-${check}`,
     });
-    assert.equal(recorded.check.status, 'passed');
+    assert.equal(recorded.run.valid, true);
   }
   const dry = store.taskReport(context, { taskId, dryRun: true, operationId: 'report-dry' });
   assert.equal(dry.dryRun, true);
@@ -439,13 +464,15 @@ test('full task lifecycle over integration API with gates, operation ids and rev
   assert.deepEqual(reportReplay, report);
   fs.writeFileSync(report.file, `# ${taskId}. API lifecycle\n\nRED: life.test failed before implementation.\nGREEN: life.test passed after implementation.\n`);
 
-  assert.throws(() => store.taskVerify(context, { taskId, role: 'human', note: 'not allowed' }), /human|verifier/i);
-  assert.throws(() => store.taskVerify(context, { taskId, note: 'unassigned check' }), /no assignee|assigned implementer/i);
+  const verifierContext = { ...context, agentId: 'agent-verifier' };
+  assert.throws(() => store.taskVerify(verifierContext, { taskId, role: 'human', note: 'not allowed' }), /human|verifier/i);
+  assert.throws(() => store.taskVerify(verifierContext, { taskId, note: 'unassigned check' }), /no assignee|assigned implementer/i);
   store.taskAssign(context, { taskId, role: 'implementer', assignee: 'agent-implementer' });
-  const verified = store.taskVerify(context, { taskId, note: 'independent checks passed', operationId: 'verify-1' });
+  assert.throws(() => store.taskVerify(context, { taskId, note: 'self check' }), /self|different agent/i);
+  const verified = store.taskVerify(verifierContext, { taskId, note: 'independent checks passed', operationId: 'verify-1' });
   assert.equal(verified.verification.role, 'verifier');
   const afterVerify = store.taskGet(context, { taskId });
-  assert.equal(afterVerify.tdd.verifier.actor, 'agent-life');
+  assert.equal(afterVerify.tdd.verifier.actor, 'agent-verifier');
 
   const revBeforeDone = afterVerify.revision;
   assert.throws(() => store.taskDone(context, {

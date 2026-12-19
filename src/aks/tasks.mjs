@@ -1,9 +1,17 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { transaction } from './db.mjs';
 import { enqueueTrackerEvent } from './integrations/outbox.mjs';
 import { currentProject, projectById } from './project.mjs';
+import {
+  artifactSnapshot,
+  executeCommand,
+  publicEnvironment,
+  redFailureIsEnvironment,
+  redReasonMatches,
+} from './evidence.mjs';
 import { hashText, now, withFileLock, writeFileAtomic } from './util.mjs';
 
 export const TASK_STATUSES = {
@@ -436,55 +444,130 @@ function requireQualityProjectPath(project) {
   if (!project.path && project.code) throw projectPathError(project);
 }
 
-export function tddStatus(db, task, quality = null) {
+export function tddStatus(db, task, quality = null, projectOverride = null) {
   const config = quality ?? qualitySettings(null);
   const tags = taskTags(task);
-  const tests = db.prepare('SELECT * FROM task_tests WHERE task_id = ? ORDER BY id').all(task.id);
+  const project = projectOverride ?? db.prepare('SELECT * FROM projects WHERE id = ?').get(task.project_id) ?? null;
+  let artifact = null;
+  if (project) {
+    try { artifact = artifactSnapshot(project); } catch { artifact = null; }
+  }
+  const artifactId = artifact?.id ?? null;
+  const epoch = Number(task.evidence_epoch ?? 0);
+  const legacyTests = db.prepare('SELECT * FROM task_tests WHERE task_id = ? ORDER BY id').all(task.id);
   const repairs = db.prepare('SELECT * FROM test_repairs WHERE task_id = ? ORDER BY attempt, id').all(task.id);
   let checkRows = [];
   try {
     checkRows = db.prepare('SELECT * FROM task_checks WHERE task_id = ? ORDER BY name').all(task.id);
   } catch { /* older database opened read-only */ }
-  const verification = db.prepare("SELECT * FROM task_verifications WHERE task_id = ? AND role = 'verifier' ORDER BY id DESC LIMIT 1").get(task.id) ?? null;
-  const humanReview = db.prepare("SELECT * FROM task_verifications WHERE task_id = ? AND role = 'human' ORDER BY id DESC LIMIT 1").get(task.id) ?? null;
+  let runs = [];
+  try {
+    runs = db.prepare('SELECT * FROM task_runs WHERE task_id = ? ORDER BY id').all(task.id);
+  } catch { /* older database opened read-only */ }
+  const epochRuns = runs.filter((run) => Number(run.epoch ?? 0) === epoch);
+  const verifications = db.prepare('SELECT * FROM task_verifications WHERE task_id = ? ORDER BY id DESC').all(task.id);
+  const currentVerification = (role) => verifications.find((row) => (
+    row.role === role
+    && Number(row.epoch ?? 0) === epoch
+    && (row.artifact_id ?? null) === artifactId
+  )) ?? null;
+  const verification = currentVerification('verifier');
+  const humanReview = currentVerification('human');
   const storedRequired = task.tdd_required;
   const required = storedRequired === null || storedRequired === undefined
     ? tddRequiredFor(config, tags, undefined, task.description)
     : Boolean(storedRequired);
+
+  const testRuns = epochRuns.filter((run) => run.kind === 'test');
+  const testNames = new Set([...legacyTests.map((entry) => entry.name), ...testRuns.map((run) => run.name)]);
+  const tests = [...testNames].map((name) => {
+    const legacy = legacyTests.find((entry) => entry.name === name) ?? null;
+    const nameRuns = testRuns.filter((run) => run.name === name);
+    const latest = nameRuns[nameRuns.length - 1] ?? null;
+    const currentGreen = latest
+      && latest.expected === 'pass'
+      && latest.status === 'passed'
+      && Number(latest.env_ok) === 1
+      && artifactId !== null
+      && latest.artifact_id === artifactId
+      ? latest
+      : null;
+    const validRed = nameRuns.filter((run) => (
+      run.expected === 'fail'
+      && run.status === 'failed'
+      && Number(run.reason_ok) === 1
+      && Number(run.env_ok) === 1
+    )).pop() ?? null;
+    let status = 'unverified';
+    if (currentGreen) status = 'passing';
+    else if (latest?.expected === 'fail' && latest.status === 'failed') status = 'failing';
+    else if (latest?.status === 'failed') status = 'failing';
+    else if (latest) status = 'stale';
+    else if (legacy?.status === 'passing') status = 'unverified';
+    else if (legacy?.status === 'failing') status = 'failing';
+    return {
+      name,
+      type: latest?.type || legacy?.type || DEFAULT_TEST_TYPE,
+      status,
+      verified: Boolean(currentGreen),
+      ever_failed: Boolean(validRed || Number(legacy?.ever_failed ?? 0) === 1),
+      red_verified: Boolean(validRed),
+      run_id: latest?.run_id ?? null,
+      artifact_id: latest?.artifact_id ?? null,
+      updated_at: latest?.created_at ?? legacy?.updated_at ?? null,
+    };
+  });
   const failingTest = tests.some((entry) => entry.status === 'failing');
-  const failing_test_exists = tests.some((entry) => entry.status === 'failing' || Number(entry.ever_failed) === 1);
-  const tests_pass = tests.length > 0 && tests.every((entry) => entry.status === 'passing');
+  const failing_test_exists = tests.some((entry) => entry.red_verified);
+  const tests_pass = tests.length > 0 && tests.every((entry) => entry.verified && entry.status === 'passing');
   const mutation_score = task.mutation_score === null || task.mutation_score === undefined ? null : Number(task.mutation_score);
   const mutationMin = Number(config.tdd?.mutation_score_min ?? 60);
   const mutationOk = mutation_score === null || mutation_score >= mutationMin;
-  const checksByName = new Map(checkRows.map((row) => [row.name, row]));
+  const checkRuns = epochRuns.filter((run) => run.kind === 'check');
+  const currentCheckRun = (name) => {
+    const latest = checkRuns.filter((run) => run.name === name).pop() ?? null;
+    if (!latest) return null;
+    return latest.expected === 'pass'
+      && latest.status === 'passed'
+      && Number(latest.env_ok) === 1
+      && artifactId !== null
+      && latest.artifact_id === artifactId
+      ? latest
+      : null;
+  };
+  const checkRowsByName = new Map(checkRows.map((row) => [row.name, row]));
   const requiredChecks = (config.checks ?? []).filter((entry) => entry.required !== false);
   const securityRequired = tags.some((tag) => (config.security_checks_required_for ?? []).includes(tag));
   const requiredSecurityChecks = securityRequired ? (config.security_checks ?? []) : [];
   const requiredCheckNames = [...new Set([...requiredChecks.map((entry) => entry.name), ...requiredSecurityChecks])];
-  const checkNames = [...new Set([...requiredCheckNames, ...checkRows.map((row) => row.name)])];
+  const checkNames = [...new Set([...requiredCheckNames, ...checkRows.map((row) => row.name), ...checkRuns.map((run) => run.name)])];
   const checks = checkNames.map((name) => {
-    const row = checksByName.get(name);
+    const row = checkRowsByName.get(name);
+    const run = currentCheckRun(name);
+    const latestRun = checkRuns.filter((entry) => entry.name === name).pop() ?? null;
     const configEntry = requiredChecks.find((entry) => entry.name === name);
     return {
       name,
-      status: row?.status ?? 'missing',
-      command: row?.command ?? configEntry?.command ?? null,
-      output: row?.output ?? null,
+      status: run ? 'passed' : (latestRun?.status === 'failed' ? 'failed' : (row?.status === 'failed' ? 'failed' : (row ? 'unverified' : 'missing'))),
+      verified: Boolean(run),
+      command: latestRun?.command ?? row?.command ?? configEntry?.command ?? null,
+      output: latestRun?.output_excerpt ?? row?.output ?? null,
+      run_id: run?.run_id ?? latestRun?.run_id ?? null,
+      artifact_id: latestRun?.artifact_id ?? null,
       required: requiredCheckNames.includes(name),
-      updated_at: row?.updated_at ?? null,
+      updated_at: latestRun?.created_at ?? row?.updated_at ?? null,
     };
   });
-  const checks_passed = requiredCheckNames.every((name) => checksByName.get(name)?.status === 'passed');
+  const checks_passed = requiredCheckNames.every((name) => Boolean(currentCheckRun(name)));
   const required_test_types = Array.isArray(config.dod?.require_test_types) ? config.dod.require_test_types : [];
   const test_types = [...new Set(tests.map((entry) => entry.type || DEFAULT_TEST_TYPE))];
   const missing_test_types = required_test_types.filter(
-    (type) => !tests.some((entry) => (entry.type || DEFAULT_TEST_TYPE) === type && entry.status === 'passing'),
+    (type) => !tests.some((entry) => (entry.type || DEFAULT_TEST_TYPE) === type && entry.verified && entry.status === 'passing'),
   );
   const issues = [];
   if (required) {
-    if (!failing_test_exists) issues.push('failing_test_exists: no failing test recorded');
-    if (!tests_pass) issues.push('tests_pass: tests are missing or not all passing');
+    if (!failing_test_exists) issues.push('failing_test_exists: no verified failing run recorded');
+    if (!tests_pass) issues.push('tests_pass: tests are missing, unverified, or not all passing on the current artifact');
   }
   if (required && mutation_score !== null && !mutationOk) {
     issues.push(`mutation_score: ${mutation_score} < ${mutationMin}`);
@@ -508,6 +591,8 @@ export function tddStatus(db, task, quality = null) {
   const baseScore = task.score === null || task.score === undefined ? Number(config.max ?? 10) : Number(task.score);
   return {
     task_id: task.id,
+    artifact_id: artifactId,
+    evidence_epoch: epoch,
     required,
     failing_test_exists,
     failing_test_present: failingTest,
@@ -517,29 +602,39 @@ export function tddStatus(db, task, quality = null) {
     coverage_percent: task.coverage_percent === null || task.coverage_percent === undefined ? null : Number(task.coverage_percent),
     repair_attempts: Number(task.repair_attempts ?? 0),
     repair_limit: Number(config.repair_limit ?? REPAIR_LIMIT),
-    tests: tests.map((entry) => ({
-      name: entry.name,
-      type: entry.type || DEFAULT_TEST_TYPE,
-      status: entry.status,
-      ever_failed: Boolean(entry.ever_failed),
-      updated_at: entry.updated_at,
-    })),
+    tests,
     test_types,
     required_test_types,
     missing_test_types,
     checks,
     required_checks: requiredCheckNames,
     checks_passed,
+    runs: runs.map((run) => ({
+      run_id: run.run_id,
+      name: run.name,
+      kind: run.kind,
+      type: run.type,
+      expected: run.expected,
+      status: run.status,
+      exit_code: run.exit_code,
+      valid: run.expected === 'fail'
+        ? run.status === 'failed' && Number(run.reason_ok) === 1 && Number(run.env_ok) === 1
+        : run.status === 'passed' && Number(run.env_ok) === 1 && artifactId !== null && run.artifact_id === artifactId,
+      current: run.artifact_id === artifactId && Number(run.epoch ?? 0) === epoch,
+      artifact_id: run.artifact_id,
+      executor: run.executor,
+      created_at: run.created_at,
+    })),
     repairs: repairs.map((entry) => ({
       attempt: entry.attempt,
       error: entry.error,
       created_at: entry.created_at,
     })),
     verifier: verification
-      ? { status: verification.status, note: verification.note, role: verification.role, actor: verification.actor ?? null, created_at: verification.created_at }
+      ? { status: verification.status, note: verification.note, role: verification.role, actor: verification.actor ?? null, artifact_id: verification.artifact_id ?? null, created_at: verification.created_at }
       : null,
     human_review: humanReview
-      ? { status: humanReview.status, note: humanReview.note, role: humanReview.role, actor: humanReview.actor ?? null, created_at: humanReview.created_at }
+      ? { status: humanReview.status, note: humanReview.note, role: humanReview.role, actor: humanReview.actor ?? null, artifact_id: humanReview.artifact_id ?? null, created_at: humanReview.created_at }
       : null,
     issues,
     score_penalty,
@@ -813,7 +908,7 @@ export function getTask(db, project, taskId) {
     ...task,
     tags: taskTags(task),
     dor: taskDor(task),
-    tdd: tddStatus(db, task, quality),
+    tdd: tddStatus(db, task, quality, project),
     events,
   };
 }
@@ -879,7 +974,7 @@ export function reopenTask(db, { project, taskId, note = null, operationId = nul
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (!isFinalStatus(current.status)) throw new Error(`Task ${current.id} is not closed: ${TASK_STATUSES[current.status]}`);
     const timestamp = now();
-    db.prepare('UPDATE tasks SET status = ?, score = NULL, score_breakdown = NULL, closed_at = NULL, updated_at = ?, revision = revision + 1 WHERE id = ?')
+    db.prepare('UPDATE tasks SET status = ?, score = NULL, score_breakdown = NULL, closed_at = NULL, evidence_epoch = evidence_epoch + 1, updated_at = ?, revision = revision + 1 WHERE id = ?')
       .run('in_progress', timestamp, current.id);
     recordEvent(db, current, 'reopened', { from: current.status, to: 'in_progress', note });
     return db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
@@ -927,6 +1022,170 @@ export function recordTest(db, { project, taskId, name, status, type = DEFAULT_T
     const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
     const test = db.prepare('SELECT * FROM task_tests WHERE task_id = ? AND name = ?').get(current.id, cleanName);
     return { task: updated, test, tdd: tddStatus(db, updated, quality) };
+  });
+  return result;
+}
+
+export function recordRun(db, {
+  project,
+  taskId,
+  name,
+  kind = 'test',
+  type = DEFAULT_TEST_TYPE,
+  command,
+  expect = 'pass',
+  reason = null,
+  timeoutMs = 120_000,
+  executor = 'cli',
+  operationId = null,
+  expectedRevision = undefined,
+  env = process.env,
+} = {}) {
+  const cleanName = String(name ?? '').trim();
+  if (!cleanName) throw new Error('Run name is required: --name <test_or_check_name>');
+  const cleanKind = String(kind ?? 'test').trim().toLowerCase();
+  if (!['test', 'check'].includes(cleanKind)) throw new Error('Run kind must be test or check');
+  const testType = cleanKind === 'test' ? normalizeTestType(type) : DEFAULT_TEST_TYPE;
+  const cleanExpect = String(expect ?? 'pass').trim().toLowerCase();
+  if (!['pass', 'fail'].includes(cleanExpect)) throw new Error('Run expect must be pass or fail');
+  const cleanReason = reason === null || reason === undefined ? null : String(reason).trim();
+  if (cleanExpect === 'fail' && !cleanReason) {
+    throw new Error('RED run requires --reason: the expected failure reason must be recorded');
+  }
+  const cleanCommand = String(command ?? '').trim();
+  if (!cleanCommand) throw new Error('Run command is required: --command <command>');
+  const cleanExecutor = String(executor ?? '').trim();
+  if (!cleanExecutor) throw new Error('Run executor is required: --actor <id>');
+  const timeout = Number(timeoutMs);
+  if (!Number.isFinite(timeout) || timeout < 1 || timeout > 3_600_000) throw new Error('Run timeout must be 1..3600000 ms');
+  const task = findTask(db, project, taskId);
+  requireQualityProjectPath(project);
+  const request = {
+    taskId: task.id,
+    name: cleanName,
+    kind: cleanKind,
+    type: testType,
+    command: cleanCommand,
+    expect: cleanExpect,
+    reason: cleanReason,
+    timeoutMs: timeout,
+    executor: cleanExecutor,
+  };
+  const requestHash = hashText(JSON.stringify({ action: 'task_run', request, expectedRevision: expectedRevision ?? null }));
+  if (operationId) {
+    const previous = db.prepare('SELECT * FROM task_operations WHERE id = ?').get(operationId);
+    if (previous) {
+      if (previous.request_hash !== requestHash) throw new Error('Operation ID already used with a different request');
+      return JSON.parse(previous.result);
+    }
+  }
+  const precheck = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+  if (isFinalStatus(precheck.status)) throw new Error(`Cannot run evidence for closed task ${precheck.id}: ${TASK_STATUSES[precheck.status]}`);
+  if (expectedRevision !== undefined && expectedRevision !== null) {
+    if (!Number.isInteger(expectedRevision) || expectedRevision < 1) throw new Error('expectedRevision must be a positive integer');
+    if (Number(precheck.revision) !== expectedRevision) {
+      throw new Error(`Revision conflict: task ${precheck.id} is at revision ${precheck.revision} (expected ${expectedRevision})`);
+    }
+  }
+  const quality = qualitySettings(project.path ?? null);
+  const artifact = artifactSnapshot(project);
+  const execution = executeCommand({ project, command: cleanCommand, timeoutMs: timeout, env });
+  const envFailure = redFailureIsEnvironment(execution.output, execution.exitCode, execution.signal, execution.error);
+  const envOk = execution.status !== 'error' && execution.exitCode !== null && !execution.signal && !execution.error && !envFailure;
+  const reasonOk = cleanExpect === 'fail' ? redReasonMatches(execution.output, cleanReason) : true;
+  const valid = cleanExpect === 'fail'
+    ? execution.status === 'failed' && envOk && reasonOk
+    : execution.status === 'passed' && envOk;
+  const runId = `run_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
+  const runRoot = project.path ?? process.cwd();
+  const outputPath = path.join(runRoot, '.ai', 'runs', `${task.id}-${runId}.log`);
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  writeFileAtomic(outputPath, execution.output);
+  const relativeOutput = path.relative(runRoot, outputPath).split(path.sep).join('/');
+  const timestamp = now();
+  const result = transaction(db, () => {
+    if (operationId) {
+      const previous = db.prepare('SELECT * FROM task_operations WHERE id = ?').get(operationId);
+      if (previous) {
+        if (previous.request_hash !== requestHash) throw new Error('Operation ID already used with a different request');
+        return JSON.parse(previous.result);
+      }
+    }
+    const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
+    if (isFinalStatus(current.status)) throw new Error(`Cannot run evidence for closed task ${current.id}: ${TASK_STATUSES[current.status]}`);
+    if (expectedRevision !== undefined && expectedRevision !== null && Number(current.revision) !== expectedRevision) {
+      throw new Error(`Revision conflict: task ${current.id} is at revision ${current.revision} (expected ${expectedRevision})`);
+    }
+    const attempt = Number(current.repair_attempts ?? 0);
+    const inserted = db.prepare(`
+      INSERT INTO task_runs(run_id, task_id, epoch, attempt, name, kind, type, expected, status, exit_code, signal,
+        reason, reason_ok, env_ok, command, cwd, environment, artifact_id, artifact, output_path, output_digest,
+        output_excerpt, executor, duration_ms, created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      runId,
+      current.id,
+      Number(current.evidence_epoch ?? 0),
+      attempt,
+      cleanName,
+      cleanKind,
+      testType,
+      cleanExpect,
+      execution.status,
+      execution.exitCode,
+      execution.signal,
+      cleanReason,
+      reasonOk ? 1 : 0,
+      envOk ? 1 : 0,
+      cleanCommand,
+      project.path,
+      JSON.stringify(publicEnvironment(execution.env)),
+      artifact.id,
+      JSON.stringify(artifact),
+      relativeOutput,
+      execution.outputDigest,
+      execution.output.slice(0, 4000),
+      cleanExecutor,
+      execution.durationMs,
+      timestamp,
+    );
+    const run = db.prepare('SELECT * FROM task_runs WHERE id = ?').get(Number(inserted.lastInsertRowid));
+    if (valid && cleanKind === 'test') {
+      const status = cleanExpect === 'fail' ? 'failing' : 'passing';
+      const existing = db.prepare('SELECT * FROM task_tests WHERE task_id = ? AND name = ?').get(current.id, cleanName);
+      if (existing) {
+        db.prepare('UPDATE task_tests SET status = ?, type = ?, ever_failed = MAX(ever_failed, ?), updated_at = ? WHERE id = ?')
+          .run(status, testType, cleanExpect === 'fail' ? 1 : 0, timestamp, existing.id);
+      } else {
+        db.prepare('INSERT INTO task_tests(task_id, name, type, status, ever_failed, created_at, updated_at) VALUES(?,?,?,?,?,?,?)')
+          .run(current.id, cleanName, testType, status, cleanExpect === 'fail' ? 1 : 0, timestamp, timestamp);
+      }
+    }
+    if (valid && cleanKind === 'check') {
+      const existing = db.prepare('SELECT * FROM task_checks WHERE task_id = ? AND name = ?').get(current.id, cleanName);
+      if (existing) {
+        db.prepare('UPDATE task_checks SET status = ?, command = ?, output = ?, updated_at = ? WHERE id = ?')
+          .run(cleanExpect === 'fail' ? 'failed' : 'passed', cleanCommand, execution.output.slice(0, 4000), timestamp, existing.id);
+      } else {
+        db.prepare('INSERT INTO task_checks(task_id, name, status, command, output, created_at, updated_at) VALUES(?,?,?,?,?,?,?)')
+          .run(current.id, cleanName, cleanExpect === 'fail' ? 'failed' : 'passed', cleanCommand, execution.output.slice(0, 4000), timestamp, timestamp);
+      }
+    }
+    db.prepare('UPDATE tasks SET updated_at = ?, revision = revision + 1 WHERE id = ?').run(timestamp, current.id);
+    const label = cleanKind === 'check' ? 'check' : 'test';
+    const outcome = valid ? (cleanExpect === 'fail' ? 'red' : (cleanKind === 'check' ? 'passed' : 'green')) : 'invalid';
+    recordEvent(db, current, `run:${label}:${outcome}`, { note: `${cleanName} (${runId})` });
+    const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
+    const response = {
+      run: { ...run, valid },
+      task: updated,
+      tdd: tddStatus(db, updated, quality, project),
+    };
+    if (operationId) {
+      db.prepare('INSERT INTO task_operations(id, request_hash, result, created_at) VALUES(?,?,?,?)')
+        .run(operationId, requestHash, JSON.stringify(response), timestamp);
+    }
+    return response;
   });
   return result;
 }
@@ -1174,15 +1433,27 @@ export function verifyTask(db, {
   }, () => {
     const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(task.id);
     if (isFinalStatus(current.status)) throw new Error(`Task ${current.id} is already closed: ${TASK_STATUSES[current.status]}`);
-    if (current.assignee && agentId && String(current.assignee) === String(agentId)) {
+    const actorKey = (value) => String(value ?? '').trim().toLowerCase();
+    if (current.assignee && agentId && actorKey(current.assignee) === actorKey(agentId)) {
       throw new Error('Verifier must be a different agent/thread than assignee');
+    }
+    if (cleanRole === 'verifier' && agentId) {
+      const epoch = Number(current.evidence_epoch ?? 0);
+      const executors = db.prepare('SELECT DISTINCT executor FROM task_runs WHERE task_id = ? AND epoch = ?')
+        .all(current.id, epoch)
+        .map((row) => actorKey(row.executor))
+        .filter(Boolean);
+      if (executors.includes(actorKey(agentId))) {
+        throw new Error('Verifier must be a different agent/thread than executors of this attempt (self-verification rejected)');
+      }
     }
     if (cleanRole === 'verifier' && agentId && !current.assignee) {
       throw new Error(`Task ${current.id} has no assignee; an independent verifier requires an assigned implementer`);
     }
+    const artifact = artifactSnapshot(project);
     const status = fail ? 'fail' : 'pass';
     if (!fail && cleanRole === 'verifier') {
-      const tdd = tddStatus(db, current, quality);
+      const tdd = tddStatus(db, current, quality, project);
       const hard = [];
       if (tdd.required) {
         if (!tdd.failing_test_exists) hard.push('failing_test_exists is false');
@@ -1191,12 +1462,16 @@ export function verifyTask(db, {
       if (hard.length) throw new Error(`Verifier rejected task ${current.id}: ${hard.join('; ')}`);
     }
     const timestamp = now();
-    db.prepare('INSERT INTO task_verifications(task_id, role, status, note, actor, created_at) VALUES(?,?,?,?,?,?)')
-      .run(current.id, cleanRole, status, note ?? null, actor, timestamp);
+    db.prepare('INSERT INTO task_verifications(task_id, role, status, note, actor, artifact_id, epoch, created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(current.id, cleanRole, status, note ?? null, actor, artifact?.id ?? null, Number(current.evidence_epoch ?? 0), timestamp);
     db.prepare('UPDATE tasks SET updated_at = ?, revision = revision + 1 WHERE id = ?').run(timestamp, current.id);
     recordEvent(db, current, `${cleanRole}:${status}`, { note: note ?? null });
     const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(current.id);
-    return { task: updated, verification: { status, note: note ?? null, role: cleanRole }, tdd: tddStatus(db, updated, quality) };
+    return {
+      task: updated,
+      verification: { status, note: note ?? null, role: cleanRole, artifact_id: artifact?.id ?? null },
+      tdd: tddStatus(db, updated, quality, project),
+    };
   });
 }
 
@@ -1242,7 +1517,7 @@ function reportHasTddCycle(file) {
 
 function completionGates(db, project, task, quality, { requireReportFile = false } = {}) {
   const tags = taskTags(task);
-  const tdd = tddStatus(db, task, quality);
+  const tdd = tddStatus(db, task, quality, project);
   const dodRequired = dodRequiredFor(quality, tags);
   const gates = Array.isArray(quality.quality_gates) && quality.quality_gates.length
     ? new Set(quality.quality_gates)

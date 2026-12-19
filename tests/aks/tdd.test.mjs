@@ -63,8 +63,9 @@ test('TDD start hook blocks implementation without a failing test and allows tag
     assert.equal(shownPlanned.tdd.tests_pass, false);
 
     setDor(s, id);
-    const recorded = s.json(['test', 'record', '--task', id, '--status', 'failing', '--name', 'feature.test']);
-    assert.equal(recorded.test.status, 'failing');
+    const recorded = recordRunTest(s, id, 'failing', 'feature.test');
+    assert.equal(recorded.run.status, 'failed');
+    assert.equal(recorded.run.valid, true);
 
     const started = s.json(['task', 'start', 'Add feature hook', '--require-failing-test']);
     assert.equal(started.task.id, id, 're-running start reuses the planned task');
@@ -76,7 +77,7 @@ test('TDD start hook blocks implementation without a failing test and allows tag
     assert.ok(status.tdd.score_penalty > 0, 'unmet TDD criteria must reduce score');
     assert.ok(status.tdd.adjusted_score < 10);
 
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
     status = s.json(['task', 'show', id]);
     assert.equal(status.tdd.failing_test_exists, true, 'red phase is preserved in history');
     assert.equal(status.tdd.tests_pass, true);
@@ -144,7 +145,7 @@ function startCodeTask(s, description = 'Add code feature', extraTags = []) {
   assert.equal(blocked.status, 1);
   const id = taskIdFromError(blocked.stderr);
   setDor(s, id);
-  s.json(['test', 'record', '--task', id, '--status', 'failing', '--name', 'feature.test']);
+  recordRunTest(s, id, 'failing', 'feature.test');
   const started = s.json(['task', 'start', id]);
   assert.equal(started.task.status, 'in_progress');
   return id;
@@ -155,9 +156,24 @@ function writeReport(s, taskId, text = '# Report\n\n## Self-check\nRED: feature.
   fs.writeFileSync(path.join(s.project, 'Reports', `${taskId}.md`), `# ${taskId}. Report\n\n${text}`);
 }
 
+function recordRunTest(s, taskId, status, name = 'feature.test', { type = 'unit', actor = 'agent-impl', operationId = null } = {}) {
+  const failing = status === 'failing';
+  const args = [
+    'task', 'run', '--task', taskId, '--name', name, '--kind', 'test', '--type', type, '--actor', actor,
+    '--expect', failing ? 'fail' : 'pass',
+    '--command', failing
+      ? "node -e \"console.error('AssertionError: expected failure'); process.exit(1)\""
+      : "node -e \"process.exit(0)\"",
+  ];
+  if (failing) args.push('--reason', 'AssertionError');
+  if (operationId) args.push('--operation-id', operationId);
+  return s.json(args);
+}
+
 function recordChecks(s, taskId, names = ['lint', 'typecheck', 'build']) {
   for (const name of names) {
-    s.json(['check', 'record', '--task', taskId, '--name', name, '--status', 'passed', '--command', `npm run ${name}`]);
+    s.json(['task', 'run', '--task', taskId, '--name', name, '--kind', 'check', '--expect', 'pass',
+      '--actor', 'agent-impl', '--command', "node -e \"process.exit(0)\""]);
   }
 }
 
@@ -176,7 +192,7 @@ test('quality gates block done on mutation failure, missing checks and low tests
     assert.ok(status.tdd.score_penalty >= 3, 'tests_pass failure must reduce score');
     assert.ok(status.tdd.adjusted_score < 10);
 
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
     s.json(['test', 'mutation', '--task', id, '--score', '40']);
     s.json(['task', 'verify', '--task', id, '--note', 'independent verification passed']);
@@ -249,7 +265,7 @@ test('DoR filter blocks start with readable missing fields list and passes after
     const noRed = s.run(['task', 'start', 'Feature with DoR', '--tag', 'code']);
     assert.equal(noRed.status, 1);
     assert.match(noRed.stderr, /TDD violation/);
-    s.json(['test', 'record', '--task', id, '--status', 'failing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'failing', 'feature.test');
     const started = s.json(['task', 'start', 'Feature with DoR', '--tag', 'code']);
     assert.equal(started.task.id, id);
     assert.equal(started.task.status, 'in_progress');
@@ -264,12 +280,13 @@ test('late test and metric writes are rejected after done and duplicate status w
   try {
     s.init();
     const id = startCodeTask(s, 'Late writes task');
-    const first = s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
-    const eventsBefore = s.json(['task', 'show', id]).events.filter((event) => event.action === 'test:passing').length;
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
-    const eventsAfter = s.json(['task', 'show', id]).events.filter((event) => event.action === 'test:passing').length;
-    assert.equal(eventsAfter, eventsBefore, 'repeating the same test status must not create another event');
-    assert.ok(first.test.status === 'passing');
+    const first = recordRunTest(s, id, 'passing', 'feature.test', { operationId: 'late-run-1' });
+    const eventsBefore = s.json(['task', 'show', id]).events.filter((event) => event.action === 'run:test:green').length;
+    const replay = recordRunTest(s, id, 'passing', 'feature.test', { operationId: 'late-run-1' });
+    const eventsAfter = s.json(['task', 'show', id]).events.filter((event) => event.action === 'run:test:green').length;
+    assert.equal(eventsAfter, eventsBefore, 'replaying the same run operation must not create another event');
+    assert.equal(replay.run.run_id, first.run.run_id);
+    assert.equal(first.run.valid, true);
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
     s.json(['test', 'mutation', '--task', id, '--score', '70']);
     recordChecks(s, id);
@@ -293,7 +310,7 @@ test('DoD blocks done for missing report, coverage, verifier and RED/GREEN confi
   try {
     s.init();
     const id = startCodeTask(s, 'DoD gated feature');
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
 
     const noReport = s.run(['task', 'done', id]);
     assert.equal(noReport.status, 1);
@@ -329,7 +346,7 @@ test('DoD blocks done for missing report, coverage, verifier and RED/GREEN confi
     try {
       s2.init();
       const id2 = startCodeTask(s2, 'Report without RED/GREEN');
-      s2.json(['test', 'record', '--task', id2, '--status', 'passing', '--name', 'feature.test']);
+      recordRunTest(s2, id2, 'passing', 'feature.test');
       s2.json(['test', 'coverage', '--task', id2, '--percent', '90']);
       s2.json(['test', 'mutation', '--task', id2, '--score', '75']);
       recordChecks(s2, id2);
@@ -360,7 +377,7 @@ test('role skills define the TDD order and verifier or human approval gates done
     assert.match(protocol, /tdd-test-writer.*→.*tdd-implementer.*→.*verifier/s);
 
     const id = startCodeTask(s, 'Role separated code task', ['security']);
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
     s.json(['test', 'mutation', '--task', id, '--score', '70']);
     recordChecks(s, id);
@@ -433,7 +450,7 @@ test('aks retro aggregates TDD adherence, score, rework and blocked reasons', ()
     assert.match(quality, /required:\s*true/);
 
     const doneId = startCodeTask(s, 'TDD done task');
-    s.json(['test', 'record', '--task', doneId, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, doneId, 'passing', 'feature.test');
     s.json(['test', 'coverage', '--task', doneId, '--percent', '90']);
     s.json(['test', 'mutation', '--task', doneId, '--score', '75']);
     recordChecks(s, doneId);
@@ -445,7 +462,10 @@ test('aks retro aggregates TDD adherence, score, rework and blocked reasons', ()
     s.json(['task', 'status', plain.task.id, 'blocked', '--note', 'waiting for external API credentials']);
 
     s.json(['task', 'reopen', doneId]);
-    // Re-close TDD task to keep retro metrics stable after reopen
+    // Re-close TDD task after reopen: previous evidence belongs to the old epoch.
+    recordRunTest(s, doneId, 'failing', 'feature.test');
+    recordRunTest(s, doneId, 'passing', 'feature.test');
+    recordChecks(s, doneId);
     s.json(['task', 'verify', '--task', doneId]);
     s.json(['task', 'done', doneId, '--score', '8', '--report']);
 
@@ -562,7 +582,7 @@ test('quality_level raises thresholds, requires integration tests and records ch
     const status = s.json(['task', 'show', id]);
     assert.equal(status.tdd.mutation_score_min, 70);
     assert.ok(status.tdd.required_test_types.includes('integration'));
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
     s.json(['test', 'coverage', '--task', id, '--percent', '86']);
     s.json(['test', 'mutation', '--task', id, '--score', '75']);
     recordChecks(s, id);
@@ -572,7 +592,7 @@ test('quality_level raises thresholds, requires integration tests and records ch
     assert.equal(missingIntegration.status, 1);
     assert.match(missingIntegration.stderr, /no passing tests of type integration/);
 
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'api.test', '--type', 'integration']);
+    recordRunTest(s, id, 'passing', 'api.test', { type: 'integration' });
     const done = s.json(['task', 'done', id]);
     assert.equal(done.task.status, 'done');
     const shown = s.json(['task', 'show', id]);
@@ -589,8 +609,8 @@ test('quality_level 3 requires coverage 90, mutation 80 and contract tests', () 
     const qualityFile = path.join(s.project, '.ai', 'quality.yml');
     fs.writeFileSync(qualityFile, fs.readFileSync(qualityFile, 'utf8').replace('quality_level: 1', 'quality_level: 3'));
     const id = startCodeTask(s, 'Level 3 task');
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'api.test', '--type', 'integration']);
+    recordRunTest(s, id, 'passing', 'feature.test');
+    recordRunTest(s, id, 'passing', 'api.test', { type: 'integration' });
     s.json(['test', 'coverage', '--task', id, '--percent', '89']);
     s.json(['test', 'mutation', '--task', id, '--score', '79']);
     recordChecks(s, id);
@@ -604,7 +624,7 @@ test('quality_level 3 requires coverage 90, mutation 80 and contract tests', () 
 
     s.json(['test', 'coverage', '--task', id, '--percent', '90']);
     s.json(['test', 'mutation', '--task', id, '--score', '80']);
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'contract.test', '--type', 'contract']);
+    recordRunTest(s, id, 'passing', 'contract.test', { type: 'contract' });
     const done = s.json(['task', 'done', id]);
     assert.equal(done.task.status, 'done');
   } finally {
@@ -617,11 +637,12 @@ test('failed static check blocks done and check status is exposed in tdd status'
   try {
     s.init();
     const id = startCodeTask(s, 'Checks gated task');
-    s.json(['test', 'record', '--task', id, '--status', 'passing', '--name', 'feature.test']);
+    recordRunTest(s, id, 'passing', 'feature.test');
     s.json(['test', 'coverage', '--task', id, '--percent', '85']);
     s.json(['test', 'mutation', '--task', id, '--score', '70']);
     recordChecks(s, id);
-    s.json(['check', 'record', '--task', id, '--name', 'lint', '--status', 'failed', '--command', 'npm run lint', '--output', '3 errors']);
+    s.json(['task', 'run', '--task', id, '--name', 'lint', '--kind', 'check', '--expect', 'pass', '--actor', 'agent-impl',
+      '--command', "node -e \"console.error('3 errors'); process.exit(1)\""]);
     writeReport(s, id);
     s.json(['task', 'verify', '--task', id]);
     const blocked = s.run(['task', 'done', id]);
@@ -631,7 +652,8 @@ test('failed static check blocks done and check status is exposed in tdd status'
     assert.equal(status.checks_passed, false);
     assert.ok(status.checks.some((entry) => entry.name === 'lint' && entry.status === 'failed'));
 
-    s.json(['check', 'record', '--task', id, '--name', 'lint', '--status', 'passed', '--command', 'npm run lint']);
+    s.json(['task', 'run', '--task', id, '--name', 'lint', '--kind', 'check', '--expect', 'pass', '--actor', 'agent-impl',
+      '--command', "node -e \"process.exit(0)\""]);
     const done = s.json(['task', 'done', id]);
     assert.equal(done.task.status, 'done');
   } finally {

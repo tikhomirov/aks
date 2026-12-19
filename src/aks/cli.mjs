@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
-import { backupDatabases } from './backup.mjs';
+import { backupDatabases, restoreBackupSet } from './backup.mjs';
 import { doctor } from './doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory } from './db.mjs';
 import { listScenarios, runEval } from './eval.mjs';
@@ -56,6 +56,7 @@ import {
   recordCoverage,
   recordMutation,
   recordRepair,
+  recordRun,
   recordTest,
   qualitySettings,
   reopenTask,
@@ -138,12 +139,13 @@ Main:
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
+  aks task run --task <ID> --name <name> --kind test|check [--type unit|integration|e2e|contract] --command "CMD" --expect pass|fail [--reason TEXT] [--actor ID] [--timeout MS] [--operation-id ID] [--expected-revision N]
   aks test record --task <ID> --status failing|passing --name <name> [--type unit|integration|e2e|contract] | repair --task <ID> [--error text]
   aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>
   aks check record --task <ID> --name <name> --status passed|failed [--command CMD] [--output TEXT] | status --task <ID>
   aks policy print [bootstrap|routing] | aks policy sync
   aks doctor [--project] [--quiet] [--json]
-  aks backup | aks timers install|remove|status | aks stats
+  aks backup [--dry-run] [--keep N] | aks backup restore <stamp> [--dry-run] | aks timers install|remove|status | aks stats
   aks eval list | aks eval run --cmd "..." [--runs 3] [--only id]
   aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version
 
@@ -1740,6 +1742,30 @@ export async function run(argv = process.argv.slice(2)) {
         output(task.tdd, { json, text: formatTddStatus(task.tdd) });
         return 0;
       }
+      if (action === 'run') {
+        const result = recordRun(memoryDb, {
+          project,
+          taskId: flags.task ?? positional[2],
+          name: flags.name ?? flags.test ?? positional[3],
+          kind: flags.kind ?? 'test',
+          type: flags.type,
+          command: flags.command,
+          expect: flags.expect ?? 'pass',
+          reason: flags.reason ?? null,
+          timeoutMs: flags.timeout !== undefined ? Number(flags.timeout) : undefined,
+          executor: flags.actor ?? flags['agent-id'] ?? process.env.AKS_ACTOR ?? 'cli',
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
+        const outcome = result.run.valid
+          ? (result.run.expected === 'fail' ? 'RED' : 'GREEN')
+          : 'INVALID';
+        output(result, {
+          json,
+          text: `Run ${result.run.run_id}: ${outcome} (${result.run.kind} ${result.run.name}, exit ${result.run.exit_code ?? '—'}) for ${result.task.id}\noutput: ${result.run.output_path}`,
+        });
+        return 0;
+      }
       if (action === 'report') {
         const result = createReport(memoryDb, {
           project,
@@ -1986,6 +2012,18 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'backup') {
+    if (positional[1] === 'restore') {
+      const stamp = positional[2] ?? flags.stamp;
+      if (!stamp) throw new Error('Need backup stamp: aks backup restore <stamp>');
+      const result = restoreBackupSet(p, { stamp: String(stamp), dryRun: flags['dry-run'] === true });
+      output(result, {
+        json,
+        text: result.dryRun
+          ? `Dry run: restore ${stamp}: ${result.files.map((item) => item.target).join(', ')}`
+          : `Restored ${stamp}: ${result.files.map((item) => item.target).join(', ')}`,
+      });
+      return 0;
+    }
     const keep = flags.keep === undefined ? 14 : Number(flags.keep);
     if (!Number.isInteger(keep) || keep < 1) throw new Error('--keep must be a positive integer');
     const result = backupDatabases(p, { dryRun: flags['dry-run'] === true, keep });

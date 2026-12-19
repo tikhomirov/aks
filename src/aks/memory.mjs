@@ -79,16 +79,47 @@ export function remember(db, input = {}) {
       : currentProject(db, { cwd: input.cwd, create: input.createProject !== false });
     if (!project) throw new Error('No registered project detected. Run inside a registered project, pass project, or run aks project init --code ABC.');
   }
+  const permissionProject = project ?? (input.permissionProjectId ? projectById(db, input.permissionProjectId) : null);
 
   let domain = input.domain ?? null;
-  if (scope === 'domain' && !domain && project) {
-    const domains = JSON.parse(project.domains || '[]');
+  if (scope === 'domain' && !domain && permissionProject) {
+    const domains = JSON.parse(permissionProject.domains || '[]');
     domain = domains[0] ?? null;
   }
   if (scope === 'domain' && !domain) throw new Error('Domain scope requires --domain.');
-  if (input.agentId && !canMemory(db, { agentId: input.agentId, projectId: project?.id ?? null, scope, channel, action: 'write' })) {
-    throw new Error(`Access denied: agent ${input.agentId} cannot write ${scope}/${channel}`);
+
+  const source = input.source || 'cli';
+  const trusted = input.trusted === true || !input.agentId || source === 'cli';
+  let action = input.replace
+    ? 'replace'
+    : (input.status === 'proposed' || input.status === 'draft' ? 'draft' : 'create');
+  const permission = (act) => canMemory(db, {
+    agentId: input.agentId,
+    role: input.role ?? null,
+    projectId: permissionProject?.id ?? null,
+    scope,
+    channel,
+    action: act,
+    source,
+    trusted,
+  });
+  let status = input.status || 'active';
+  if (input.agentId && !permission(action)) {
+    const sharedRule = scope === 'global' || scope === 'domain';
+    const requestedActive = input.status === 'active' || input.status === 'proposed' || input.status === 'draft';
+    if (action === 'create' && sharedRule && !input.status && permission('draft')) {
+      action = 'draft';
+      status = 'proposed';
+    } else if (action === 'draft' && !permission('draft')) {
+      throw new Error(`Access denied: agent ${input.agentId} cannot draft ${scope}/${channel}`);
+    } else if (action === 'create' && sharedRule && permission('draft') && !requestedActive) {
+      action = 'draft';
+      status = 'proposed';
+    } else {
+      throw new Error(`Access denied: agent ${input.agentId} cannot ${action} ${scope}/${channel}`);
+    }
   }
+  if (input.status === 'draft') status = 'proposed';
 
   const body = redact(normalizeText(input.text ?? input.body));
   if (!body) throw new Error('Memory text is empty.');
@@ -96,8 +127,6 @@ export function remember(db, input = {}) {
   const title = input.title ? compactText(redact(input.title), 90) : titleFrom(body);
   const hash = hashText(body);
   const confidence = clamp(input.confidence ?? 0.8);
-  const status = input.status || 'active';
-  const source = input.source || 'cli';
   const sourceRef = input.sourceRef || input['source-ref'] || null;
   const timestamp = now();
   const expiresAt = expiry(input.expires);
@@ -288,7 +317,6 @@ export function recall(db, input = {}) {
       WHERE memory_fts MATCH ?
         AND ${filters.join(' AND ')}
         AND (${clauses.join(' OR ')})
-      LIMIT 100
     `).all(fts, ...filterArgs, ...args);
   } else {
     rows = db.prepare(`
@@ -297,9 +325,24 @@ export function recall(db, input = {}) {
       WHERE ${filters.join(' AND ')}
         AND (${clauses.join(' OR ')})
       ORDER BY m.updated_at DESC
-      LIMIT 100
     `).all(...filterArgs, ...args);
   }
+
+  const allowRow = (row) => {
+    if (typeof input.visible === 'function' && !input.visible(row)) return false;
+    if (!input.agentId && !input.role) return true;
+    return canMemory(db, {
+      agentId: input.agentId ?? null,
+      role: input.role ?? null,
+      projectId: row.project_id ?? project?.id ?? null,
+      scope: row.scope,
+      channel: row.channel ?? 'shared',
+      action: 'read',
+      source: input.source ?? null,
+      trusted: input.trusted === true,
+    });
+  };
+  rows = rows.filter(allowRow);
 
   if (input.semanticConfig) {
     const conf = semanticConfig(input.semanticConfig);
@@ -310,8 +353,7 @@ export function recall(db, input = {}) {
           WHERE ${filters.join(' AND ')}
             AND (${clauses.join(' OR ')})
           ORDER BY m.updated_at DESC
-          LIMIT 300
-        `).all(...filterArgs, ...args);
+        `).all(...filterArgs, ...args).filter(allowRow);
         const scores = rankSemantic(db, input.query, candidates, { semantic: conf });
         const byId = new Map(rows.map((row) => [row.id, row]));
         for (const candidate of candidates) {
@@ -327,19 +369,6 @@ export function recall(db, input = {}) {
           row._semantic = score;
         }
       } catch { /* optional semantic provider must not break recall */ }
-    }
-  }
-
-  if (input.agentId) {
-    const registered = db.prepare('SELECT id FROM agents WHERE id = ?').get(String(input.agentId));
-    if (registered) {
-      rows = rows.filter((row) => canMemory(db, {
-        agentId: input.agentId,
-        projectId: row.project_id ?? project?.id ?? null,
-        scope: row.scope,
-        channel: row.channel ?? 'shared',
-        action: 'read',
-      }));
     }
   }
   const nowMs = now();
@@ -358,9 +387,10 @@ export function recall(db, input = {}) {
   let tokens = 0;
   for (const row of rows) {
     if (items.length >= limit) break;
+    if (tokens >= maxTokens) break;
     const rendered = card(row, { brief: input.brief });
     const cost = approxTokens(rendered) + 1;
-    if (items.length > 0 && tokens + cost > maxTokens) break;
+    if (tokens + cost > maxTokens) continue;
     items.push(row);
     tokens += cost;
   }
@@ -390,10 +420,30 @@ export function getMemory(db, id) {
   return { ...memory, metadata: memory.metadata ? JSON.parse(memory.metadata) : null, versions, links };
 }
 
-export function forgetMemory(db, id, { actor = 'cli', note = null, expectedRevision } = {}) {
+export function forgetMemory(db, id, {
+  actor = 'cli',
+  note = null,
+  expectedRevision,
+  agentId = null,
+  role = null,
+  source = null,
+  trusted = false,
+} = {}) {
   return transaction(db, () => {
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
     if (!memory) return null;
+    if (agentId && !canMemory(db, {
+      agentId,
+      role,
+      projectId: memory.project_id ?? null,
+      scope: memory.scope,
+      channel: memory.channel ?? 'shared',
+      action: 'forget',
+      source,
+      trusted,
+    })) {
+      throw new Error(`Access denied: agent ${agentId} cannot forget ${memory.scope}/${memory.channel ?? 'shared'}`);
+    }
     if (expectedRevision !== undefined && memory.revision !== expectedRevision) throw new Error('Revision conflict');
     saveVersion(db, memory, actor, note ?? 'forget');
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ?, revision = revision + 1 WHERE id = ?").run(now(), id);

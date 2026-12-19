@@ -1,4 +1,5 @@
 import { loadConfig, openMemory, openHistory, saveConfig } from './db.mjs';
+import { canMemory } from './access.mjs';
 import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
 import { paths } from './paths.mjs';
 import {
@@ -32,6 +33,7 @@ import {
   recordCoverage,
   recordMutation,
   recordRepair,
+  recordRun,
   recordTest,
   reopenTask,
   retro as computeRetro,
@@ -43,7 +45,7 @@ import {
   unblockTask,
   verifyTask,
 } from './tasks.mjs';
-import { hashText, parseId } from './util.mjs';
+import { hashText, parseId, slugify } from './util.mjs';
 
 export const API_VERSION = 1;
 
@@ -99,9 +101,21 @@ export function createKnowledgeStore({ home } = {}) {
   };
   const visible = (context, memory) => {
     if (!memory) return false;
-    if (memory.channel === 'private') return !!context.agentId && memory.agent_id === context.agentId;
-    if (memory.scope === 'global') return true;
     const own = context.projectId ? projectById(db, context.projectId) : null;
+    if (!canMemory(db, {
+      agentId: context.agentId ?? null,
+      role: context.role ?? null,
+      projectId: memory.project_id ?? own?.id ?? null,
+      scope: memory.scope,
+      channel: memory.channel ?? 'shared',
+      action: 'read',
+      source: context.source ?? null,
+      trusted: context.trusted === true,
+    })) return false;
+    if (memory.channel === 'private') {
+      if (!context.agentId || memory.agent_id !== context.agentId) return false;
+    }
+    if (memory.scope === 'global') return true;
     if (memory.scope === 'domain') return !!own && JSON.parse(own.domains).includes(memory.domain);
     if (!own || memory.project_id !== own.id) return false;
     if (memory.scope === 'task') return !!context.taskId && memory.task_id === context.taskId;
@@ -188,29 +202,55 @@ export function createKnowledgeStore({ home } = {}) {
     remember(context, input) {
       allowKeys(input, ['text', 'scope', 'type', 'key', 'title', 'domain', 'replace', 'expectedRevision',
         'operationId', 'status', 'confidence', 'expires', 'channel', 'pinned']);
+      if (context.source === 'bb-plugin' && !context.agentId) {
+        throw new Error('Access denied: a trusted agent identity is required for BB memory writes');
+      }
       const scope = input.scope ?? 'project';
-      const own = scope === 'global' || scope === 'domain' ? null : project(context);
       if (scope === 'task') required(context.taskId, 'Task identity');
       if (scope === 'agent') required(context.agentId, 'Agent identity');
       if (input.replace && (!Number.isInteger(input.expectedRevision) || input.expectedRevision < 1)) {
         throw new Error('Replacement requires expectedRevision');
       }
       if (input.operationId !== undefined) required(input.operationId, 'Operation ID');
+      const own = scope === 'global' ? null : project(context);
+      if (scope === 'domain') {
+        const domains = JSON.parse(own?.domains || '[]');
+        const domain = input.domain ? String(input.domain).trim().toLowerCase() : domains[0];
+        if (!domain || !domains.includes(domain)) {
+          throw new Error(`Domain ${input.domain ?? '—'} is not a trusted member of project ${own?.name ?? context.projectId}`);
+        }
+      }
       const operationId = input.operationId
         ? hashText(JSON.stringify([context.source ?? 'api', context.projectId ?? null, context.taskId ?? null,
           context.agentId ?? null, input.operationId])) : undefined;
       return remember(db, {
-        ...input, operationId, scope, project: own?.id,
-        taskId: context.taskId, agentId: context.agentId,
+        ...input, operationId, scope,
+        project: scope === 'project' || scope === 'task' || scope === 'agent' ? own?.id : undefined,
+        permissionProjectId: own?.id,
+        taskId: context.taskId, agentId: context.agentId, role: context.role ?? null,
         source: context.source ?? 'api', sourceRef: context.sourceRef,
-        actor: context.agentId ?? 'api',
+        trusted: context.trusted === true,
+        actor: context.agentId ?? context.role ?? 'api',
       });
     },
     recall(context, input = {}) {
       allowKeys(input, ['query', 'scope', 'type', 'brief', 'limit', 'maxTokens', 'includeProposed']);
       validateBounds(input);
+      if (input.scope && String(input.scope).split(',').map((item) => item.trim()).includes('task') && !context.taskId) {
+        throw new Error('Task scope requires a task identity; refusing to fall back to project memory');
+      }
       const own = project(context);
-      const result = recall(db, { ...input, project: own.id, taskId: context.taskId, agentId: context.agentId, semanticConfig: loadConfig(p) });
+      const result = recall(db, {
+        ...input,
+        project: own.id,
+        taskId: context.taskId,
+        agentId: context.agentId,
+        role: context.role ?? null,
+        source: context.source ?? null,
+        trusted: context.trusted === true,
+        semanticConfig: loadConfig(p),
+        visible: (item) => visible(context, item),
+      });
       // Legacy unbound task/agent records stay available via the standalone CLI,
       // but are never guessed into an integration's current task.
       result.items = result.items.filter((item) => visible(context, item));
@@ -222,7 +262,26 @@ export function createKnowledgeStore({ home } = {}) {
       const memory = read(context, id);
       if (!memory) throw new Error('Memory not found');
       if (!Number.isInteger(expectedRevision) || expectedRevision < 1) throw new Error('Expected revision is required');
-      return forgetMemory(db, memory.id, { expectedRevision, actor: context.agentId ?? 'api' });
+      if (!canMemory(db, {
+        agentId: context.agentId ?? null,
+        role: context.role ?? null,
+        projectId: memory.project_id ?? context.projectId ?? null,
+        scope: memory.scope,
+        channel: memory.channel ?? 'shared',
+        action: 'forget',
+        source: context.source ?? null,
+        trusted: context.trusted === true,
+      })) {
+        throw new Error(`Access denied: agent ${context.agentId ?? 'unknown'} cannot forget ${memory.scope}/${memory.channel ?? 'shared'}`);
+      }
+      return forgetMemory(db, memory.id, {
+        expectedRevision,
+        actor: context.agentId ?? context.role ?? 'api',
+        agentId: context.agentId ?? null,
+        role: context.role ?? null,
+        source: context.source ?? null,
+        trusted: context.trusted === true,
+      });
     },
     handoff(context, input = {}) {
       allowKeys(input, ['taskId', 'from', 'to', 'summary', 'artifacts', 'questions', 'nextSteps']);
@@ -474,6 +533,24 @@ export function createKnowledgeStore({ home } = {}) {
         name: input.name,
         status: input.status,
         type: input.type,
+        operationId: taskOperationId(context, input.operationId),
+        expectedRevision: input.expectedRevision,
+      });
+    },
+    taskRun(context, input = {}) {
+      allowKeys(input, ['taskId', 'name', 'kind', 'type', 'command', 'expect', 'reason', 'timeoutMs', 'operationId', 'expectedRevision']);
+      const own = project(context);
+      return recordRun(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        name: input.name,
+        kind: input.kind ?? 'test',
+        type: input.type,
+        command: required(input.command, 'Command'),
+        expect: input.expect ?? 'pass',
+        reason: input.reason ?? null,
+        timeoutMs: input.timeoutMs,
+        executor: context.agentId ?? context.source ?? 'api',
         operationId: taskOperationId(context, input.operationId),
         expectedRevision: input.expectedRevision,
       });

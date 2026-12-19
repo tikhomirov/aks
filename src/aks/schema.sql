@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   coverage_percent REAL,
   mutation_score REAL,
   revision INTEGER NOT NULL DEFAULT 1,
+  evidence_epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   closed_at INTEGER,
@@ -132,11 +133,46 @@ CREATE TABLE IF NOT EXISTS task_verifications (
   status TEXT NOT NULL CHECK (status IN ('pass', 'fail')),
   note TEXT,
   actor TEXT,
+  artifact_id TEXT,
+  epoch INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS task_verifications_task_idx ON task_verifications(task_id, id);
+
+CREATE TABLE IF NOT EXISTS task_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL UNIQUE,
+  task_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL DEFAULT 0,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('test', 'check')),
+  type TEXT NOT NULL DEFAULT 'unit',
+  expected TEXT NOT NULL CHECK (expected IN ('pass', 'fail')),
+  status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'error')),
+  exit_code INTEGER,
+  signal TEXT,
+  reason TEXT,
+  reason_ok INTEGER NOT NULL DEFAULT 0,
+  env_ok INTEGER NOT NULL DEFAULT 0,
+  command TEXT NOT NULL,
+  cwd TEXT,
+  environment TEXT,
+  artifact_id TEXT NOT NULL,
+  artifact TEXT,
+  output_path TEXT,
+  output_digest TEXT,
+  output_excerpt TEXT,
+  executor TEXT NOT NULL,
+  duration_ms INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_runs_task_idx ON task_runs(task_id, id);
+CREATE INDEX IF NOT EXISTS task_runs_artifact_idx ON task_runs(task_id, artifact_id, kind);
 
 CREATE TABLE IF NOT EXISTS task_operations (
   id TEXT PRIMARY KEY,
@@ -245,6 +281,11 @@ CREATE TABLE IF NOT EXISTS agent_permissions (
   can_read INTEGER NOT NULL DEFAULT 0,
   can_write INTEGER NOT NULL DEFAULT 0,
   can_admin INTEGER NOT NULL DEFAULT 0,
+  can_create INTEGER NOT NULL DEFAULT -1,
+  can_draft INTEGER NOT NULL DEFAULT -1,
+  can_promote INTEGER NOT NULL DEFAULT -1,
+  can_replace INTEGER NOT NULL DEFAULT -1,
+  can_forget INTEGER NOT NULL DEFAULT -1,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (agent_id, project_id, namespace)
 );
