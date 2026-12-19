@@ -2,7 +2,7 @@
 
 Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты.
 
-Текущий объём (T-06 / AKS-28): схема БД, аккаунты, привязка проекта, проверка подключения и валидация `.ai/integrations.yml`. Синхронизация задач, outbox и Jira-адаптер появятся в T-07…T-10.
+Текущий объём (T-06/T-07 / AKS-28, AKS-29): схема БД, аккаунты, привязка проекта, проверка подключения, валидация `.ai/integrations.yml` и Jira-адаптер Server/DC REST v2 (create/update/transition/comment/get/search). Outbox, `tracker sync` и pull/import — T-08…T-12.
 
 ## Секреты
 
@@ -91,6 +91,29 @@ trackers:
 - `labels` — массив строк; `status`, `fields`, `sync`, `documents` — объекты;
 - ошибки собираются списком с путём (`trackers[0].direction: ...`), а не обрывают проверку на первой.
 
+## Jira-адаптер (Server/DC, REST v2)
+
+Единственный диалект — Jira Server/Data Center REST API v2 с PAT (`Bearer`); Cloud (REST v3/ADF) не поддерживается. Все запросы идут через общий HTTP-клиент (`src/aks/integrations/http.mjs`: timeout, retry, redaction), сеть в тестах не нужна (`fetchImpl` инжектируется).
+
+`JiraAdapter` (`src/aks/integrations/providers/jira.mjs`) реализует контракт `TrackerAdapter`:
+
+- `createIssue({ projectKey, summary, description, issueType, labels, priority, assignee, marker })` → `POST /rest/api/2/issue`, возвращает `{ externalId, key, url: <baseUrl>/browse/<key>, version }`;
+- `updateIssue({ issueKey, summary, labels })` → `PUT /rest/api/2/issue/<key>`; в payload уходят только переданные поля, пустой payload — ошибка;
+- `transitionIssue({ issueKey, status, transitionId, mapping })` → `GET .../transitions`, затем `POST .../transitions`. `transitionId` берётся явно или из `mapping.status.transitions`; иначе поиск перехода по имени целевого статуса (`to.name`, затем `name`); 0 совпадений — ошибка со списком доступных, >1 — ошибка неоднозначности с id; для `not_done`/`cancelled` в переход включается `resolution` из маппинга;
+- `addComment({ issueKey, body, marker })` → `POST .../comment`; маркер (например `[aks:AKS-25]`) добавляется в конец и не дублируется; возвращает `{ id, created, body }`;
+- `getIssue({ issueKey, fields })` → `GET /rest/api/2/issue/<key>?fields=...` → нормализованный `{ id, key, summary, description (plain/wiki), status: { id, name, category }, labels, updated, url }`;
+- `searchIssues({ jql, limit, startAt, fields })` → `GET /rest/api/2/search?jql=...&startAt=...&maxResults=...&fields=...` → `{ issues, total, startAt, maxResults }`;
+- `verify()` → `GET /rest/api/2/myself` (как в `aks tracker test`).
+
+Маппинг (`src/aks/integrations/mapping.mjs`, чистые функции без сети):
+
+- `resolvePushStatus(config, aksStatus)` → `{ status, resolution }`; дефолты AKS-22 §5.8 (`planned→To Do`, `in_progress→In Progress`, `blocked→Blocked`, `done/not_done/cancelled→Done` с resolution `Done`/`Won't Do`/`Won't Do`); переопределяется `status.push` и `status.resolutions` в `.ai/integrations.yml`; неизвестный AKS-статус — ошибка;
+- `resolvePullStatus(config, jiraStatusName, category?)` → AKS-статус или `null`; сначала `status.pull`, затем дефолты, затем fallback на `statusCategory`;
+- `resolveTransitionId(mapping, ...keys)` → id перехода из `status.transitions` (по AKS- или Jira-имени) или `null`;
+- `buildLabels({ projectCode, taskNumber, tags, kind, role, extra })` → `['aks', 'aks-<CODE>-<N>', ...]` с нормализацией под Jira (пробелы → `-`, допустимые символы) и дедупликацией;
+- `buildIssuePayload({ task, config, marker })` → `{ projectKey, summary (≤255), description с блоком `AKS: <ID>`, issueType (по умолчанию `Task`), labels }`;
+- `normalizeJiraError(error)` → понятный текст для 400/401/403/404 (401 — проверьте PAT в `secret_ref`, 403 — нет прав, 404 — issue/project не найден, 400 — проверьте поля); значение токена не попадает в сообщение.
+
 ## Схема БД
 
 Таблицы создаются в `src/aks/schema.sql` с `IF NOT EXISTS`, поэтому существующая база получает их при следующем открытии на запись:
@@ -105,6 +128,6 @@ trackers:
 
 ## Ограничения текущей итерации
 
-- Jira-адаптер реализует только `verify()`; create/update/transition/comment — T-07.
+- Jira-адаптер реализует `verify()`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `searchIssues` (диалект Server/DC v2, PAT); вложения и `resolveProject`-валидация прав — позже.
 - `tracker sync`, outbox worker и pull/import — T-08…T-12.
 - Confluence-адаптер и `doc_links`-операции — T-17/T-18.
