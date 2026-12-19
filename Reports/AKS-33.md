@@ -59,6 +59,10 @@ coverage                                                # all files 91.36% lines
 
 Evidence перезаписано (все прогоны на artifact `b28712f9414c`): 9 legacy `test record --status passing`, 9 верифицированных `task run --expect pass` (`run_mxv1l27i_5fd5acac`, `run_mxv1l2yl_ab27cb0a`, `run_mxv1l607_e95c1524`, `run_mxv1l6tn_93751117`, `run_mxv1l7k4_f0d6befa`, `run_mxv1la2o_630f0580`, `run_mxv1lc59_83c5c5b3`, `run_mxv1ler3_22937b3e`, `run_mxv1lflc_7b676bfc`), верифицированные check-прогоны `npm-test` (`run_mxv1o1zx_7062ebab`, exit 0) и `npm-check` (`run_mxv1oakg_9e9db5d4`, exit 0), legacy `check record` для обоих, `test coverage --percent 91.36`, `test mutation --score 100`. `aks task tdd-status AKS-33` → `tests_pass: true`, `checks_passed: true`, `issues: none`. `Reports/AKS-33.md` и `.ai/TASKS.md` исключены из artifact snapshot; коммит не делался.
 
+### Раунд 3: evidence перезаписаны на пост-коммитном артефакте f116724
+
+После коммита T-10 (`f116724`) прежние evidence-прогоны стали stale (artifact snapshot фиксирует git-ревизию). Повторно пройдены `node --test tests/aks/tracker-observability.test.mjs` (9/9), `npm test` (206/206), `npm run check` (Syntax OK: 76 files), coverage 91.36 %. Evidence перезаписано на текущем артефакте (HEAD `f116724`): 9 верифицированных `task run --expect pass` по тем же именам, верифицированные check-прогоны `npm-test`/`npm-check`, legacy `check record` для обоих, `test coverage --percent 91.36`. Отчёт обновлён до записи прогонов, чтобы не менять файлы после неё.
+
 ### Изменения по файлам
 
 | Файл | Строки | Изменение |
