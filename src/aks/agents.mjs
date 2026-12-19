@@ -146,7 +146,8 @@ export function unapplyAgent(agent, { p = paths(), dryRun = false } = {}) {
       const full = path.join(dir, entry.name);
       let target = '';
       try { target = path.resolve(dir, fs.readlinkSync(full)); } catch { continue; }
-      if (target.startsWith(p.activeSkillsDir)) fs.unlinkSync(full);
+      const activeRoot = path.resolve(p.activeSkillsDir);
+      if (target === activeRoot || target.startsWith(`${activeRoot}${path.sep}`)) fs.unlinkSync(full);
     }
   }
   const manifestFile = path.join(p.agentsDir, `${agent.name}.json`);

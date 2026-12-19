@@ -213,15 +213,36 @@ export function moveSkill(db, p, name, toStatus, { dryRun = false } = {}) {
   const toDir = skillDirFor(p, toStatus, name);
   const toFile = path.join(toDir, 'SKILL.md');
   if (!dryRun) {
+    if (fs.existsSync(toDir) && fromDir !== toDir) return { error: `destination already exists: ${toDir}` };
     if (fs.existsSync(fromDir) && fromDir !== toDir) {
       fs.mkdirSync(path.dirname(toDir), { recursive: true, mode: 0o700 });
-      fs.rmSync(toDir, { recursive: true, force: true });
       fs.renameSync(fromDir, toDir);
     }
     db.prepare('UPDATE skills SET status = ?, path = ?, updated_at = ? WHERE id = ?').run(toStatus, toFile, Date.now(), row.id);
     db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, `status:${toStatus}`, 'cli', Date.now());
   }
   return { skill: { ...row, status: toStatus, path: toFile }, from: fromDir, to: toDir };
+}
+
+function walkSkillFiles(root) {
+  const files = [];
+  const visit = (dir, depth) => {
+    if (depth > 8 || files.length >= 2000) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) visit(full, depth + 1);
+      else if (entry.isFile()) files.push(path.relative(root, full));
+    }
+  };
+  visit(root, 0);
+  return files;
 }
 
 export function auditSkill(file) {
@@ -232,15 +253,8 @@ export function auditSkill(file) {
     description: parsed.meta.description ?? '',
     body: parsed.body,
   });
-  const files = fs.readdirSync(path.dirname(file), { recursive: true })
-    .filter((entry) => typeof entry === 'string')
-    .filter((entry) => {
-      try {
-        return fs.statSync(path.join(path.dirname(file), entry)).isFile();
-      } catch {
-        return false;
-      }
-    });
+  const root = path.dirname(file);
+  const files = walkSkillFiles(root);
   const scripts = files.filter((entry) => /\.(sh|bash|js|mjs|cjs|py|rb|pl)$/i.test(entry));
   const secretFiles = [];
   for (const entry of files) {

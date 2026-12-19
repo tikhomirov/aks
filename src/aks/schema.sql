@@ -76,6 +76,14 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS tasks_project_idx ON tasks(project_id, number);
 CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks(status, updated_at);
 
+CREATE TABLE IF NOT EXISTS project_sequences (
+  project_id TEXT PRIMARY KEY,
+  next_number INTEGER NOT NULL CHECK (next_number >= 1),
+  last_issued INTEGER,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS task_tests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT NOT NULL,

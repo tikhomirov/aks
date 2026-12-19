@@ -54,9 +54,15 @@ export function defaultCode(name) {
   return code.length >= 3 ? code : null;
 }
 
+export function stripRemoteCredentials(remote) {
+  if (!remote) return remote;
+  return String(remote).replace(/^([a-z][a-z0-9+.-]*:\/\/)([^@/]+@)/i, '$1');
+}
+
 export function detectRemote(dir) {
   try {
-    return execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+    const remote = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+    return stripRemoteCredentials(remote);
   } catch {
     return null;
   }
@@ -125,7 +131,7 @@ export function registerProject(db, project, { update = true } = {}) {
     id,
     path: projectPath,
     name: project.name || (projectPath ? path.basename(projectPath) : id),
-    remote: project.remote ?? null,
+    remote: stripRemoteCredentials(project.remote ?? null),
     domains: typeof project.domains === 'string' ? project.domains : JSON.stringify(project.domains ?? []),
     private: project.private ? 1 : 0,
     code: project.code ? normalizeCode(project.code) : null,
@@ -496,7 +502,7 @@ export function projectStatus(db, project, { quality = null } = {}) {
     ...summary,
     path: project.path ?? null,
     code: project.code ?? null,
-    remote: project.remote ?? null,
+    remote: stripRemoteCredentials(project.remote ?? null),
     archived: Boolean(project.archived_at),
     archived_at: project.archived_at ?? null,
     quality,
@@ -747,7 +753,7 @@ function activeSkillNames(db) {
 }
 
 function selectSkills({ skills, profile, active }) {
-  if (skills === false || skills === 'none') return { names: [], requested: 'none' };
+  if (skills === false || skills === 'none') return { names: [], missing: [], requested: 'none' };
   const explicit = typeof skills === 'string' && !['detected', 'auto'].includes(skills)
     ? skills.split(',').map((name) => name.trim()).filter(Boolean)
     : null;

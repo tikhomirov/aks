@@ -50,6 +50,7 @@ import {
   formatTask,
   getTask,
   listTasks,
+  projectNumbering,
   recordCheck,
   recordCoverage,
   recordMutation,
@@ -60,6 +61,7 @@ import {
   retro,
   setTaskDor,
   setTaskStatus,
+  setProjectNumbering,
   startTask,
   syncTasksFile,
   taskAssign,
@@ -124,6 +126,7 @@ Main:
   aks project quality [--upgrade] [--dry-run]   # show or safely add missing quality.yml sections
   aks project rebind --server <id> --external <id> --to <id|code|path> [--from <id>] [--dry-run]
   aks project list|info|status|current [--json]
+  aks project numbering [--project ID] [--json] | numbering set --start N [--project ID]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -200,6 +203,13 @@ function formatTddStatus(status) {
     `adjusted_score: ${status.adjusted_score}`,
     `issues: ${status.issues.length ? status.issues.join('; ') : 'none'}`,
   ].join('\n');
+}
+
+function numberFlag(flags, name, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
+  if (flags[name] === undefined) return undefined;
+  const value = Number(flags[name]);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`--${name} must be an integer in ${min}..${max}`);
+  return value;
 }
 
 function askMigrateDocs(docs) {
@@ -427,7 +437,7 @@ export async function run(argv = process.argv.slice(2)) {
         taskId: flags.task ?? positional[1],
         since: flags.since,
         agentId: flags['agent-id'] ?? null,
-        maxTokens: flags['max-tokens'] ? Number(flags['max-tokens']) : undefined,
+        maxTokens: numberFlag(flags, 'max-tokens'),
       });
       output(board, { json, text: `${board.text}\n(${board.handoffs.length} handoffs, ${board.pinned.length} pinned, ~${board.tokens} tokens)` });
       return 0;
@@ -835,8 +845,8 @@ export async function run(argv = process.argv.slice(2)) {
         domain: flags.domain,
         type: flags.type,
         brief: flags.brief === true,
-        limit: flags.limit ? Number(flags.limit) : undefined,
-        maxTokens: flags['max-tokens'] ? Number(flags['max-tokens']) : undefined,
+        limit: numberFlag(flags, 'limit', { max: 50 }),
+        maxTokens: numberFlag(flags, 'max-tokens'),
         includeProposed: flags['include-proposed'] === true,
         semanticConfig: loadConfig(p),
         cwd,
@@ -954,9 +964,9 @@ export async function run(argv = process.argv.slice(2)) {
         agent: flags.agent,
         project,
         role: flags.role,
-        days: flags.days ? Number(flags.days) : undefined,
-        limit: flags.limit ? Number(flags.limit) : undefined,
-        maxTokens: flags['max-tokens'] ? Number(flags['max-tokens']) : undefined,
+        days: numberFlag(flags, 'days'),
+        limit: numberFlag(flags, 'limit'),
+        maxTokens: numberFlag(flags, 'max-tokens'),
         brief: flags.brief === true,
       });
       output(result, { json, text: result.text });
@@ -1431,6 +1441,21 @@ export async function run(argv = process.argv.slice(2)) {
           historyDb.close();
         }
       }
+      if (action === 'numbering') {
+        const isSet = positional[2] === 'set';
+        const target = flags.project ?? (isSet ? undefined : positional[2]);
+        const project = target ? projectById(memoryDb, target) : currentProject(memoryDb, { cwd, create: false });
+        if (!project) throw new Error('Project not found. Use --project or run in a registered project directory.');
+        const result = isSet ? setProjectNumbering(memoryDb, project, flags.start) : projectNumbering(memoryDb, project);
+        output(result, {
+          json,
+          text: [
+            `${result.project}: next ${result.next_number}, last issued ${result.last_issued ?? '—'}, highest task ${result.max_task_number}`,
+            ...(isSet ? [`next task will be ${result.project}-${result.next_number}`] : []),
+          ].join('\n'),
+        });
+        return 0;
+      }
       if (action === 'list') {
         const rows = listProjects(memoryDb, { all: flags.all === true });        output(rows, { json, text: rows.length ? rows.map((row) => `${formatProject(row)}${row.archived_at ? '  [archived]' : ''}`).join('\n') : 'No projects.' });
         return 0;
@@ -1556,7 +1581,11 @@ export async function run(argv = process.argv.slice(2)) {
         const role = flags.role === undefined ? null : (flags.role === true ? null : String(flags.role));
         const assignee = flags.assignee === undefined ? null : (flags.assignee === true ? null : String(flags.assignee));
         const kind = flags.kind === undefined ? null : (flags.kind === true ? null : String(flags.kind));
-        const started = startTask(memoryDb, { project, description, tags, taskId, requireFailingTest, requireDor, role, assignee, kind });
+        const started = startTask(memoryDb, {
+          project, description, tags, taskId, requireFailingTest, requireDor, role, assignee, kind,
+          operationId: flags['operation-id'] ?? null,
+          expectedRevision: flags['expected-revision'] !== undefined ? Number(flags['expected-revision']) : undefined,
+        });
         const task = getTask(memoryDb, project, started.id);
         const synced = sync();
         output({ task, tasksFile: synced }, { json, text: `Task created ${task.id}: ${task.description} (${TASK_STATUSES[task.status]})${synced ? `\n${synced.action}: ${synced.file}` : ''}` });
@@ -1854,7 +1883,9 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'backup') {
-    const result = backupDatabases(p, { dryRun: flags['dry-run'] === true, keep: flags.keep ? Number(flags.keep) : 14 });
+    const keep = flags.keep === undefined ? 14 : Number(flags.keep);
+    if (!Number.isInteger(keep) || keep < 1) throw new Error('--keep must be a positive integer');
+    const result = backupDatabases(p, { dryRun: flags['dry-run'] === true, keep });
     output(result, { json, text: result.report.map((r) => `${r.action}: ${r.file}`).join('\n') });
     return 0;
   }
@@ -1927,8 +1958,23 @@ export async function run(argv = process.argv.slice(2)) {
       removed.push(link);
     }
     if (purge && !dryRun) {
-      if (p.override) fs.rmSync(p.override, { recursive: true, force: true });
-      else for (const dir of [p.configDir, p.dataDir, p.stateDir]) fs.rmSync(dir, { recursive: true, force: true });
+      if (p.override) {
+        const root = path.resolve(p.override);
+        const home = path.resolve(os.homedir());
+        const fsRoot = path.parse(root).root;
+        if (root === fsRoot || root === home || home.startsWith(`${root}${path.sep}`) || root === process.cwd() || process.cwd().startsWith(`${root}${path.sep}`)) {
+          throw new Error(`Refusing to purge ${root}: point AKS_HOME at a dedicated directory`);
+        }
+        const known = new Set(['config', 'data', 'state', 'cache', 'systemd']);
+        const entries = fs.existsSync(root) ? fs.readdirSync(root) : [];
+        if (entries.every((name) => known.has(name))) {
+          fs.rmSync(root, { recursive: true, force: true });
+        } else {
+          for (const dir of [p.configDir, p.dataDir, p.stateDir, p.cacheDir, path.join(root, 'systemd')]) fs.rmSync(dir, { recursive: true, force: true });
+        }
+      } else {
+        for (const dir of [p.configDir, p.dataDir, p.stateDir]) fs.rmSync(dir, { recursive: true, force: true });
+      }
     }
     const removedText = dryRun ? 'Will be removed' : 'Removed';
     const purgeText = purge ? '; data deleted' : '; data kept (--purge to delete data)';

@@ -1,4 +1,4 @@
-import { approxTokens, compactText, now } from './util.mjs';
+import { approxTokens, compactText, now, redact } from './util.mjs';
 import { remember } from './memory.mjs';
 
 function stringList(value) {
@@ -24,7 +24,7 @@ function handoffCard(row) {
     revision: row.revision,
     from: meta.from ?? null,
     to: meta.to ?? null,
-    summary: meta.summary ?? row.body,
+    summary: redact(meta.summary ?? row.body),
     artifacts: Array.isArray(meta.artifacts) ? meta.artifacts : [],
     questions: Array.isArray(meta.questions) ? meta.questions : [],
     nextSteps: Array.isArray(meta.nextSteps) ? meta.nextSteps : [],

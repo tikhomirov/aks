@@ -158,6 +158,9 @@ function open(file, schema, { readOnly = false } = {}) {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;');
     return db;
   }
+  if (process.platform !== 'win32') {
+    try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  }
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
@@ -185,8 +188,46 @@ export function metaSet(db, key, value) {
   db.prepare('INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(key, String(value));
 }
 
+const transactionDepth = new WeakMap();
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function beginImmediate(db, attempts = 4) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      return;
+    } catch (error) {
+      if (attempt >= attempts - 1 || !/busy|locked/i.test(String(error.message))) throw error;
+      sleepSync(150 * (attempt + 1));
+    }
+  }
+}
+
 export function transaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
+  const depth = transactionDepth.get(db) ?? 0;
+  if (depth > 0) {
+    const savepoint = `aks_sp_${depth}`;
+    db.exec(`SAVEPOINT ${savepoint}`);
+    transactionDepth.set(db, depth + 1);
+    try {
+      const result = fn();
+      db.exec(`RELEASE ${savepoint}`);
+      return result;
+    } catch (error) {
+      try {
+        db.exec(`ROLLBACK TO ${savepoint}`);
+        db.exec(`RELEASE ${savepoint}`);
+      } catch { /* ignore */ }
+      throw error;
+    } finally {
+      transactionDepth.set(db, depth);
+    }
+  }
+  beginImmediate(db);
+  transactionDepth.set(db, 1);
   try {
     const result = fn();
     db.exec('COMMIT');
@@ -194,6 +235,8 @@ export function transaction(db, fn) {
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch { /* ignore */ }
     throw error;
+  } finally {
+    transactionDepth.set(db, 0);
   }
 }
 

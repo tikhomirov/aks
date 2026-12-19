@@ -278,6 +278,7 @@ export function startMcp() {
     } catch {
       return;
     }
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return;
     const { id, method, params } = message;
     try {
       if (method === 'initialize') {

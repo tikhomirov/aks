@@ -17,7 +17,18 @@ function globMatch(pattern, value) {
 }
 
 function sourceSlug(name) {
-  return String(name).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'source';
+  const slug = String(name).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'source';
+  if (slug === '.' || slug === '..') throw new Error(`Unsafe skill source name: ${name}`);
+  return slug;
+}
+
+export function safeGitRef(ref) {
+  if (!ref) return null;
+  const value = String(ref);
+  if (value.startsWith('-') || value.includes('..') || !/^[A-Za-z0-9._/-]+$/.test(value)) {
+    throw new Error(`Unsafe git ref: ${ref}`);
+  }
+  return value;
 }
 
 function expandHome(value) {
@@ -65,19 +76,22 @@ function resolveCommit(dir) {
 }
 
 function cloneSource(url, dir, ref) {
+  const safeRef = safeGitRef(ref);
+  if (!url || String(url).startsWith('-')) throw new Error(`Unsafe git url: ${url}`);
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   const shallow = ['clone', '--depth', '1'];
-  if (ref && !/^[0-9a-f]{7,40}$/i.test(ref)) shallow.push('--branch', ref);
+  if (safeRef && !/^[0-9a-f]{7,40}$/i.test(safeRef)) shallow.push('--branch', safeRef);
   const direct = spawnSync('git', [...shallow, url, dir], { encoding: 'utf8' });
   if (direct.status === 0) return;
   fs.rmSync(dir, { recursive: true, force: true });
   const fallback = spawnSync('git', ['clone', '--depth', '1', url, dir], { encoding: 'utf8' });
   if (fallback.status !== 0) throw new Error((fallback.stderr || fallback.stdout || direct.stderr || 'git clone failed').trim());
-  if (ref) git(['checkout', '--detach', ref], dir);
+  if (safeRef) git(['checkout', '--detach', safeRef], dir);
 }
 
 function updateSource(dir, ref) {
-  git(['fetch', '--depth', '1', 'origin', ref || 'HEAD'], dir);
+  const safeRef = safeGitRef(ref);
+  git(['fetch', '--depth', '1', 'origin', ...(safeRef ? ['--', safeRef] : ['HEAD'])], dir);
   git(['checkout', '-q', '--detach', 'FETCH_HEAD'], dir);
 }
 

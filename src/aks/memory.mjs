@@ -10,6 +10,7 @@ import {
   normalizeText,
   now,
   redact,
+  redactDeep,
   slugify,
   toFtsQuery,
   truncate,
@@ -154,7 +155,7 @@ export function remember(db, input = {}) {
           source = ?, source_ref = ?, updated_at = ?, verified_at = ?, expires_at = ?, revision = revision + 1, metadata = ?,
           channel = ?, pinned = ?, agent_id = ?
         WHERE id = ?
-      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(input.metadata) : existing.metadata, channel, pinned, agentId, existing.id);
+      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(redactDeep(input.metadata)) : existing.metadata, channel, pinned, agentId, existing.id);
       addEvent(db, existing.id, 'replaced', input.actor || 'cli', input.note ?? null);
       return finish({ action: 'replaced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id), replaced: existing.id });
     }
@@ -184,7 +185,7 @@ export function remember(db, input = {}) {
       expiresAt,
       existing?.id ?? null,
       hash,
-      input.metadata ? JSON.stringify(input.metadata) : null,
+      input.metadata ? JSON.stringify(redactDeep(input.metadata)) : null,
       taskId,
       agentId,
       channel,

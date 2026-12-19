@@ -60,7 +60,13 @@ export function parseArgs(argv) {
   const positional = [];
   const flags = {};
   const aliases = { '-n': '--limit', '-p': '--project', '-h': '--help', '-j': '--json' };
-  const booleanFlags = new Set(['require-failing-test', 'suggest-rules', 'fail', 'confirm-human']);
+  const booleanFlags = new Set([
+    'help', 'json', 'brief', 'dry-run', 'apply', 'all', 'all-projects', 'pin', 'replace', 'force',
+    'offline', 'update', 'upgrade', 'vacuum', 'archive-auto-proposed', 'include-proposed', 'pinned',
+    'conflicts', 'read', 'write', 'admin', 'blocking', 'accept', 'reject', 'opencode', 'claude-mem',
+    'purge', 'yes', 'quiet', 'full', 'helpful', 'wrong', 'require-failing-test', 'require-dor',
+    'suggest-rules', 'fail', 'confirm-human',
+  ]);
   for (let i = 0; i < argv.length; i += 1) {
     let arg = argv[i];
     if (arg === '--') {
@@ -103,12 +109,28 @@ export function bool(flags, name) {
 export function redact(text) {
   let out = String(text ?? '');
   out = out.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED:private-key]');
+  out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED:jwt]');
   out = out.replace(/\b(sk-[A-Za-z0-9_-]{12,})\b/g, '[REDACTED]');
+  out = out.replace(/\b((?:sk|rk)_live_[A-Za-z0-9]{10,})\b/g, '[REDACTED]');
+  out = out.replace(/\b(xox[abposr]-[A-Za-z0-9-]{10,})\b/g, '[REDACTED]');
+  out = out.replace(/\b(AIza[0-9A-Za-z_-]{30,})\b/g, '[REDACTED]');
+  out = out.replace(/\b(npm_[A-Za-z0-9]{30,})\b/g, '[REDACTED]');
+  out = out.replace(/\b(glpat-[A-Za-z0-9_-]{20,})\b/g, '[REDACTED]');
   out = out.replace(/\b(gh[pousr]_[A-Za-z0-9]{12,})\b/g, '[REDACTED]');
   out = out.replace(/\b(AKIA[0-9A-Z]{12,})\b/g, '[REDACTED]');
   out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[REDACTED]');
-  out = out.replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)\s*[:=]\s*)(["']?)[^\s"',;}]+/gi, '$1$2[REDACTED]');
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^:/\s]+:)([^@\s/]+)(@)/gi, '$1[REDACTED]$3');
+  out = out.replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?access[_-]?key|password|passwd|secret|token)["']?\s*[:=]\s*)(["']?)[^\s"',;}]+/gi, '$1$2[REDACTED]');
   return out;
+}
+
+export function redactDeep(value) {
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactDeep(item)]));
+  }
+  return value;
 }
 
 export function toFtsQuery(query) {
@@ -125,8 +147,56 @@ export function toFtsQuery(query) {
 export function writeFileAtomic(file, content, { mode = 0o600 } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, content, { mode });
-  fs.renameSync(tmp, file);
+  let fd;
+  try {
+    fd = fs.openSync(tmp, 'w', mode);
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, file);
+    try {
+      const dir = fs.openSync(path.dirname(file), 'r');
+      fs.fsyncSync(dir);
+      fs.closeSync(dir);
+    } catch { /* directory fsync is best effort */ }
+  } catch (error) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+export function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function withFileLock(target, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
+  const lock = `${target}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+  const started = Date.now();
+  let fd;
+  for (;;) {
+    try {
+      fd = fs.openSync(lock, 'wx', 0o600);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > staleMs) fs.rmSync(lock, { force: true });
+      } catch { /* the holder may have released it */ }
+      if (Date.now() - started >= timeoutMs) throw new Error(`Timeout waiting for lock: ${lock}`);
+      sleepSync(25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+    fs.rmSync(lock, { force: true });
+  }
 }
 
 export function backupFile(file) {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { transaction } from './db.mjs';
 import { currentProject, projectById } from './project.mjs';
-import { hashText, now, writeFileAtomic } from './util.mjs';
+import { hashText, now, withFileLock, writeFileAtomic } from './util.mjs';
 
 export const TASK_STATUSES = {
   planned: 'planned',
@@ -571,6 +571,46 @@ function runTaskOperation(db, { operationId = null, action, request, taskId = nu
   });
 }
 
+export function allocateTaskNumber(db, project) {
+  const sequence = db.prepare('SELECT next_number FROM project_sequences WHERE project_id = ?').get(project.id);
+  const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(project.id).value);
+  let number = Math.max(Number(sequence?.next_number ?? 1), max + 1);
+  while (db.prepare('SELECT 1 AS found FROM tasks WHERE id = ?').get(`${project.code}-${number}`)) number += 1;
+  db.prepare(`
+    INSERT INTO project_sequences(project_id, next_number, last_issued, updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      next_number = excluded.next_number,
+      last_issued = excluded.last_issued,
+      updated_at = excluded.updated_at
+  `).run(project.id, number + 1, number, now());
+  return number;
+}
+
+export function projectNumbering(db, project) {
+  const sequence = db.prepare('SELECT * FROM project_sequences WHERE project_id = ?').get(project.id);
+  const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(project.id).value);
+  return {
+    project: project.code,
+    next_number: Math.max(Number(sequence?.next_number ?? 1), max + 1),
+    last_issued: sequence?.last_issued ?? null,
+    max_task_number: max,
+  };
+}
+
+export function setProjectNumbering(db, project, start) {
+  const value = typeof start === 'boolean' || start === undefined || start === null ? NaN : Number(start);
+  if (!Number.isInteger(value) || value < 1) throw new Error('--start must be a positive integer');
+  const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(project.id).value);
+  if (value <= max) throw new Error(`--start must be greater than the highest existing task number ${max} (use ${max + 1} or more)`);
+  db.prepare(`
+    INSERT INTO project_sequences(project_id, next_number, last_issued, updated_at)
+    VALUES(?,?,NULL,?)
+    ON CONFLICT(project_id) DO UPDATE SET next_number = excluded.next_number, updated_at = excluded.updated_at
+  `).run(project.id, value, now());
+  return projectNumbering(db, project);
+}
+
 export function startTask(db, {
   project,
   description,
@@ -646,8 +686,7 @@ export function startTask(db, {
         const previewTags = inputTags;
         const previewTdd = tddRequiredFor(quality, previewTags, requireFailingTest, descriptionText);
         const previewDor = dorRequiredFor(quality, previewTags, requireDor);
-        const row = db.prepare('SELECT COALESCE(MAX(number), 0) AS last FROM tasks WHERE project_id = ?').get(project.id);
-        const number = Number(row.last) + 1;
+        const number = allocateTaskNumber(db, project);
         const id = `${project.code}-${number}`;
         const timestamp = now();
         if (!previewTdd && !previewDor) {
@@ -804,12 +843,20 @@ function applyStatus(db, task, status, { score = null, reportPath = null, qualit
   return updated;
 }
 
-export function setTaskStatus(db, { project, taskId, status, note = null }) {
-  const task = findTask(db, project, taskId);
-  if (status === 'done' || status === 'not_done') {
-    throw new Error(`Cannot set ${task.id} to ${status} via task status. Use aks task done for gated completion.`);
-  }
-  return applyStatus(db, task, status, { note });
+export function setTaskStatus(db, { project, taskId, status, note = null, operationId = null, expectedRevision = undefined }) {
+  return runTaskOperation(db, {
+    operationId,
+    action: 'task_status',
+    request: { project: project?.id ?? null, taskId, status, note },
+    taskId,
+    expectedRevision,
+  }, () => {
+    const task = findTask(db, project, taskId);
+    if (status === 'done' || status === 'not_done') {
+      throw new Error(`Cannot set ${task.id} to ${status} via task status. Use aks task done for gated completion.`);
+    }
+    return applyStatus(db, task, status, { note });
+  });
 }
 
 export function reopenTask(db, { project, taskId, note = null, operationId = null, expectedRevision = undefined }) {
@@ -1581,14 +1628,22 @@ export function renderTasks(project, tasks) {
   return lines.join('\n');
 }
 
-export function syncTasksFile(db, project, { dryRun = false } = {}) {
+export function syncTasksFile(db, project, { dryRun = false, lockTimeoutMs = 5000 } = {}) {
   if (!project.path) return { file: null, action: 'skipped', reason: 'project has no path' };
   const file = path.join(project.path, '.ai', 'TASKS.md');
-  const content = renderTasks(project, listTasks(db, project));
-  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-  if (current === content) return { file, action: 'kept' };
-  if (!dryRun) writeFileAtomic(file, content);
-  return { file, action: current === null ? 'created' : 'updated', dryRun };
+  const render = () => renderTasks(project, listTasks(db, project));
+  if (dryRun) {
+    const content = render();
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    return { file, action: current === content ? 'kept' : current === null ? 'created' : 'updated', dryRun };
+  }
+  return withFileLock(file, () => {
+    const content = render();
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    if (current === content) return { file, action: 'kept' };
+    writeFileAtomic(file, content);
+    return { file, action: current === null ? 'created' : 'updated' };
+  }, { timeoutMs: lockTimeoutMs });
 }
 
 export function taskSummary(db, project) {
