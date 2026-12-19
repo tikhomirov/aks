@@ -29,4 +29,5 @@ Generated from AKS. Do not edit manually.
 | AKS-23 | План внедрения Jira/Confluence-интеграции по рекомендациям AKS-22 | done |
 | AKS-24 | T-01/T-02: последовательности номеров задач и CLI project numbering | done |
 | AKS-25 | T-03: merge/rebind project-scoped данных и последовательностей, project unarchive | done |
-| AKS-26 | T-04: doctor предупреждает о несогласованной нумерации, документация и глоссарий | in progress |
+| AKS-26 | T-04: doctor предупреждает о несогласованной нумерации, документация и глоссарий | done |
+| AKS-27 | T-05: HTTP-слой интеграций - timeout, retry, redaction, бюджет | in progress |
