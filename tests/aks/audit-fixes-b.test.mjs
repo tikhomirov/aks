@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { unapplyAgent } from '../../src/aks/agents.mjs';
+import { agentDefinitions, applyAgent, unapplyAgent } from '../../src/aks/agents.mjs';
 import { paths } from '../../src/aks/paths.mjs';
 import { auditSkill } from '../../src/aks/skills.mjs';
 
@@ -200,5 +200,27 @@ test('promote refuses to delete an existing destination skill directory', () => 
     assert.ok(fs.existsSync(canary), 'existing destination content was deleted');
   } finally {
     s.cleanup();
+  }
+});
+
+test('BB agent rules are managed by bb-plugin-aks, not by the AKS CLI block', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-bb-rules-'));
+  try {
+    const home = path.join(root, 'home');
+    const rules = path.join(home, '.bb', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(rules), { recursive: true });
+    fs.writeFileSync(rules, '<!-- aks:managed:start -->\n# AKS: memory and work\n- rule\n<!-- aks:managed:end -->\n');
+    const bb = agentDefinitions(home).bb;
+    assert.equal(bb.pluginManaged, true);
+    const p = paths({ home });
+    fs.mkdirSync(p.agentsDir, { recursive: true });
+    const report = applyAgent(bb, { p });
+    assert.equal(report.rules.action, 'removed');
+    assert.ok(!fs.readFileSync(rules, 'utf8').includes('aks:managed:start'));
+    const again = applyAgent(bb, { p });
+    assert.equal(again.rules.action, 'plugin-managed');
+    assert.equal(again.rules.changed, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

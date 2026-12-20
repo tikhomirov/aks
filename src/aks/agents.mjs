@@ -63,6 +63,9 @@ export function agentDefinitions(home = os.homedir()) {
       config: null,
       skills: [path.join(home, '.bb/skills')],
       mcp: 'manual',
+      // BB threads receive AKS instructions from bb-plugin-aks. Writing the
+      // generic managed block here too would duplicate it in every prompt.
+      pluginManaged: true,
     },
   };
 }
@@ -110,9 +113,22 @@ function mergeOpencodeConfig(agent, { dryRun = false, force = false, registerMcp
   return { file, action: current ? 'updated' : 'created', changed: true };
 }
 
+function removeManagedBlockReport(file, { dryRun = false } = {}) {
+  if (!fs.existsSync(file)) return { file, action: 'plugin-managed', changed: false };
+  const existing = fs.readFileSync(file, 'utf8');
+  const start = existing.indexOf('<!-- aks:managed:start -->');
+  const end = existing.indexOf(MANAGED_END);
+  if (start < 0 || end < start) return { file, action: 'plugin-managed', changed: false };
+  if (dryRun) return { file, action: 'would-remove', changed: true };
+  removeManagedBlock(file);
+  return { file, action: 'removed', changed: true };
+}
+
 export function applyAgent(agent, { p = paths(), dryRun = false, registerMcp = true } = {}) {
   const report = { name: agent.name, rules: null, config: null, manifest: null, skills: [] };
-  report.rules = upsertManagedBlock(agent.rules, BOOTSTRAP, { dryRun });
+  report.rules = agent.pluginManaged
+    ? removeManagedBlockReport(agent.rules, { dryRun })
+    : upsertManagedBlock(agent.rules, BOOTSTRAP, { dryRun });
   if (agent.config && agent.mcp === 'opencode') {
     report.config = mergeOpencodeConfig(agent, { dryRun, registerMcp });
   } else if (agent.config && fs.existsSync(agent.config)) {
