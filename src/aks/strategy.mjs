@@ -231,7 +231,14 @@ export function closeCycle(db, id, { evaluation = null, verdict = 'iterate', not
   const improvement = Object.values(delta).filter((value) => typeof value === 'number' && value > 0)
     .reduce((sum, value) => sum + value, 0);
   const guardrails = parseGuardrails(cycle.guardrails);
-  const violation = guardrails.some((rule) => typeof evaluated[rule.key] === 'number' && evaluated[rule.key] < rule.min);
+  const measured = (key) => Object.hasOwn(evaluated, key) && Number.isFinite(evaluated[key]);
+  const violation = guardrails.some((rule) => measured(rule.key) && evaluated[rule.key] < rule.min);
+  const missing = [...new Set(guardrails.filter((rule) => !measured(rule.key)).map((rule) => rule.key))];
+  // A known regression is already sufficient to stop; otherwise require
+  // complete guardrail data before recording a closed evaluation.
+  if (!violation && missing.length) {
+    throw new Error(`Missing or invalid guardrail measurements: ${missing.join(', ')}`);
+  }
   const ts = now();
   db.prepare(`
     UPDATE cycles SET evaluation = ?, metrics_delta = ?, improvement = ?, guardrail_violation = ?,
