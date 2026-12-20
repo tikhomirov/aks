@@ -65,7 +65,7 @@ export function createTrackerAdapter({
   if (sleep !== undefined) httpOptions.sleep = sleep;
   if (random !== undefined) httpOptions.random = random;
   const http = createHttpClient(httpOptions);
-  return factory({ account, http });
+  return factory({ account, http, secret });
 }
 
 function scrubSecret(message, secret) {

@@ -8,7 +8,7 @@ import { paths } from '../paths.mjs';
 import { redact, truncate } from '../util.mjs';
 import { resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
-import { resolvePushStatus } from './mapping.mjs';
+import { resolvePushAssignee, resolvePushStatus } from './mapping.mjs';
 import { buildSnapshot, canonicalDescription, cloneBase, parseSnapshot } from './snapshot.mjs';
 import {
   buildPullJql,
@@ -640,7 +640,11 @@ export async function processOp(db, opInput, deps = {}) {
         }
       }
       if (!external) {
-        const created = await adapter.createIssue(createPayloadForOperation(payload, binding, label));
+        const config = parseJsonObject(binding.config);
+        const created = await adapter.createIssue({
+          ...createPayloadForOperation(payload, binding, label),
+          assignee: resolvePushAssignee(config, payload),
+        });
         if (!created?.key) throw new Error('createIssue returned no issue key');
         external = {
           externalId: created.externalId === null || created.externalId === undefined
@@ -694,10 +698,12 @@ export async function processOp(db, opInput, deps = {}) {
     }
 
     if (operation === 'update_fields') {
+      const config = parseJsonObject(binding.config);
       const result = await adapter.updateIssue({
         issueKey: link.external_key,
         summary: payload.summary,
         labels: payload.labels,
+        assignee: resolvePushAssignee(config, payload),
       });
       const timestamp = clock();
       completeOperation(db, row, {
@@ -903,6 +909,8 @@ function pullSyncResult(pull, { direction = 'pull', offline = false, dryRun = fa
     imported: Number(pull.imported ?? 0),
     planned: Number(pull.planned ?? 0),
     skipped: Number(pull.skipped ?? 0),
+    comments_saved: Number(pull.comments_saved ?? 0),
+    comments_skipped: Number(pull.comments_skipped ?? 0),
     pullErrors: errors.length,
     errors,
     pull,
@@ -968,6 +976,8 @@ export async function syncProject(db, {
     imported: pullView.imported,
     planned: pullView.planned,
     skipped: pullView.skipped,
+    comments_saved: pullView.comments_saved,
+    comments_skipped: pullView.comments_skipped,
     pullErrors: pullView.pullErrors,
     errors: pullView.errors,
     pull,

@@ -3,6 +3,7 @@
 // lives here. Tests inject fetchImpl via the registry.
 
 import { TrackerAdapter } from '../adapter.mjs';
+import { redact } from '../../util.mjs';
 import {
   AKS_STATUSES,
   normalizeJiraError,
@@ -93,10 +94,33 @@ function matchTransitions(transitions, target) {
   return transitions.filter((transition) => String(transition.name ?? '').toLowerCase() === wanted);
 }
 
+function normalizeUser(user) {
+  if (!user || typeof user !== 'object') return null;
+  const name = user.name ?? null;
+  const accountId = user.accountId ?? user.key ?? null;
+  const identity = accountId ?? name ?? null;
+  if (!identity && !name && !user.displayName) return null;
+  return {
+    identity: identity == null ? null : String(identity),
+    name: name == null ? null : String(name),
+    accountId: accountId == null ? null : String(accountId),
+    displayName: user.displayName ?? null,
+  };
+}
+
+function normalizeNamedRef(value) {
+  if (!value || typeof value !== 'object') return null;
+  const id = value.id == null ? null : String(value.id);
+  const name = value.name ?? null;
+  if (id === null && name === null) return null;
+  return { id, name };
+}
+
 function normalizeIssue(data, account) {
   const fields = data.fields ?? {};
   const status = fields.status ?? {};
   const category = status.statusCategory?.name ?? status.statusCategory?.key ?? null;
+  const categoryKey = status.statusCategory?.key ?? null;
   return {
     id: data.id == null ? null : String(data.id),
     key: data.key ?? null,
@@ -106,14 +130,53 @@ function normalizeIssue(data, account) {
       id: status.id == null ? null : String(status.id),
       name: status.name ?? null,
       category,
+      categoryKey,
     },
+    priority: normalizeNamedRef(fields.priority),
+    assignee: normalizeUser(fields.assignee),
+    resolution: normalizeNamedRef(fields.resolution),
     labels: Array.isArray(fields.labels) ? [...fields.labels] : [],
     updated: fields.updated ?? null,
     url: data.key ? browseUrl(account, data.key) : null,
   };
 }
 
+function normalizeComment(data, account, issueKey) {
+  if (!data || typeof data !== 'object') throw new Error('Jira comment payload is invalid');
+  const id = data.id == null ? null : String(data.id);
+  const base = browseUrl(account, issueKey);
+  return {
+    id,
+    issueKey,
+    author: normalizeUser(data.author),
+    body: typeof data.body === 'string' ? data.body : String(data.body ?? ''),
+    created: data.created ?? null,
+    updated: data.updated ?? null,
+    url: base && id ? `${base}?focusedCommentId=${encodeURIComponent(id)}` : base,
+  };
+}
+
+function assigneeField(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'number') {
+    const name = String(value).trim();
+    return name ? { name } : null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ['name', 'id', 'key', 'accountId']) {
+    const raw = value[key];
+    if (raw !== null && raw !== undefined && String(raw).trim()) out[key] = String(raw).trim();
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export class JiraAdapter extends TrackerAdapter {
+  constructor({ account, http, secret = null }) {
+    super({ account, http });
+    this.secret = secret;
+  }
+
   get capabilities() {
     return ['issues', 'comments', 'statuses', 'labels', 'assignee', 'priority'];
   }
@@ -126,7 +189,12 @@ export class JiraAdapter extends TrackerAdapter {
     try {
       return await this.http[method](path, options);
     } catch (error) {
-      throw normalizeJiraError(error);
+      const normalized = normalizeJiraError(error);
+      const token = String(this.secret ?? '');
+      let message = String(normalized.message ?? normalized);
+      if (token.length >= 4) message = message.split(token).join('[REDACTED]');
+      normalized.message = redact(message);
+      throw normalized;
     }
   }
 
@@ -213,7 +281,8 @@ export class JiraAdapter extends TrackerAdapter {
     if (priority) {
       fields.priority = /^\d+$/.test(String(priority)) ? { id: String(priority) } : { name: String(priority) };
     }
-    if (assignee) fields.assignee = { name: String(assignee) };
+    const assigneeValue = assigneeField(assignee);
+    if (assigneeValue) fields.assignee = assigneeValue;
 
     const response = await this.send('post', '/rest/api/2/issue', { body: { fields } });
     const data = response.data ?? {};
@@ -226,13 +295,15 @@ export class JiraAdapter extends TrackerAdapter {
     };
   }
 
-  async updateIssue({ issueKey, summary, labels } = {}) {
+  async updateIssue({ issueKey, summary, labels, assignee } = {}) {
     const key = requireIssueKey(issueKey);
     const fields = {};
     if (summary !== undefined) fields.summary = String(summary ?? '').trim().slice(0, SUMMARY_LIMIT);
     if (labels !== undefined) fields.labels = normalizeLabels(labels);
+    const assigneeValue = assigneeField(assignee);
+    if (assigneeValue) fields.assignee = assigneeValue;
     if (!Object.keys(fields).length) {
-      throw new Error('updateIssue requires at least one field: summary or labels');
+      throw new Error('updateIssue requires at least one field: summary, labels or assignee');
     }
     await this.send('put', issuePath(key), { body: { fields } });
     return { key, url: browseUrl(this.account, key), version: null };
@@ -297,6 +368,27 @@ export class JiraAdapter extends TrackerAdapter {
     };
   }
 
+  async listComments({ issueKey, startAt = 0, maxResults = 50 } = {}) {
+    const key = requireIssueKey(issueKey);
+    const start = Math.max(0, Math.floor(Number(startAt) || 0));
+    const max = Math.max(1, Math.floor(Number(maxResults) || 50));
+    const query = new URLSearchParams({
+      startAt: String(start),
+      maxResults: String(max),
+    });
+    const response = await this.send('get', `${issuePath(key, '/comment')}?${query}`);
+    const data = response.data && typeof response.data === 'object' ? response.data : {};
+    if (!Array.isArray(data.comments)) {
+      throw new Error('Jira comments response did not include a comments array');
+    }
+    return {
+      comments: data.comments.map((comment) => normalizeComment(comment, this.account, key)),
+      total: Number(data.total ?? data.comments.length),
+      startAt: Number(data.startAt ?? start),
+      maxResults: Number(data.maxResults ?? max),
+    };
+  }
+
   async getIssue({ issueKey, fields = null } = {}) {
     const key = requireIssueKey(issueKey);
     const query = new URLSearchParams({ fields: fieldList(fields).join(',') });
@@ -326,6 +418,6 @@ export class JiraAdapter extends TrackerAdapter {
   }
 }
 
-export function createJiraAdapter({ account, http }) {
-  return new JiraAdapter({ account, http });
+export function createJiraAdapter({ account, http, secret = null }) {
+  return new JiraAdapter({ account, http, secret });
 }

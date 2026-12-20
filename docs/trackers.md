@@ -1,6 +1,6 @@
 # Трекеры: Jira, Confluence и другие
 
-Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13 / AKS-28…AKS-36): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых Jira issues в AKS-backlog (`planned`) по JQL с курсором и политикой импорта**, а также **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`). Полный pull остальных полей/комментариев в память, Confluence и BB UI — следующие фазы (T-15+).
+Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13, T-15 / AKS-28…AKS-37): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых Jira issues в AKS-backlog (`planned`) по JQL с курсором и политикой импорта**, **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`), а также **маппинг статусов/полей по ID (`status.pullById`), assignee-политики `none|map|owner`, отложенный `priority` и односторонний импорт комментариев Jira в память AKS (`sync.comments: pull`)**. Вложения, полный pull labels/priority в модель задач, Confluence и BB UI — следующие фазы (T-16+).
 
 > Важно: **BB-binding** (`integration_projects`, `aks project status`) и **tracker-binding** (`tracker_*`, `task_tracker_links`, `aks tracker status`) — разные сущности. Они не смешиваются и не заменяют друг друга; подробнее — в [docs/integration-api.md](integration-api.md).
 
@@ -101,6 +101,10 @@ trackers:
         "In Progress": in_progress
         "Blocked": blocked
         "Done": done
+        "4": blocked            # ID-ключ в status.pull тоже работает
+      pullById:                # приоритетный маппинг по status.id
+        "3": in_progress
+        "4": blocked
       resolutions:
         not_done: "Won't Do"
         cancelled: "Won't Do"
@@ -108,10 +112,15 @@ trackers:
         in_progress: "21"
         done: "31"
     fields:
-      assignee: none           # none | map | owner
+      assignee: none           # none | map | owner (default none)
+      assignee_map:            # для assignee: map — AKS assignee/agent -> Jira user
+        thr_agent_1: jsmith
+        thr_agent_2: { id: "u-42" }
+      owner: { name: project-owner }   # для assignee: owner — ответственный человек
+      priority: High           # принимается/валидируется, но НЕ синхронизируется (deferred)
     sync:
-      import: backlog          # off | backlog | active (фаза 2)
-      comments: pull
+      import: backlog          # off | backlog | active
+      comments: pull           # off | pull (default off)
   - id: confluence-docs
     provider: confluence
     account: confluence-main
@@ -129,8 +138,12 @@ trackers:
 - `labels` — массив строк; `status`, `fields`, `sync`, `documents` — объекты; ошибки собираются списком с путём (`trackers[0].direction: ...`).
 
 - `sync.import` (и/или `import`) в `.ai/integrations.yml` валидируется как `off|backlog|active`.
+- `status.pull` и `status.pullById` — объекты `ключ -> AKS status` (`planned|in_progress|blocked|done|not_done|cancelled`), иное значение отклоняется.
+- `fields.assignee` — только `none|map|owner` (default `none`); неизвестное значение отклоняется. `fields.assignee_map` — объект `AKS assignee -> Jira user (строка или объект с name/id/key/accountId)`; `fields.owner` — строка или объект с name/id/key/accountId.
+- `fields.priority` — принимается как непустая строка или объект и валидируется, но синхронизация priority отложена (поле игнорируется runtime).
+- `sync.comments` (и плоский `comments`) — `off|pull`, default `off`; иное значение отклоняется.
 
-**Текущее ограничение MVP:** `.ai/integrations.yml` пока только валидируется; автоматического переноса его маппинга в `tracker_projects.config` нет. Runtime использует `tracker_projects.config` (в частности `import` / `sync.import` и `status.pull`) и дефолтный маппинг из `src/aks/integrations/mapping.mjs` (см. ниже); загрузка/UI-настройка маппинга — следующие задачи. `tracker doctor` проверяет то, что реально отдаёт адаптер.
+**Текущее ограничение MVP:** `.ai/integrations.yml` пока только валидируется; автоматического переноса его маппинга в `tracker_projects.config` нет. Runtime использует `tracker_projects.config` (в частности `import` / `sync.import`, `comments` / `sync.comments`, `status.pull`, `status.pullById`, `fields.assignee`, `fields.assignee_map`, `fields.owner`) и дефолтный маппинг из `src/aks/integrations/mapping.mjs` (см. ниже); загрузка/UI-настройка маппинга — следующие задачи. `tracker doctor` проверяет то, что реально отдаёт адаптер.
 
 ## Маппинг по умолчанию
 
@@ -146,8 +159,48 @@ trackers:
 - Summary = описание задачи (до 255 символов); description содержит блок `AKS: <ID>`, статус, роль, теги.
 - Метки: `aks`, `aks-<CODE>-<N>`, теги задачи, `kind`, `role`; метка `aks-<CODE>-<N>` — ключ идемпотентности create.
 - `issue_type` по умолчанию `Task`.
-- Переход ищется по явному `transitionId` из `status.transitions`, иначе по имени целевого статуса (`to.name`, затем `name`); неоднозначность/отсутствие перехода — ошибка с перечнем доступных.
-- Поля `assignee`/`priority` в outbox MVP не передаются (маппинг полей и комментариев — фаза 2).
+- Переход ищется по явному `transitionId` из `status.transitions`, иначе по имени целевого статуса (`to.name`, затем `name`); неоднозначность/отсутствие перехода — ошибка с перечнем доступных. Явные ID переходов (`status.transitions`) и `status.push` не изменились.
+
+### Маппинг по ID (T-15)
+
+- Нормализация Jira issue (`providers/jira.mjs`) сохраняет в объекте issue `status.id`, `status.name`, `status.category` и `status.categoryKey`, `priority { id, name }`, `assignee { identity, name, accountId, displayName }`, `resolution { id, name }` (при наличии; иначе `null`). `searchIssues`, `getIssue` и `listComments` используют эту нормализацию. В `sync_snapshot` импорта/linked сохраняются только summary/description/status/labels/updated (и base local/remote); `priority`/`assignee`/`resolution` в snapshot не записываются.
+- Pull-маппинг статуса `resolvePullStatus(config, name, category, statusId)` применяет в порядке приоритета:
+  1. `status.pullById[status.id]` → AKS-статус;
+  2. `status.pull[status.id]` (ключ-ID в существующей таблице) → AKS-статус;
+  3. `status.pull[name]` / `status.pull[name.toLowerCase()]` → AKS-статус;
+  4. дефолтные имена (`To Do` → `planned`, `In Progress` → `in_progress`, `Blocked` → `blocked`, `Done` → `done`);
+  5. `status.categoryKey` / `status.category` (`new`/`to do` → `planned`, `indeterminate`/`in progress` → `in_progress`, `done` → `done`);
+  6. иначе `null` — статус задачи не меняется, pull не падает.
+- Локализованные имена статусов (например, `name: "В работе"`, `id: "3"`, `category: "Done"`) с `status.pullById: { "3": "in_progress" }` маппятся в `in_progress`; без `pullById` остаётся fallback по имени/категории/дефолту (`Done` → `done`), и локализованное неизвестное имя не ломает pull (задача остаётся как есть). Pull `active`-политики использует тот же ID-приоритет.
+
+### Политики assignee (`fields.assignee`)
+
+`none | map | owner`, default `none`. Применяется к push (`create_issue` и `update_fields`); pull **не перезаписывает** `tasks.assignee` (удалённый assignee нормализуется только в объекте issue адаптера, не пишется в `sync_snapshot` и игнорируется для локального поля — явного reverse-маппинга в этой фазе нет).
+
+- `none` — Jira assignee не отправляется ни в create, ни в update; существующие payload по умолчанию не меняются; удалённый assignee игнорируется.
+- `map` — `fields.assignee_map` переводит `task.assignee` (AKS-агента/тред) в Jira-пользователя: строка → `{ name }`, объект с `name`/`id`/`key`/`accountId` передаётся соответствующему полю Jira. Несмаппленный assignee безопасно опускается (без assignee в payload, без ошибки). Роль/`verifier` автоматически не маппятся — только явное значение `task.assignee`.
+- `owner` — ответственный человек из `fields.owner` (строка или объект с `name`/`id`/`key`/`accountId`) передаётся в Jira как assignee при push. Если `fields.owner` не задан, assignee безопасно опускается. Verifier/люди по роли никогда не назначаются автоматически.
+
+### Priority отложен
+
+`fields.priority` валидируется и принимается конфигом, но **не синхронизируется**: схема `tasks` не меняется (колонки `priority` нет); remote `priority` нормализуется в объекте issue адаптера и не сохраняется в `sync_snapshot`, поэтому не ломает pull/маппинг; push не добавляет `priority` в Jira payload. В будущей фазе — nullable `tasks.priority` и явный маппинг.
+
+## Комментарии Jira → память AKS (T-15)
+
+Адаптер Jira получил read-only метод `listComments({ issueKey, startAt?, maxResults? })`:
+`GET /rest/api/2/issue/{key}/comment` (REST v2). Нормализация: `id`, `issueKey`, `author { identity, name, accountId, displayName }`, `body`, `created`, `updated`, `url` (`/browse/<KEY>?focusedCommentId=<id>`). Ошибки 400/401/403/404 — понятные `JiraError` с редактированием секрета/токена; повторов нет.
+
+Политика `sync.comments` читается из `tracker_projects.config` в плоской (`comments`) или вложенной (`sync.comments`) форме, значения `off|pull`, **default `off`**:
+- `off`/отсутствует — HTTP к `/comment` не выполняется, память не пишется (поведение T-12/T-13 сохранено).
+- `pull` — после `searchIssues` pull запрашивает комментарии для связанных/импортируемых issues (по одной странице на issue; read-only, без POST/PUT в Jira) и сохраняет их через `remember` из `memory.mjs`:
+  - ключ `jira.comment.<issueId>.<commentId>` (Jira `id` issue и комментария, не локализованный ключ);
+  - `scope: 'task'`, привязка к проекту AKS (`project_id`) и задаче (`task_id`), `type: 'reference'`;
+  - `source: 'jira'`, `sourceRef`: URL комментария (`focusedCommentId=...`) или fallback `<issueKey>#comment-<id>`;
+  - `text`: тело комментария (проходит `redact`; секреты/токены не сохраняются), `title`/`metadata`: автор, даты, issue key/id, comment id, url.
+- **Идемпотентность:** перед записью проверяется существующая память по ключу/проекту; повторный poll, перекрытие окна курсора (`updated >= cursor - 2 мин`) и повторный комментарий с тем же `id` не создают вторую память и не плодят `memory_conflicts`. Новый комментарий с новым `id` добавляет одну память.
+- **AKS-маркеры:** комментарии, содержащие `[aks:outbox:` или `[aks:event`, пропускаются (не засоряют память; это эхо служебных маркеров AKS).
+- **Ошибки:** сбой получения/парсинга комментариев по одному issue не валит весь pull binding — остальные issue импортируются/обновляются, курсор двигается; ошибка фиксируется в результате (`comment_errors`/`errors`, счётчики `comments_saved`/`comments_skipped`) и в `tracker_projects.last_error` с redaction секрета.
+- **Ограничение:** полного зеркалирования комментариев в Jira или двусторонней синхронизации комментариев нет — только чтение Jira-комментариев в память AKS (для модели комментариев задач нужна отдельная T-16).
 
 ## Outbox и синхронизация
 
@@ -203,7 +256,7 @@ aks tracker import --project AKS [--jql '...'] [--limit N] \
 
 - `off` — ничего не импортировать, `searchIssues` не вызывается (0 HTTP), курсор не меняется. Поведение существующих привязок по умолчанию.
 - `backlog` — импортировать все новые issues из выборки как AKS-задачи `planned` (внешний статус не копируется в AKS-статус; AKS использует собственные статусы).
-- `active` — импортировать только issues, которые по маппингу `status.pull` (если задан) или по дефолтному маппингу имени/категории Jira соответствуют `in_progress`: `status.pull` из config → дефолтные имена (`In Progress` → `in_progress`, `Blocked` → `blocked`, ...) → `statusCategory` (`new`/`To Do` → `planned`, `indeterminate`/`In Progress` → `in_progress`, `done`/`Done` → `done`). Импортируются только те, у кого итоговый pull-статус ровно `in_progress`; в AKS они всё равно создаются как `planned` (backlog без ворот старта). Например, `status.pull: { "Review": "in_progress" }` включит status `Review` в импорт по `active`.
+- `active` — импортировать только issues, которые по маппингу `status.pull`/`status.pullById` (если задан) или по дефолтному маппингу имени/категории Jira соответствуют `in_progress`: `status.pullById[status.id]` → `status.pull[id]` → `status.pull[name]` → дефолтные имена (`In Progress` → `in_progress`, `Blocked` → `blocked`, ...) → `statusCategory` (`new`/`To Do` → `planned`, `indeterminate`/`In Progress` → `in_progress`, `done`/`Done` → `done`). Импортируются только те, у кого итоговый pull-статус ровно `in_progress`; в AKS они всё равно создаются как `planned` (backlog без ворот старта). Например, `status.pull: { "Review": "in_progress" }` или `status.pullById: { "3": "in_progress" }` включат соответствующий статус в импорт по `active`.
 
 ### JQL, курсор и дедупликация
 
@@ -211,7 +264,7 @@ aks tracker import --project AKS [--jql '...'] [--limit N] \
 - В `tracker_projects.cursor` хранится `updated` самого свежего успешно обработанного issue (ISO-строка Jira). Если курсор задан, к JQL добавляется `AND updated >= "<cursor − 2 минуты>"` (окно перекрытия 2 минуты, формат JQL `YYYY-MM-DD HH:mm` по wall-clock времени строки Jira) и `ORDER BY updated ASC`; существующий `ORDER BY` в базовом JQL заменяется. Без курсора запрос идёт без условия `updated`.
 - Курсор сдвигается монотонно (не назад) только после успешной обработки всей пачки. Сеть (`searchIssues`) выполняется **вне** DB-транзакции: сначала поиск, затем одна транзакция на применение задач/ссылок/событий/курсора. Ошибка поиска/обработки не двигает курсор; текст ошибки проходит redaction (секрет не попадает в вывод/`last_error`). Пропущенные из-за policy/уже связанные issues не импортируются, но курсор по ним продвигается, чтобы не застревать на одной выборке.
 - Дедупликация — по `external_id` через `task_tracker_links (tracker_project_id, external_id)`: повторный poll и перекрытие окна 2 минут возвращают то же issue, но задача/link уже существуют → дубль не создаётся (событие `tracker_events.action = 'import'` пишется только при реальном создании).
-- Задача создаётся через `importTask`: прямой `INSERT` в `planned`, `tdd_required=0`, `dor='{}'`, номер из `project_sequences` (`allocateTaskNumber`), событие `task_events.action='imported'`, link с `external_id`, `external_key`, `external_url`, `remote_version` (= `updated`), `sync_state='linked'`, `sync_snapshot` (summary/description/status/labels/updated). Summary Jira → описание задачи (обрезается до 100 символов — лимит AKS); labels сохраняются в `sync_snapshot`, в теги AKS автоматически не маппятся. `imported` никогда не ставит outbox-операции.
+- Задача создаётся через `importTask`: прямой `INSERT` в `planned`, `tdd_required=0`, `dor='{}'`, номер из `project_sequences` (`allocateTaskNumber`), событие `task_events.action='imported'`, link с `external_id`, `external_key`, `external_url`, `remote_version` (= `updated`), `sync_state='linked'`, `sync_snapshot` (summary/description/status/labels/updated). Summary Jira → описание задачи (обрезается до 100 символов — лимит AKS); labels сохраняются в `sync_snapshot`, в теги AKS автоматически не маппятся. `priority`/`assignee`/`resolution` в `sync_snapshot` не входят (только нормализуются в объекте issue). `imported` никогда не ставит outbox-операции.
 
 ### `--preserve-number`
 
@@ -228,7 +281,7 @@ aks tracker import --project AKS [--jql '...'] [--limit N] \
 Для каждой уже связанной задачи pull сравнивает три состояния (base / local / remote) минимум по `description` (в Jira это `summary`) и `status`:
 
 - `task_tracker_links.sync_snapshot` хранит `remote_version` и `base.local` / `base.remote` (`description`, `status`) — значения последней успешной синхронизации с обеих сторон. Старые ссылки без snapshot безопасно мигрируют: T-12-снимок (`summary`/`status`/`updated`) даёт базовые значения, пустой snapshot получает baseline из текущего состояния без перезаписи локальной задачи (защита ворот при remote close при этом всё равно работает).
-- При получении обновлённого связанного issue (JQL poll) `localChanged = local != base.local`, `remoteChanged = remote != base.remote`. Если изменилось только удалённое (`local == base`) — значение применяется к задаче: `description` напрямую, `status` по маппингу `status.pull` / дефолтному маппингу / категории. Изменения применяются с `origin = 'remote'` (`task_events.origin`) и **не ставят outbox-операции** (echo suppression).
+- При получении обновлённого связанного issue (JQL poll) `localChanged = local != base.local`, `remoteChanged = remote != base.remote`. Если изменилось только удалённое (`local == base`) — значение применяется к задаче: `description` напрямую, `status` по маппингу `status.pullById`/`status.pull` (ID/имя) / дефолтному маппингу / категории. Изменения применяются с `origin = 'remote'` (`task_events.origin`) и **не ставят outbox-операции** (echo suppression).
 - Если локально и удалённо одно поле изменилось на разные значения — создаётся открытый конфликт в `tracker_conflicts` (`link_id`, `field`, `type`, `base_value`, `local_value`, `remote_value`, `status = open`), `task_tracker_links.sync_state = 'conflict'`, локальная задача **не перезаписывается** (никакого молчаливого last-write-wins). Повторный poll того же/обновлённого issue переиспользует открытый конфликт по `(link_id, field)` и не плодит дубли. Открытый конфликт по полю блокирует применение только этого поля; остальные поля без конфликта могут примениться.
 - `sync_state` возвращается в `linked`, когда открытых конфликтов по ссылке не осталось.
 
@@ -256,7 +309,7 @@ aks tracker resolve <id> --local|--remote|--merge [--note "..."] [--json]
 - `tracker resolve <id> --merge` — детерминированно объединяет `description`, сохраняя оба изменения (при конфликте одной строки — `local | remote`), ставит merged-значение в задачу и outbox `update_fields`; для `status`/несливаемого поля возвращает понятную ошибку.
 - Resolve пишет `resolution`, `resolved_by`, `resolved_at`, `note` (если передан `--note`), событие `resolve` в `tracker_events` и возвращает `link.sync_state = linked` при отсутствии других открытых конфликтов; дубли конфликтов не создаются.
 
-**Границы T-13:** синхронизируются минимум `description` и `status` + защита ворот; полный pull остальных полей (labels/assignee/priority и т.п.), комментарии Jira → память AKS, вложения, Confluence и BB UI остаются на T-15+ (см. `Reports/AKS-22.md` §5.4–5.5).
+**Границы T-13:** синхронизируются минимум `description` и `status` + защита ворот; ID-маппинг статусов (`status.pullById`), assignee-политики (`none|map|owner`, только push), отложенный `priority` и чтение комментариев Jira в память AKS (`sync.comments: pull`) добавлены в T-15; полный pull labels/assignee в модель задачи, вложения, Confluence и BB UI остаются на следующие фазы (см. `Reports/AKS-22.md` §5.4–5.5).
 
 ## Наблюдаемость
 
@@ -325,10 +378,10 @@ aks timers remove
 ## Ограничения MVP
 
 - Только Jira Server/DC REST API v2 (PAT/Bearer/Basic); Jira Cloud v3/ADF, вложения, Confluence, GitHub/Linear и др. — не реализованы.
-- Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач T-13 синхронизирует только минимум `description`/`status`, ведёт `tracker_conflicts`, `tracker conflicts/resolve` и защиту ворот AKS (включая `allow_remote_close`). Полный pull полей/комментариев в память, `tracker link/map/unbind/numbering`, Confluence и BB UI — следующие фазы (T-15+).
-- За один pull-вызов обрабатывается одна страница `searchIssues` (до `--limit`, по умолчанию 50); при большом объёме нужен повторный poll. Пагинация `startAt` внутри одного вызова не выполняется.
+- Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач синхронизируются `description`/`status` (T-13), маппинг статусов по ID (`status.pullById`, T-15), assignee-политики только на push, priority отложен, комментарии Jira читаются в память AKS по `sync.comments: pull` (T-15). Полного зеркалирования комментариев, вложений и `task_comments` (T-16), `tracker link/map/unbind/numbering`, Confluence и BB UI — следующие фазы.
+- За один pull-вызов обрабатывается одна страница `searchIssues` (до `--limit`, по умолчанию 50); при большом объёме нужен повторный poll. Пагинация `startAt` внутри одного вызова не выполняется. Комментарии запрашиваются одной страницей на issue (default `maxResults` Jira); полного обхода больших тредов в pull нет.
 - JQL-дата курсора форматируется как `YYYY-MM-DD HH:mm` по wall-clock строки `updated` из Jira (перекрытие 2 минуты компенсирует небольшое расхождение/задержку); при нестандартном формате/таймзоне Jira проверьте `--dry-run`/лог запросов.
-- Внешний summary обрезается до 100 символов (лимит описания AKS); labels/status/description сохраняются в `sync_snapshot`, но не становятся тегами/полями AKS автоматически.
-- `.ai/integrations.yml` валидируется, но его маппинг/политика пока не применяются к `tracker_projects.config` автоматически; runtime использует `tracker_projects.config` (`import`, `sync.import`, `status.pull`) и дефолтный маппинг.
+- Внешний summary обрезается до 100 символов (лимит описания AKS); labels/status/description сохраняются в `sync_snapshot` (base local/remote), а `priority`/`assignee`/`resolution` только нормализуются в объекте issue адаптера и в `sync_snapshot` импорта/linked не записываются; поля AKS автоматически не перезаписываются (assignee/priority не трогают задачу).
+- `.ai/integrations.yml` валидируется, но его маппинг/политика пока не применяются к `tracker_projects.config` автоматически; runtime использует `tracker_projects.config` (`import`, `sync.import`, `comments`, `sync.comments`, `status.pull`, `status.pullById`, `fields.assignee`, `fields.assignee_map`, `fields.owner`) и дефолтный маппинг.
 - MCP и публичный `createKnowledgeStore` не экспортируют tracker-методы в текущей итерации; доступны CLI и ядро (`src/aks/integrations/*`). BB UI — T-14.
 - `tracker doctor` проверяет статусы/переходы в объёме методов адаптера; проверка метаданных полей (assignee/priority/issue types) и прав на запись отдельными вызовами — позже.

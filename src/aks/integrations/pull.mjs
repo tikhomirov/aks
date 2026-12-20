@@ -8,6 +8,7 @@ import { redact, truncate } from '../util.mjs';
 import { IMPORT_POLICIES, resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
 import { resolvePullStatus } from './mapping.mjs';
+import { remember } from '../memory.mjs';
 import {
   allowRemoteClose,
   isTaskGated,
@@ -26,7 +27,9 @@ import {
 
 export const DEFAULT_IMPORT_LIMIT = 50;
 export const CURSOR_OVERLAP_MS = 2 * 60_000;
+export const COMMENT_POLICIES = Object.freeze(['off', 'pull']);
 const PULL_DIRECTIONS = new Set(['pull', 'both']);
+const AKS_MARKER_RE = /\[aks:(?:outbox:|event)/i;
 
 function makeClock(now) {
   if (typeof now === 'function') return () => Number(now());
@@ -44,17 +47,32 @@ function parseJsonObject(value) {
   }
 }
 
-export function resolveImportPolicy(source) {
+function sourceConfig(source) {
   let config = source;
   if (typeof config === 'string') config = parseJsonObject(config);
   else if (config && typeof config === 'object' && typeof config.config === 'string') {
     config = parseJsonObject(config.config);
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) config = {};
+  return config;
+}
+
+export function resolveImportPolicy(source) {
+  const config = sourceConfig(source);
   const raw = config.import ?? config.sync?.import ?? 'off';
   const policy = String(raw ?? '').trim().toLowerCase() || 'off';
   if (!IMPORT_POLICIES.includes(policy)) {
     throw new Error(`Invalid import policy: ${raw}. Allowed: ${IMPORT_POLICIES.join('|')}`);
+  }
+  return policy;
+}
+
+export function resolveCommentsPolicy(source) {
+  const config = sourceConfig(source);
+  const raw = config.comments ?? config.sync?.comments ?? 'off';
+  const policy = String(raw ?? '').trim().toLowerCase() || 'off';
+  if (!COMMENT_POLICIES.includes(policy)) {
+    throw new Error(`Invalid comments policy: ${raw}. Allowed: ${COMMENT_POLICIES.join('|')}`);
   }
   return policy;
 }
@@ -211,6 +229,147 @@ function nextCursor(current, issues) {
   return bestRaw;
 }
 
+function selectIssuesForComments(db, binding, policy, issues) {
+  const config = parseJsonObject(binding.config);
+  const linked = new Map(db.prepare('SELECT external_id, task_id FROM task_tracker_links WHERE tracker_project_id = ?')
+    .all(binding.id).map((row) => [String(row.external_id), row.task_id]));
+  const seen = new Set();
+  const selected = [];
+  for (const issue of issues) {
+    const extId = externalIdOf(issue);
+    const extKey = externalKeyOf(issue);
+    if (!extId || !extKey || seen.has(extId)) continue;
+    seen.add(extId);
+    if (linked.has(extId)) {
+      selected.push(issue);
+      continue;
+    }
+    if (policy === 'backlog') {
+      selected.push(issue);
+      continue;
+    }
+    if (policy === 'active') {
+      const mapped = resolvePullStatus(
+        config,
+        issue.status?.name ?? null,
+        issue.status?.categoryKey ?? issue.status?.category ?? null,
+        issue.status?.id ?? null,
+      );
+      if (mapped === 'in_progress') selected.push(issue);
+    }
+  }
+  return selected;
+}
+
+async function fetchBindingComments(db, binding, policy, issues, adapter, secret) {
+  const commentsPolicy = resolveCommentsPolicy(binding);
+  if (commentsPolicy !== 'pull') return { policy: commentsPolicy, byIssue: new Map() };
+  const byIssue = new Map();
+  for (const issue of selectIssuesForComments(db, binding, policy, issues)) {
+    const extId = externalIdOf(issue);
+    const extKey = externalKeyOf(issue);
+    try {
+      const response = await adapter.listComments({ issueKey: extKey });
+      const comments = Array.isArray(response?.comments) ? response.comments : null;
+      if (!comments) throw new Error('listComments returned an invalid response');
+      for (const comment of comments) {
+        if (!comment || typeof comment !== 'object'
+          || comment.id === null || comment.id === undefined || String(comment.id).trim() === '') {
+          throw new Error('listComments returned a comment without an id');
+        }
+      }
+      byIssue.set(extId, { issueKey: extKey, comments, error: null });
+    } catch (error) {
+      byIssue.set(extId, {
+        issueKey: extKey,
+        comments: [],
+        error: {
+          binding_id: binding.id,
+          issue_id: extId,
+          issue_key: extKey,
+          error: scrubError(error, secret),
+        },
+      });
+    }
+  }
+  return { policy: commentsPolicy, byIssue };
+}
+
+function commentAuthorLabel(author) {
+  if (!author) return 'unknown';
+  if (typeof author === 'string') return author;
+  return author.displayName ?? author.name ?? author.identity ?? author.accountId ?? 'unknown';
+}
+
+function saveIssueComments(db, { binding, issue, taskId, comments, timestamp }) {
+  const result = { saved: 0, skipped: 0, errors: [] };
+  if (!comments || !taskId) return result;
+  const extId = externalIdOf(issue);
+  const extKey = externalKeyOf(issue);
+  const payload = comments.byIssue?.get(extId);
+  if (!payload) return result;
+  if (payload.error) {
+    result.errors.push(payload.error);
+    return result;
+  }
+  for (const comment of payload.comments) {
+    const commentId = String(comment.id).trim();
+    const key = `jira.comment.${extId}.${commentId}`;
+    const body = String(comment.body ?? '').trim();
+    if (!body) {
+      result.skipped += 1;
+      continue;
+    }
+    if (AKS_MARKER_RE.test(body)) {
+      result.skipped += 1;
+      continue;
+    }
+    try {
+      const existing = db.prepare(`SELECT id FROM memories
+        WHERE key = ? AND COALESCE(project_id, '') = COALESCE(?, '')
+        LIMIT 1`).get(key, binding.project_id);
+      if (existing) {
+        result.skipped += 1;
+        continue;
+      }
+      const author = comment.author ?? null;
+      const sourceRef = comment.url ?? `${extKey}#comment-${commentId}`;
+      remember(db, {
+        scope: 'task',
+        project: binding.project_id,
+        taskId,
+        type: 'reference',
+        key,
+        title: `Jira comment ${extKey} by ${commentAuthorLabel(author)}`,
+        text: body,
+        source: 'jira',
+        sourceRef,
+        metadata: {
+          provider: 'jira',
+          binding_id: binding.id,
+          issue_id: extId,
+          issue_key: extKey,
+          comment_id: commentId,
+          author,
+          created: comment.created ?? null,
+          updated: comment.updated ?? null,
+          url: comment.url ?? null,
+          imported_at: timestamp,
+        },
+      });
+      result.saved += 1;
+    } catch (error) {
+      result.errors.push({
+        binding_id: binding.id,
+        issue_id: extId,
+        issue_key: extKey,
+        error: truncate(redact(String(error?.message ?? error)), 500),
+      });
+    }
+  }
+  return result;
+}
+
 function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbers = false }) {
   const config = parseJsonObject(binding.config);
   const existingLinks = new Map(db.prepare('SELECT * FROM task_tracker_links WHERE tracker_project_id = ?')
@@ -246,7 +405,12 @@ function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbe
       continue;
     }
     if (policy === 'active') {
-      const mapped = resolvePullStatus(config, issue.status?.name ?? null, issue.status?.category ?? null);
+      const mapped = resolvePullStatus(
+        config,
+        issue.status?.name ?? null,
+        issue.status?.categoryKey ?? issue.status?.category ?? null,
+        issue.status?.id ?? null,
+      );
       if (mapped !== 'in_progress') {
         skipped.push({
           external_id: extId,
@@ -352,7 +516,12 @@ function applyLinkedIssueUpdate(db, { link: linkInput, issue, binding, timestamp
   const config = parseJsonObject(binding.config);
   const remoteDesc = canonicalDescription(issue.summary ?? '');
   const remoteStatusRaw = issue.status?.name ?? null;
-  const mappedStatus = resolvePullStatus(config, issue.status?.name ?? null, issue.status?.category ?? null);
+  const mappedStatus = resolvePullStatus(
+    config,
+    issue.status?.name ?? null,
+    issue.status?.categoryKey ?? issue.status?.category ?? null,
+    issue.status?.id ?? null,
+  );
   const parsed = parseSnapshot(link.sync_snapshot);
   const extraSnapshot = parsed.raw && typeof parsed.raw === 'object' ? parsed.raw : {};
   const remoteVersion = issue.updated ?? link.remote_version ?? null;
@@ -614,7 +783,7 @@ function applyLinkedIssueUpdate(db, { link: linkInput, issue, binding, timestamp
 }
 
 function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
-  const { binding, policy, issues } = entry;
+  const { binding, policy, issues, comments = null } = entry;
   const plan = operatePlan(db, binding, issues, {
     policy,
     preserveNumber,
@@ -641,6 +810,9 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
       tasks: planEntries(plan.items),
       skipped: plan.skipped,
       conflicts,
+      comments_saved: 0,
+      comments_skipped: 0,
+      comment_errors: [],
       dry_run: true,
     };
   }
@@ -654,6 +826,26 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
   const linkedConflicts = [];
   let linkedCount = 0;
   let updatedCount = 0;
+  let commentsSaved = 0;
+  let commentsSkipped = 0;
+  const commentErrors = [];
+  const commentIssuesDone = new Set();
+  const collectComments = (issue, taskId) => {
+    if (!comments || !taskId) return;
+    const extId = externalIdOf(issue);
+    if (!extId || commentIssuesDone.has(extId)) return;
+    commentIssuesDone.add(extId);
+    const saved = saveIssueComments(db, {
+      binding,
+      issue,
+      taskId,
+      comments,
+      timestamp,
+    });
+    commentsSaved += saved.saved;
+    commentsSkipped += saved.skipped;
+    commentErrors.push(...saved.errors);
+  };
   for (const item of plan.items) {
     if (item.kind === 'linked') {
       linkedCount += 1;
@@ -665,6 +857,9 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
       });
       if (outcome.applied.length) updatedCount += 1;
       if (outcome.conflicts.length) linkedConflicts.push(...outcome.conflicts);
+      if (outcome.action !== 'missing') {
+        collectComments(item.issue, item.taskId ?? item.link?.task_id ?? null);
+      }
       continue;
     }
     const issue = item.issue;
@@ -697,6 +892,7 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
     if (!result.created) continue;
     const task = result.task;
     const taskId = typeof task === 'object' ? task.id : String(task);
+    collectComments(issue, taskId);
     db.prepare(`INSERT INTO tracker_events(
         tracker_project_id, task_id, action, details, actor, created_at
       ) VALUES(?,?,?,?,?,?)`).run(
@@ -726,6 +922,13 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
   db.prepare(`UPDATE tracker_projects
     SET cursor = ?, last_sync_at = ?, last_error = NULL, updated_at = ?
     WHERE id = ?`).run(cursorAfter, timestamp, timestamp, binding.id);
+  if (commentErrors.length) {
+    const first = commentErrors[0];
+    const label = first.issue_key ?? first.issue_id ?? '';
+    const message = truncate(redact(`comments${label ? ` (${label})` : ''}: ${first.error}`), 500);
+    db.prepare('UPDATE tracker_projects SET last_error = ?, updated_at = ? WHERE id = ?')
+      .run(message, timestamp, binding.id);
+  }
   return {
     binding_id: binding.id,
     tracker_id: binding.tracker_id,
@@ -742,6 +945,9 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
     tasks: imported,
     skipped: plan.skipped,
     conflicts: linkedConflicts,
+    comments_saved: commentsSaved,
+    comments_skipped: commentsSkipped,
+    comment_errors: commentErrors,
     dry_run: false,
   };
 }
@@ -795,10 +1001,14 @@ function aggregate(bindingResults, { dryRun = false, preserveNumber = false, off
   const skippedItems = bindingResults.flatMap((entry) => entry.skipped ?? []);
   const conflicts = bindingResults.flatMap((entry) => entry.conflicts ?? []);
   const tasks = bindingResults.flatMap((entry) => entry.tasks ?? []);
+  const commentErrors = bindingResults.flatMap((entry) => entry.comment_errors ?? []);
+  const allErrors = [...errors, ...commentErrors];
+  const commentsSaved = bindingResults.reduce((sum, entry) => sum + Number(entry.comments_saved ?? 0), 0);
+  const commentsSkipped = bindingResults.reduce((sum, entry) => sum + Number(entry.comments_skipped ?? 0), 0);
   const prefix = dryRun ? 'Tracker import (dry-run)' : 'Tracker import';
   const human = dryRun
-    ? `${prefix}: fetched ${fetched}, would import ${planned}, skipped ${skippedItems.length}, conflicts ${conflicts.length}${errors.length ? `, errors ${errors.length}` : ''}`
-    : `${prefix}: fetched ${fetched}, imported ${imported}, skipped ${skippedItems.length}${errors.length ? `, errors ${errors.length}` : ''}`;
+    ? `${prefix}: fetched ${fetched}, would import ${planned}, skipped ${skippedItems.length}, conflicts ${conflicts.length}${allErrors.length ? `, errors ${allErrors.length}` : ''}`
+    : `${prefix}: fetched ${fetched}, imported ${imported}, skipped ${skippedItems.length}${commentsSaved || commentsSkipped ? `, comments ${commentsSaved} saved/${commentsSkipped} skipped` : ''}${allErrors.length ? `, errors ${allErrors.length}` : ''}`;
   return {
     dry_run: Boolean(dryRun),
     preserve_number: Boolean(preserveNumber),
@@ -812,7 +1022,10 @@ function aggregate(bindingResults, { dryRun = false, preserveNumber = false, off
     skipped_items: skippedItems,
     conflicts,
     tasks,
-    errors,
+    errors: allErrors,
+    comment_errors: commentErrors,
+    comments_saved: commentsSaved,
+    comments_skipped: commentsSkipped,
     bindings: bindingResults,
     human,
   };
@@ -867,8 +1080,10 @@ async function executePull(db, bindings, {
 
     let secret = null;
     let effectiveJql = null;
+    let commentsPolicy = 'off';
     try {
       secret = resolveSecret(binding.secret_ref, { p: effectiveP, env: effectiveEnv });
+      commentsPolicy = resolveCommentsPolicy(binding);
       const adapter = createAdapter(binding, secret, clock, deps);
       effectiveJql = buildPullJql({
         baseJql: jql,
@@ -877,7 +1092,11 @@ async function executePull(db, bindings, {
       });
       const response = await adapter.searchIssues({ jql: effectiveJql, limit: effectiveLimit });
       const issues = Array.isArray(response?.issues) ? response.issues : [];
-      fetched.push({ binding, policy, issues, jql: effectiveJql, skippedOff: false });
+      let comments = null;
+      if (!dryRun && commentsPolicy === 'pull') {
+        comments = await fetchBindingComments(db, binding, policy, issues, adapter, secret);
+      }
+      fetched.push({ binding, policy, issues, jql: effectiveJql, skippedOff: false, comments });
     } catch (error) {
       const message = scrubError(error, secret);
       if (recordErrors) recordBindingError(db, binding.id, message, clock());

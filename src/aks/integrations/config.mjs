@@ -3,10 +3,12 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { paths, writeFileAtomic } from '../paths.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
+import { AKS_STATUSES, ASSIGNEE_POLICIES } from './mapping.mjs';
 
 export const INTEGRATIONS_FILE = '.ai/integrations.yml';
 export const DIRECTIONS = Object.freeze(['push', 'pull', 'both', 'off']);
 export const IMPORT_POLICIES = Object.freeze(['off', 'backlog', 'active']);
+export const COMMENT_POLICIES = Object.freeze(['off', 'pull']);
 const AUTH_KINDS = new Set(['basic', 'bearer', 'pat', 'oauth']);
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -132,6 +134,60 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function validAssigneeTarget(value) {
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (!isPlainObject(value)) return false;
+  return ['name', 'id', 'key', 'accountId'].some((key) => (
+    value[key] !== undefined && value[key] !== null && String(value[key]).trim().length > 0
+  ));
+}
+
+function validateTrackerFields(label, fields, errors) {
+  if (fields.assignee !== undefined) {
+    const policy = typeof fields.assignee === 'string' ? fields.assignee.trim().toLowerCase() : '';
+    if (!ASSIGNEE_POLICIES.includes(policy)) {
+      errors.push(`${label}.fields.assignee: expected ${ASSIGNEE_POLICIES.join('|')}`);
+    }
+  }
+  if (fields.assignee_map !== undefined) {
+    if (!isPlainObject(fields.assignee_map)) {
+      errors.push(`${label}.fields.assignee_map: expected an object mapping AKS assignee -> Jira user`);
+    } else {
+      for (const [key, value] of Object.entries(fields.assignee_map)) {
+        if (!validAssigneeTarget(value)) {
+          errors.push(`${label}.fields.assignee_map.${key}: expected a Jira user name/id/accountId string or object`);
+        }
+      }
+    }
+  }
+  if (fields.owner !== undefined && !validAssigneeTarget(fields.owner)) {
+    errors.push(`${label}.fields.owner: expected a Jira user name/id/accountId string or object`);
+  }
+  if (fields.priority !== undefined) {
+    const validPriority = (typeof fields.priority === 'string' && fields.priority.trim().length > 0)
+      || (isPlainObject(fields.priority) && Object.keys(fields.priority).length > 0);
+    if (!validPriority) {
+      errors.push(`${label}.fields.priority: expected a non-empty string or object (priority sync is deferred and ignored)`);
+    }
+  }
+}
+
+function validateTrackerStatus(label, status, errors) {
+  for (const mapName of ['pull', 'pullById']) {
+    if (status[mapName] === undefined) continue;
+    if (!isPlainObject(status[mapName])) {
+      errors.push(`${label}.status.${mapName}: expected a mapping of status/id -> AKS status`);
+      continue;
+    }
+    for (const [key, value] of Object.entries(status[mapName])) {
+      const mapped = typeof value === 'string' ? value.trim() : '';
+      if (!AKS_STATUSES.includes(mapped)) {
+        errors.push(`${label}.status.${mapName}.${key}: expected one of ${AKS_STATUSES.join('|')}`);
+      }
+    }
+  }
+}
+
 export function validateIntegrationsConfig(input) {
   let config = input;
   if (typeof input === 'string') {
@@ -179,10 +235,19 @@ export function validateIntegrationsConfig(input) {
       for (const key of ['status', 'fields', 'sync', 'documents']) {
         if (entry[key] !== undefined && !isPlainObject(entry[key])) errors.push(`${label}.${key}: expected an object`);
       }
+      if (isPlainObject(entry.status)) validateTrackerStatus(label, entry.status, errors);
+      if (isPlainObject(entry.fields)) validateTrackerFields(label, entry.fields, errors);
       const importPolicy = entry.import ?? entry.sync?.import;
       if (importPolicy !== undefined) {
         if (typeof importPolicy !== 'string' || !IMPORT_POLICIES.includes(importPolicy)) {
           errors.push(`${label}.sync.import: expected ${IMPORT_POLICIES.join('|')}`);
+        }
+      }
+      const commentsPolicy = entry.comments ?? entry.sync?.comments;
+      if (commentsPolicy !== undefined) {
+        const normalized = typeof commentsPolicy === 'string' ? commentsPolicy.trim().toLowerCase() : '';
+        if (!COMMENT_POLICIES.includes(normalized)) {
+          errors.push(`${label}.sync.comments: expected ${COMMENT_POLICIES.join('|')}`);
         }
       }
     });

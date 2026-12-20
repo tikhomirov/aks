@@ -42,6 +42,8 @@ const CATEGORY_PULL = Object.freeze({
   done: 'done',
 });
 
+export const ASSIGNEE_POLICIES = Object.freeze(['none', 'map', 'owner']);
+
 const SUMMARY_LIMIT = 255;
 
 // Accepts the tracker entry from .ai/integrations.yml, its `status` object,
@@ -81,16 +83,73 @@ export function resolvePushStatus(config, aksStatus) {
   return { status: target, resolution };
 }
 
-export function resolvePullStatus(config, jiraStatusName, category = null) {
+export function resolvePullStatus(config, jiraStatusName, category = null, statusId = null) {
+  const status = statusConfig(config);
+  const pull = status.pull && typeof status.pull === 'object' && !Array.isArray(status.pull)
+    ? status.pull
+    : {};
+  const id = String(statusId ?? '').trim();
+  if (id) {
+    const byId = status.pullById && typeof status.pullById === 'object' && !Array.isArray(status.pullById)
+      ? status.pullById[id]
+      : undefined;
+    if (typeof byId === 'string' && byId.trim()) return byId.trim();
+    const directId = pull[id];
+    if (typeof directId === 'string' && directId.trim()) return directId.trim();
+  }
   const name = String(jiraStatusName ?? '').trim();
-  if (!name) return null;
-  const pull = statusConfig(config).pull ?? {};
-  const configured = pull[name] ?? pull[name.toLowerCase()];
-  if (configured) return configured;
-  const direct = DEFAULT_PULL[name] ?? DEFAULT_PULL[name.toLowerCase()];
-  if (direct) return direct;
+  if (name) {
+    const configured = pull[name] ?? pull[name.toLowerCase()];
+    if (typeof configured === 'string' && configured.trim()) return configured.trim();
+    const direct = DEFAULT_PULL[name] ?? DEFAULT_PULL[name.toLowerCase()];
+    if (direct) return direct;
+  }
+  if (!name && !id) return null;
   const normalizedCategory = String(category ?? '').trim().toLowerCase();
   if (normalizedCategory && CATEGORY_PULL[normalizedCategory]) return CATEGORY_PULL[normalizedCategory];
+  return null;
+}
+
+function fieldsConfig(config) {
+  if (config && typeof config === 'object' && config.fields && typeof config.fields === 'object' && !Array.isArray(config.fields)) {
+    return config.fields;
+  }
+  return config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+}
+
+export function normalizeJiraAssignee(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'number') {
+    const name = String(value).trim();
+    return name ? { name } : null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ['name', 'id', 'key', 'accountId']) {
+    const raw = value[key];
+    if (raw !== null && raw !== undefined && String(raw).trim()) out[key] = String(raw).trim();
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Resolves the Jira assignee object for push according to fields.assignee:
+// none (default) omits assignee, map uses fields.assignee_map for task.assignee,
+// owner uses fields.owner (a human responsible for the project). It never maps
+// role/verifier automatically.
+export function resolvePushAssignee(config, task = {}) {
+  const fields = fieldsConfig(config);
+  const policy = String(fields.assignee ?? 'none').trim().toLowerCase() || 'none';
+  if (policy === 'none') return null;
+  if (policy === 'owner') return normalizeJiraAssignee(fields.owner);
+  if (policy === 'map') {
+    const map = fields.assignee_map;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
+    const raw = task?.assignee;
+    if (raw === null || raw === undefined) return null;
+    const key = String(raw).trim();
+    if (!key || !Object.prototype.hasOwnProperty.call(map, key)) return null;
+    return normalizeJiraAssignee(map[key]);
+  }
   return null;
 }
 

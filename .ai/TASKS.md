@@ -40,3 +40,4 @@ Generated from AKS. Do not edit manually.
 | AKS-34 | T-11: E2E-приёмка MVP трекеров, документация, skill tracker-protocol | done |
 | AKS-35 | T-12: pull/import — JQL polling, cursor, importTask(planned) | done |
 | AKS-36 | T-13: конфликты синхронизации и защита ворот AKS | done |
+| AKS-37 | T-15: pull полей/статусов по ID, assignee-политики, комментарии Jira в память | done |
