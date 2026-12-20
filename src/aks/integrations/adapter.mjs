@@ -1,7 +1,7 @@
 // Tracker adapter contract. The full Jira adapter lands in T-07 (AKS-29);
 // T-06 only needs the registry, the provider list and verify().
 
-export const KNOWN_PROVIDERS = Object.freeze(['jira', 'confluence']);
+export const KNOWN_PROVIDERS = Object.freeze(['jira', 'confluence', 'github']);
 
 export const CAPABILITIES = Object.freeze([
   'issues',

@@ -1,7 +1,7 @@
 import { paths } from '../paths.mjs';
 import { transaction } from '../db.mjs';
 import { now, redact, truncate } from '../util.mjs';
-import { DIRECTIONS, IMPORT_POLICIES, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
+import { DIRECTIONS, GITHUB_DEFAULT_BASE_URL, IMPORT_POLICIES, resolveGithubRepository, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createTrackerAdapter } from './registry.mjs';
 
@@ -31,6 +31,9 @@ export function publicTrackerAccount(row) {
     secret_ref: row.secret_ref,
     email: config.email ?? null,
     deployment: config.deployment ?? 'server',
+    repository: config.repository ?? null,
+    app_id: config.app_id ?? null,
+    installation_id: config.installation_id ?? null,
     status: row.status,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -118,6 +121,13 @@ export function addTrackerAccount(db, {
   secretRef,
   email = null,
   deployment = 'server',
+  repository = null,
+  owner = null,
+  repo = null,
+  appId = null,
+  installationId = null,
+  app_id: appIdSnake = undefined,
+  installation_id: installationIdSnake = undefined,
 }) {
   const trackerId = String(id ?? name ?? '').trim();
   if (!TRACKER_ID.test(trackerId)) {
@@ -128,17 +138,50 @@ export function addTrackerAccount(db, {
   if (!KNOWN_PROVIDERS.includes(providerName)) {
     throw new Error(`Unknown tracker provider: ${providerName}. Known: ${KNOWN_PROVIDERS.join(', ')}`);
   }
-  const url = validateBaseUrl(baseUrl);
+  const url = validateBaseUrl(
+    providerName === 'github' && !String(baseUrl ?? '').trim() ? GITHUB_DEFAULT_BASE_URL : baseUrl,
+  );
   const auth = validateAuthKind(authKind);
   const ref = validateSecretRef(secretRef);
   if (auth === 'basic' && !String(email ?? '').trim()) {
     throw new Error('--email is required for basic auth');
+  }
+  if (providerName === 'github' && !['pat', 'bearer', 'github-app'].includes(auth)) {
+    throw new Error('GitHub auth kind must be pat, bearer or github-app');
+  }
+  let normalizedRepository = null;
+  const appIdValue = appId ?? appIdSnake;
+  const installationIdValue = installationId ?? installationIdSnake;
+  if (providerName === 'github') {
+    try {
+      normalizedRepository = resolveGithubRepository({ repository, owner, repo });
+    } catch (error) {
+      throw new Error(error.message);
+    }
+    if (!normalizedRepository) {
+      throw new Error('GitHub tracker requires repository (--repository owner/repo or --owner and --repo)');
+    }
+    if (auth === 'github-app') {
+      const appIdText = String(appIdValue ?? '').trim();
+      const installationText = String(installationIdValue ?? '').trim();
+      if (!appIdText) throw new Error('GitHub App auth requires --app-id <id>');
+      if (!installationText) throw new Error('GitHub App auth requires --installation-id <id>');
+      if (!/^\d+$/.test(appIdText)) throw new Error('GitHub App --app-id must be numeric');
+      if (!/^\d+$/.test(installationText)) throw new Error('GitHub App --installation-id must be numeric');
+    }
   }
   if (getTrackerAccount(db, trackerId)) throw new Error(`Tracker account already exists: ${trackerId}`);
   const timestamp = now();
   const config = JSON.stringify({
     deployment,
     ...(email ? { email: String(email).trim() } : {}),
+    ...(providerName === 'github' ? { repository: normalizedRepository } : {}),
+    ...(providerName === 'github' && auth === 'github-app'
+      ? {
+        app_id: String(appIdValue ?? '').trim(),
+        installation_id: String(installationIdValue ?? '').trim(),
+      }
+      : {}),
   });
   db.prepare(`INSERT INTO tracker_accounts(id, provider, name, base_url, auth_kind, secret_ref, config, status, created_at, updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?)`).run(

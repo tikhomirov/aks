@@ -9,7 +9,9 @@ export const INTEGRATIONS_FILE = '.ai/integrations.yml';
 export const DIRECTIONS = Object.freeze(['push', 'pull', 'both', 'off']);
 export const IMPORT_POLICIES = Object.freeze(['off', 'backlog', 'active']);
 export const COMMENT_POLICIES = Object.freeze(['off', 'pull']);
-const AUTH_KINDS = new Set(['basic', 'bearer', 'pat', 'oauth']);
+export const GITHUB_DEFAULT_BASE_URL = 'https://api.github.com';
+const GITHUB_REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const AUTH_KINDS = new Set(['basic', 'bearer', 'pat', 'oauth', 'github-app']);
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
@@ -93,6 +95,38 @@ export function writeSecrets(values, { p = paths() } = {}) {
     try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
   }
   return file;
+}
+
+
+export function normalizeGithubRepository(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  if (!GITHUB_REPOSITORY.test(text)) {
+    throw new Error(`Invalid GitHub repository "${text}": expected owner/repo`);
+  }
+  const [owner, repo] = text.split('/');
+  if (owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+    throw new Error(`Invalid GitHub repository "${text}": expected owner/repo`);
+  }
+  return `${owner}/${repo}`;
+}
+
+export function resolveGithubRepository(source) {
+  if (typeof source === 'string') return normalizeGithubRepository(source);
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const repository = source.repository;
+  const owner = source.owner;
+  const repo = source.repo;
+  if (nonEmpty(repository)) return normalizeGithubRepository(String(repository).trim());
+  const hasOwner = nonEmpty(owner);
+  const hasRepo = nonEmpty(repo);
+  if (hasOwner && hasRepo) {
+    return normalizeGithubRepository(`${String(owner).trim()}/${String(repo).trim()}`);
+  }
+  if (hasOwner || hasRepo) {
+    throw new Error('GitHub repository requires both owner and repo');
+  }
+  return null;
 }
 
 export function validateBaseUrl(value) {
@@ -229,6 +263,20 @@ export function validateIntegrationsConfig(input) {
       }
       if (provider === 'jira' && !nonEmpty(entry.project)) errors.push(`${label}.project: required for jira`);
       if (provider === 'confluence' && !nonEmpty(entry.space)) errors.push(`${label}.space: required for confluence`);
+      if (provider === 'github') {
+        try {
+          const repository = resolveGithubRepository({
+            repository: entry.repository,
+            owner: entry.owner,
+            repo: entry.repo,
+          });
+          if (!repository) {
+            errors.push(`${label}.repository: required for github (owner/repo or owner + repo)`);
+          }
+        } catch (error) {
+          errors.push(`${label}.repository: ${error.message}`);
+        }
+      }
       if (entry.labels !== undefined && (!Array.isArray(entry.labels) || entry.labels.some((item) => typeof item !== 'string'))) {
         errors.push(`${label}.labels: expected an array of strings`);
       }

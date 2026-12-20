@@ -202,8 +202,8 @@ export function createHttpClient({
       }
 
       const statusText = response.statusText ? ` ${response.statusText}` : '';
-      const retryable = RETRYABLE_STATUS.has(status);
       const retryAfter = retryAfterMs(response.headers, now());
+      const retryable = RETRYABLE_STATUS.has(status) || (status === 403 && retryAfter !== null);
       lastError = new HttpError(`${httpMethod} ${url} failed: ${status}${statusText}`, {
         status,
         method: httpMethod,

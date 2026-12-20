@@ -8,6 +8,7 @@ import { paths } from '../paths.mjs';
 import { redact, truncate } from '../util.mjs';
 import { resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
+import { resolveGithubTransition } from './providers/github.mjs';
 import { resolvePushAssignee, resolvePushStatus } from './mapping.mjs';
 import { buildSnapshot, canonicalDescription, cloneBase, parseSnapshot } from './snapshot.mjs';
 import {
@@ -341,9 +342,17 @@ function handleFailure(db, row, error, { secret, clock, operation, random }) {
   return { outcome: 'failed', status: 'failed', operation, attempts, error: message };
 }
 
-function mappedPushStatus(config, status) {
+function mappedPushStatus(config, status, provider = 'jira') {
   const target = String(status ?? '').trim();
   if (!target) return null;
+  if (String(provider ?? '').trim().toLowerCase() === 'github') {
+    try {
+      const resolved = resolveGithubTransition(target, { config });
+      return resolved.state === 'closed' ? 'Closed' : 'Open';
+    } catch {
+      return target;
+    }
+  }
   try {
     return resolvePushStatus(config, target).status;
   } catch {
@@ -365,6 +374,7 @@ function snapshotBaseAfterPush(db, {
     : null;
   const binding = loadBinding(db, row.tracker_project_id);
   const config = parseJsonObject(binding?.config);
+  const provider = binding?.provider ?? 'jira';
   const payload = parseJsonObject(row.payload);
   const parsed = parseSnapshot(linkRow?.sync_snapshot ?? '{}');
   let base;
@@ -376,7 +386,7 @@ function snapshotBaseAfterPush(db, {
       local: { description: String(task?.description ?? ''), status },
       remote: {
         description: String(task?.description ?? ''),
-        status: mappedPushStatus(config, status) ?? status,
+        status: mappedPushStatus(config, status, provider) ?? status,
       },
     };
   }
@@ -387,13 +397,13 @@ function snapshotBaseAfterPush(db, {
     if (operation === 'create_issue' && payload.status) {
       const target = String(payload.status);
       base.local.status = target;
-      base.remote.status = mappedPushStatus(config, target) ?? target;
+      base.remote.status = mappedPushStatus(config, target, provider) ?? target;
     }
   } else if (operation === 'transition') {
     const target = String(payload.to ?? payload.status ?? task?.status ?? '').trim();
     if (target) {
       base.local.status = target;
-      base.remote.status = mappedPushStatus(config, target) ?? target;
+      base.remote.status = mappedPushStatus(config, target, provider) ?? target;
     }
   }
   return base;
@@ -641,8 +651,11 @@ export async function processOp(db, opInput, deps = {}) {
       }
       if (!external) {
         const config = parseJsonObject(binding.config);
+        const createPayload = createPayloadForOperation(payload, binding, label);
+        const milestone = config.milestone ?? config.default_milestone;
+        if (milestone !== undefined && milestone !== null) createPayload.milestone = milestone;
         const created = await adapter.createIssue({
-          ...createPayloadForOperation(payload, binding, label),
+          ...createPayload,
           assignee: resolvePushAssignee(config, payload),
         });
         if (!created?.key) throw new Error('createIssue returned no issue key');

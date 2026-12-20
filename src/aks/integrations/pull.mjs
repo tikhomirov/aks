@@ -301,9 +301,17 @@ function commentAuthorLabel(author) {
   return author.displayName ?? author.name ?? author.identity ?? author.accountId ?? 'unknown';
 }
 
+function providerLabel(provider) {
+  if (provider === 'github') return 'GitHub';
+  if (provider === 'jira') return 'Jira';
+  return provider ? `${provider[0].toUpperCase()}${provider.slice(1)}` : 'Tracker';
+}
+
 function saveIssueComments(db, { binding, issue, taskId, comments, timestamp }) {
   const result = { saved: 0, skipped: 0, errors: [] };
   if (!comments || !taskId) return result;
+  const provider = String(binding.provider ?? 'jira').trim().toLowerCase() || 'jira';
+  const providerName = providerLabel(provider);
   const extId = externalIdOf(issue);
   const extKey = externalKeyOf(issue);
   const payload = comments.byIssue?.get(extId);
@@ -314,7 +322,7 @@ function saveIssueComments(db, { binding, issue, taskId, comments, timestamp }) 
   }
   for (const comment of payload.comments) {
     const commentId = String(comment.id).trim();
-    const key = `jira.comment.${extId}.${commentId}`;
+    const key = `${provider}.comment.${extId}.${commentId}`;
     const body = String(comment.body ?? '').trim();
     if (!body) {
       result.skipped += 1;
@@ -340,12 +348,12 @@ function saveIssueComments(db, { binding, issue, taskId, comments, timestamp }) 
         taskId,
         type: 'reference',
         key,
-        title: `Jira comment ${extKey} by ${commentAuthorLabel(author)}`,
+        title: `${providerName} comment ${extKey} by ${commentAuthorLabel(author)}`,
         text: body,
-        source: 'jira',
+        source: provider,
         sourceRef,
         metadata: {
-          provider: 'jira',
+          provider,
           binding_id: binding.id,
           issue_id: extId,
           issue_key: extKey,

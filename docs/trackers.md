@@ -1,6 +1,6 @@
 # Трекеры: Jira, Confluence и другие
 
-Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13, T-15 / AKS-28…AKS-37): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых Jira issues в AKS-backlog (`planned`) по JQL с курсором и политикой импорта**, **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`), а также **маппинг статусов/полей по ID (`status.pullById`), assignee-политики `none|map|owner`, отложенный `priority` и односторонний импорт комментариев Jira в память AKS (`sync.comments: pull`)**. Вложения, полный pull labels/priority в модель задач, Confluence и BB UI — следующие фазы (T-16+).
+Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13, T-15, T-19 / AKS-28…AKS-38): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), **GitHub Issues REST API `2022-11-28`** (PAT/Bearer и GitHub App), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых issues в AKS-backlog (`planned`) с курсором и политикой импорта**, **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`), а также **маппинг статусов/полей по ID (`status.pullById`), assignee-политики `none|map|owner`, отложенный `priority` и односторонний импорт комментариев в память AKS (`sync.comments: pull`)**. Вложения, полный pull labels/priority в модель задач, GitHub Wiki, Confluence и BB UI — следующие фазы (T-16+, T-21).
 
 > Важно: **BB-binding** (`integration_projects`, `aks project status`) и **tracker-binding** (`tracker_*`, `task_tracker_links`, `aks tracker status`) — разные сущности. Они не смешиваются и не заменяют друг друга; подробнее — в [docs/integration-api.md](integration-api.md).
 
@@ -8,7 +8,8 @@
 
 - Node.js 22.13+ (встроенный `node:sqlite`).
 - Jira Server/Data Center с REST API v2. Jira Cloud (REST v3/ADF) в MVP не поддерживается.
-- Сетевой доступ с хоста AKS до Jira по HTTPS. `http://` разрешён только для `localhost`, `127.0.0.1` и `::1` (локальные тесты/стенды); URL с логином/паролем, query или fragment отклоняется.
+- GitHub Issues REST API (public `https://api.github.com` по умолчанию или GitHub Enterprise API URL) с заголовками `Accept: application/vnd.github+json` и `X-GitHub-Api-Version: 2022-11-28`.
+- Сетевой доступ с хоста AKS до Jira/GitHub по HTTPS. `http://` разрешён только для `localhost`, `127.0.0.1` и `::1` (локальные тесты/стенды); URL с логином/паролем, query или fragment отклоняется.
 - Для корпоративного прокси/CA: Node `fetch` не читает `HTTP_PROXY` автоматически; используйте прямой доступ и `NODE_EXTRA_CA_CERTS` для корпоративного CA (прокси-адаптер — отдельная задача).
 
 ## Быстрый старт
@@ -42,16 +43,22 @@ aks task show AKS-1
 ```bash
 aks tracker add --provider jira --name <id> --url <https-url> \
   --auth pat --secret-env <ENV> [--email agent@example.com]
+aks tracker add --provider github --name <id> [--url <https-url>] \
+  --repository owner/repo --auth pat --secret-env <ENV>
+aks tracker add --provider github --name <id> [--url <https-url>] \
+  --repository owner/repo --auth github-app --secret-env <ENV> \
+  --app-id <APP_ID> --installation-id <INSTALLATION_ID>
 aks tracker list [--json]
 aks tracker test <id> [--json]
 aks tracker remove <id> --yes
 aks tracker doctor [--project CODE] [--json]
 ```
 
-- `--provider` — `jira` (в MVP зарегистрирован только Jira; Confluence в списке провайдеров есть, адаптер — позже).
-- `--auth` — `pat` (Bearer), `bearer`, `basic` (нужен `--email`, токен кодируется в `email:token`). `oauth` валиден в конфиге, но сетевой адаптер его пока не поддерживает.
+- `--provider` — `jira`, `github` (адаптер готов) и `confluence` (в списке провайдеров есть, адаптер — позже).
+- `--auth` — `pat` (Bearer), `bearer`, `basic` (нужен `--email`, токен кодируется в `email:token`). `oauth` валиден в конфиге, но сетевой адаптер его пока не поддерживает. Для GitHub: `pat`/`bearer` или `github-app`; `basic`/`oauth` отклоняются.
 - `--secret-env` — **имя** переменной/ключа, а не токен. Передача `--token`/`--api-token` в CLI запрещена.
-- Токен никогда не хранится в БД: в `tracker_accounts.secret_ref` лежит только имя ссылки (`JIRA_PAT`).
+- Токен/приватный ключ никогда не хранится в БД: в `tracker_accounts.secret_ref` лежит только имя ссылки (`JIRA_PAT`, `GH_PAT`, `GH_APP_KEY`).
+- Для GitHub `--repository owner/repo` (или `--owner` + `--repo`) обязателен и сохраняется в `tracker_accounts.config.repository`; `--url` по умолчанию `https://api.github.com`. Для `github-app` в `config` также хранятся `app_id` и `installation_id`, а в `secret_ref` — PEM приватного ключа.
 - Источники секрета в порядке приоритета:
   1. переменная окружения с именем `secret_ref`;
   2. файл `~/.config/aks/secrets.env` (при `AKS_HOME` — `$AKS_HOME/config/secrets.env`), формат `KEY=VALUE`, комментарии `#`, кавычки для пробелов; при записи файл получает права `0600`.
@@ -134,7 +141,7 @@ trackers:
 
 - `version` обязателен и равен `1`;
 - `trackers` — массив; `id` уникален; `provider` из `jira|confluence`; `account` и `direction` (`push|pull|both|off`) обязательны;
-- для `jira` обязателен `project`, для `confluence` — `space`;
+- для `jira` обязателен `project`, для `confluence` — `space`, для `github` — `repository: "owner/repo"` или `owner` + `repo` (невалидный формат отклоняется);
 - `labels` — массив строк; `status`, `fields`, `sync`, `documents` — объекты; ошибки собираются списком с путём (`trackers[0].direction: ...`).
 
 - `sync.import` (и/или `import`) в `.ai/integrations.yml` валидируется как `off|backlog|active`.
@@ -201,6 +208,51 @@ trackers:
 - **AKS-маркеры:** комментарии, содержащие `[aks:outbox:` или `[aks:event`, пропускаются (не засоряют память; это эхо служебных маркеров AKS).
 - **Ошибки:** сбой получения/парсинга комментариев по одному issue не валит весь pull binding — остальные issue импортируются/обновляются, курсор двигается; ошибка фиксируется в результате (`comment_errors`/`errors`, счётчики `comments_saved`/`comments_skipped`) и в `tracker_projects.last_error` с redaction секрета.
 - **Ограничение:** полного зеркалирования комментариев в Jira или двусторонней синхронизации комментариев нет — только чтение Jira-комментариев в память AKS (для модели комментариев задач нужна отдельная T-16).
+
+## GitHub Issues (T-19)
+
+GitHub Issues — второй полноценный tracker-provider ядра с тем же контрактом `TrackerAdapter`/outbox/pull/doctor. Вызовы идут через общий HTTP-слой (`timeout`, retry/`Retry-After`, budget, redaction), включая `403`/`429` с `Retry-After`.
+
+### Настройка и ключи
+
+```bash
+export GH_PAT='...'            # PAT с доступом к репозиторию (repo/issues read+write)
+aks tracker add --provider github --name gh-main --repository acme/app \
+  --auth pat --secret-env GH_PAT
+aks tracker bind --tracker gh-main --external acme/app --project AKS --direction both --import backlog
+aks tracker test gh-main
+aks tracker doctor --project AKS
+```
+
+- `base_url` по умолчанию `https://api.github.com` (или API URL GitHub Enterprise); `http://` допустим только для loopback в тестах.
+- GitHub App: локально генерируется RS256 JWT (`node:crypto`, `iss=app_id`, `iat=now-60`, `exp=now+600`), меняется на installation token через `POST /app/installations/{installation_id}/access_tokens`, токен кешируется с запасом до истечения и переиспользуется; все API-запросы идут с installation token. PEM/JWT/токены не попадают в ошибки/логи/JSON.
+- Внешний ключ issue детерминированный: `owner/repo#N` (например `acme/app#42`); `parseIssueKey` также принимает `#N`, `N` и `owner/repo#N`. `external_id` — глобальный GitHub `id` issue, `external_url` — `html_url`.
+- В `.ai/integrations.yml` для `provider: github` обязателен `repository: owner/repo` или `owner` + `repo`; `tracker add` без/с невалидным repository даёт понятную ошибку.
+
+### Статусы, labels, milestone, assignees
+
+- Push-переходы: `planned`, `in_progress`, `blocked` → `state: open`; `done` → `state: closed` + `state_reason: completed`; `not_done`, `cancelled` → `state: closed` + `state_reason: not_planned`. Переопределение: `status.github.push: { in_progress: { state: closed, state_reason: not_planned } }` (строка `open|closed` тоже принимается) в `tracker_projects.config`/account config.
+- `transitionIssue` сначала читает текущее issue и не делает PATCH, если состояние/причина уже совпадают (идемпотентный no-op); возвращает совместимую форму `id/name/to/state/state_reason/changed/version`.
+- Pull-нормализация статуса: `open` → `{ id: open, name: Open, category: To Do, categoryKey: new }`, `closed` → `{ id: closed, name: Closed, category: Done, categoryKey: done }`; `resolvePullStatus` по умолчанию даёт `planned` для open и `done` для closed, переопределяется `status.pull`/`status.pullById` (например `status.pull.Open: in_progress`).
+- `createIssue`: `title` из summary, `body` из description (+ marker), `labels` из массива с нормализацией (без пробелов, дедуп), `milestone` числом (аргумент, `config.milestone`/`default_milestone` аккаунта или `milestone` привязки), `assignees` при наличии (строка/объект `login|name|accountId|id`).
+- `updateIssue` отправляет PATCH только с переданными полями (`title/summary`, `body/description`, `labels`, `milestone`, `state`/`state_reason`, `assignees`/`assignee`); пустой update отклоняется до HTTP. `priority` не синхронизируется и не заявляется в capabilities (`issues`, `comments`, `statuses`, `labels`, `assignee`).
+- AKS-метки `aks` и `aks-<CODE>-<N>` работают как в Jira: по ним же выполняется идемпотентный recovery-search create.
+
+### Поиск, комментарии, ошибки
+
+- `searchIssues` принимает `jql` (транслирует `labels = "..."` → `label:"..."`, `updated >= "..."` → `updated:>=ISO`, `project` игнорирует, всегда добавляет `repo:owner/repo is:issue`) либо явный `q`/`query` как есть; `limit` → `per_page` (максимум 100), `startAt` → `page = floor(startAt/per_page)+1`.
+- `listComments` (`GET /repos/{owner}/{repo}/issues/{N}/comments`) нормализует `id, issueKey, author, body, created, updated, url`; pull с `sync.comments: pull` сохраняет комментарии в память как `github.comment.<issueId>.<commentId>` (`source='github'`, `metadata.provider='github'`), пропуская AKS-маркеры `[aks:outbox:`/`[aks:event`; повторный poll идемпотентен.
+- `getIssue` нормализует `id,key,summary,description,status{id,name,category,categoryKey},labels,updated,url`, а также `priority:null`, `assignee`, `resolution` (из `state_reason` для closed) для совместимости с pull/mapping/конфликтами.
+- Ошибки `401/403/404/422` нормализуются в `GitHubError` с понятными подсказками; токен/PEM/JWT/installation token редактируются в сообщениях/стеке/полях ошибок.
+
+### Ограничения GitHub-провайдера
+
+- GitHub Wiki и docs-адаптеры (T-21) не реализованы — отложены.
+- Реальная сеть в тестах не используется: контрактные тесты на fake fetch/локально сгенерированной RSA-паре и loopback `127.0.0.1`; реальные GitHub-вызовы не выполнялись.
+- `priority` не синхронизируется (как и в Jira); `milestone` синхронизируется числом, резолв milestone по title не выполняется.
+- `verify()` для GitHub App по контракту вызывает `GET /user`; на реальном GitHub installation token может не иметь прав на `/user` (нужен PAT/подходящие права приложения или отдельная проверка репозитория) — это ограничение реального GitHub, в фикстурах контракт проверен.
+- `--preserve-number` для импорта рассчитан на формат внешнего ключа `KEY-N`; ключ `owner/repo#N` даёт `invalid_external_key` (используйте обычную нумерацию AKS).
+- Pull-комментарии читают одну страницу `listComments` на issue (до 100); полного обхода больших тредов нет.
 
 ## Outbox и синхронизация
 
@@ -377,7 +429,7 @@ aks timers remove
 
 ## Ограничения MVP
 
-- Только Jira Server/DC REST API v2 (PAT/Bearer/Basic); Jira Cloud v3/ADF, вложения, Confluence, GitHub/Linear и др. — не реализованы.
+- Jira Server/DC REST API v2 и GitHub Issues REST API 2022-11-28 (PAT/Bearer и GitHub App) реализованы; Jira Cloud v3/ADF, вложения, GitHub Wiki, Confluence, Linear и др. — не реализованы.
 - Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач синхронизируются `description`/`status` (T-13), маппинг статусов по ID (`status.pullById`, T-15), assignee-политики только на push, priority отложен, комментарии Jira читаются в память AKS по `sync.comments: pull` (T-15). Полного зеркалирования комментариев, вложений и `task_comments` (T-16), `tracker link/map/unbind/numbering`, Confluence и BB UI — следующие фазы.
 - За один pull-вызов обрабатывается одна страница `searchIssues` (до `--limit`, по умолчанию 50); при большом объёме нужен повторный poll. Пагинация `startAt` внутри одного вызова не выполняется. Комментарии запрашиваются одной страницей на issue (default `maxResults` Jira); полного обхода больших тредов в pull нет.
 - JQL-дата курсора форматируется как `YYYY-MM-DD HH:mm` по wall-clock строки `updated` из Jira (перекрытие 2 минуты компенсирует небольшое расхождение/задержку); при нестандартном формате/таймзоне Jira проверьте `--dry-run`/лог запросов.

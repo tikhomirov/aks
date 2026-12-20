@@ -146,6 +146,7 @@ Main:
   aks project numbering [--project ID] [--json] | numbering set --start N [--project ID]
   aks project unarchive <id|code>
   aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
+  aks tracker add --provider github --name <id> [--url <https-url>] --repository owner/repo --auth pat|github-app --secret-env <ENV> [--app-id ID --installation-id ID]
   aks tracker list [--json] | remove <id> [--yes] | test <id>
   aks tracker doctor [--project CODE] [--json]
   aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--import off|backlog|active] [--json]
@@ -1928,8 +1929,16 @@ export async function run(argv = process.argv.slice(2)) {
         if (flags.token !== undefined || flags['api-token'] !== undefined) {
           throw new Error('Tokens are not accepted on the command line; use --secret-env <ENV>');
         }
-        for (const required of ['provider', 'name', 'url', 'secret-env']) {
-          if (flags[required] === undefined || flags[required] === true) throw new Error(`Need --${required} <value> for tracker add`);
+        const providerInput = String(flags.provider ?? '').trim().toLowerCase();
+        const required = ['provider', 'name', 'secret-env'];
+        if (providerInput !== 'github') required.push('url');
+        for (const requiredField of required) {
+          if (flags[requiredField] === undefined || flags[requiredField] === true) {
+            throw new Error(`Need --${requiredField} <value> for tracker add`);
+          }
+        }
+        for (const optionalField of ['repository', 'owner', 'repo', 'app-id', 'installation-id', 'auth', 'email', 'url']) {
+          if (flags[optionalField] === true) throw new Error(`Need --${optionalField} <value> for tracker add`);
         }
         const account = addTrackerAccount(memoryDb, {
           id: flags.name,
@@ -1939,6 +1948,11 @@ export async function run(argv = process.argv.slice(2)) {
           authKind: flags.auth ?? 'pat',
           secretRef: flags['secret-env'],
           email: flags.email ?? null,
+          repository: flags.repository ?? null,
+          owner: flags.owner ?? null,
+          repo: flags.repo ?? null,
+          appId: flags['app-id'] ?? null,
+          installationId: flags['installation-id'] ?? null,
         });
         const view = publicTrackerAccount(account);
         output(view, { json, text: `Tracker ${view.id} added: ${view.provider} ${view.base_url} auth=${view.auth_kind} secret=${view.secret_ref}` });

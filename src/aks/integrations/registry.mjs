@@ -1,12 +1,14 @@
 import { paths } from '../paths.mjs';
 import { redact } from '../util.mjs';
 import { HttpError, createHttpClient } from './http.mjs';
-import { resolveSecret } from './config.mjs';
+import { GITHUB_DEFAULT_BASE_URL, resolveSecret } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createJiraAdapter } from './providers/jira.mjs';
+import { createGithubAdapter } from './providers/github.mjs';
 
 const FACTORIES = new Map([
   ['jira', createJiraAdapter],
+  ['github', createGithubAdapter],
 ]);
 
 export function providerNames() {
@@ -28,7 +30,24 @@ function accountConfig(account) {
 
 export function authHeaders(account, secret) {
   if (!secret) throw new Error(`Tracker ${account.id}: secret is empty`);
-  const kind = String(account.auth_kind ?? 'pat').toLowerCase();
+  const kind = String(account.auth_kind ?? 'pat').trim().toLowerCase();
+  const provider = String(account.provider ?? '').trim().toLowerCase();
+  if (kind === 'github-app') {
+    if (provider && provider !== 'github') {
+      throw new Error(`Unsupported auth kind for ${provider}: ${kind}`);
+    }
+    const config = accountConfig(account);
+    if (!config.app_id || !config.installation_id) {
+      throw new Error(`Tracker ${account.id}: github-app auth requires app_id and installation_id in the account config`);
+    }
+    // The PEM private key is only used locally to sign the RS256 JWT; it must
+    // never be sent as a Bearer token on API requests.
+    return {};
+  }
+  if (provider === 'github') {
+    if (kind === 'pat' || kind === 'bearer') return { authorization: `Bearer ${secret}` };
+    throw new Error(`Unsupported auth kind for github: ${kind}`);
+  }
   if (kind === 'pat' || kind === 'bearer') return { authorization: `Bearer ${secret}` };
   if (kind === 'basic') {
     const email = accountConfig(account).email;
@@ -54,18 +73,23 @@ export function createTrackerAdapter({
   if (!factory) {
     throw new Error(`Unknown tracker provider: ${provider || '(none)'}. Known: ${providerNames().join(', ')}`);
   }
-  if (!account.base_url) throw new Error(`Tracker ${account.id}: base_url is missing`);
+  const baseUrl = String(account.base_url ?? '').trim()
+    || (provider === 'github' ? GITHUB_DEFAULT_BASE_URL : '');
+  if (!baseUrl) throw new Error(`Tracker ${account.id}: base_url is missing`);
   if (!secret) throw new Error(`Tracker ${account.id}: no secret configured (secret_ref)`);
-  const httpOptions = { baseUrl: account.base_url, headers: authHeaders(account, secret) };
+  const clock = typeof now === 'function'
+    ? now
+    : (now !== undefined && now !== null ? () => Number(now) : Date.now);
+  const httpOptions = { baseUrl, headers: authHeaders(account, secret) };
   if (fetchImpl !== undefined) httpOptions.fetchImpl = fetchImpl;
   if (timeoutMs !== undefined) httpOptions.timeoutMs = timeoutMs;
   if (retries !== undefined) httpOptions.retries = retries;
   if (budgetMs !== undefined) httpOptions.budgetMs = budgetMs;
-  if (now !== undefined) httpOptions.now = now;
+  if (now !== undefined && now !== null) httpOptions.now = clock;
   if (sleep !== undefined) httpOptions.sleep = sleep;
   if (random !== undefined) httpOptions.random = random;
   const http = createHttpClient(httpOptions);
-  return factory({ account, http, secret });
+  return factory({ account, http, secret, now: clock });
 }
 
 function scrubSecret(message, secret) {
