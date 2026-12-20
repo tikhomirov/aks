@@ -115,6 +115,9 @@ test('strategy, plan and cycle API is project-scoped and computes the stop rule'
   assert.equal(store.cycleStatus(contextB, { planId: createdPlan.plan.id }).cycles.length, 0);
   assert.equal(store.cycleList(contextA, { planId: createdPlan.plan.id }).length, 3);
   assert.equal(store.cycleList(contextB, { planId: createdPlan.plan.id }).length, 0);
+  assert.throws(() => store.cycleStart(contextA, {
+    planId: createdPlan.plan.id, hypothesis: 'Would be an automatic fourth attempt',
+  }), /Cycle stop rule:.*no improvement/i);
 });
 
 test('open blocking decisions block task start and unblock until resolved', (t) => {
@@ -178,4 +181,20 @@ test('reopened blocking decision blocks again and non-blocking decisions do not 
   assert.throws(() => store.taskStart(contextA, {
     description: 'Another task', kind: 'docs',
   }), /blocking decision.*Blocking storage choice/i);
+});
+
+test('agents cannot start another cycle after an observed guardrail stop in the same scope', (t) => {
+  const { store, contextA } = fixture(t);
+  const scope = { kind: 'planning', hypothesis: 'Keep coverage', guardrails: ['coverage>=80'] };
+  const { cycle } = store.cycleStart(contextA, scope);
+  assert.throws(() => store.cycleStart(contextA, scope), /is still open/);
+  store.cycleClose(contextA, { id: cycle.id, evaluation: { coverage: 70 }, verdict: 'keep' });
+  assert.throws(() => store.cycleStart(contextA, scope), /Cycle stop rule:.*guardrail violation/i);
+  assert.equal(store.cycleList(contextA, { kind: 'planning' }).length, 1);
+  assert.equal(store.cycleStart(contextA, { ...scope, kind: 'strategy' }).cycle.iteration, 1);
+
+  const manual = { projectId: contextA.projectId, role: 'human' };
+  const reset = store.cycleStart(manual, { ...scope, hypothesis: 'Human chose to re-evaluate' }).cycle;
+  store.cycleClose(manual, { id: reset.id, evaluation: { coverage: 90 }, verdict: 'keep' });
+  assert.equal(store.cycleStart(contextA, { ...scope, hypothesis: 'Continue after cleared guardrail' }).cycle.iteration, 3);
 });

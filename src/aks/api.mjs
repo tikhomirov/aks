@@ -498,6 +498,9 @@ export function createKnowledgeStore({ home } = {}) {
         planId: optionalPositiveInt(input.planId, 'Plan ID'),
         taskId: input.taskId ?? context.taskId ?? null,
         parentCycleId: optionalPositiveInt(input.parentCycleId, 'Parent cycle ID'),
+        // Ordinary human starts remain explicit manual decisions; agent tool
+        // calls must follow the same defaults as cycleStatus.
+        enforceStopRule: context.role !== 'human' && Boolean(context.agentId || context.role),
       });
     },
     cycleClose(context, input = {}) {

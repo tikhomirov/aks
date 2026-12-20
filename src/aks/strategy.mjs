@@ -1,4 +1,5 @@
 import { now } from './util.mjs';
+import { transaction } from './db.mjs';
 
 function parseJson(value, fallback) {
   if (!value) return fallback;
@@ -158,6 +159,7 @@ export function startCycle(db, {
   baseline = null,
   guardrails = [],
   parentCycleId = null,
+  enforceStopRule = false,
 } = {}) {
   if (!project) throw new Error('Project context is required for a cycle');
   if (!['strategy', 'planning', 'implementation'].includes(kind)) throw new Error(`Unknown cycle kind: ${kind}`);
@@ -184,20 +186,31 @@ export function startCycle(db, {
   }
   const baselineObject = parseMetrics(baseline);
   const guardrailList = parseGuardrails(guardrails);
-  const iterationRow = db.prepare(`
-    SELECT COUNT(*) AS count FROM cycles
-    WHERE project_id = ? AND kind = ? AND COALESCE(plan_id, 0) = COALESCE(?, 0)
-      AND COALESCE(strategy_id, 0) = COALESCE(?, 0) AND COALESCE(task_id, '') = COALESCE(?, '')
-  `).get(project.id, kind, planId ?? null, strategyId ?? null, taskId ?? '');
-  const ts = now();
-  const result = db.prepare(`
-    INSERT INTO cycles(kind, project_id, parent_cycle_id, strategy_id, plan_id, task_id, iteration, hypothesis, baseline, guardrails, status, created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,'open',?)
-  `).run(
-    kind, project.id, parentCycleId ?? null, strategyId ?? null, planId ?? null, taskId ?? null,
-    Number(iterationRow.count ?? 0) + 1, text, JSON.stringify(baselineObject), JSON.stringify(guardrailList), ts,
-  );
-  return { cycle: parseCycle(db.prepare('SELECT * FROM cycles WHERE id = ?').get(Number(result.lastInsertRowid))) };
+  const scope = `project_id = ? AND kind = ? AND COALESCE(plan_id, 0) = COALESCE(?, 0)
+    AND COALESCE(strategy_id, 0) = COALESCE(?, 0) AND COALESCE(task_id, '') = COALESCE(?, '')`;
+  const binding = [project.id, kind, planId ?? null, strategyId ?? null, taskId ?? ''];
+  // The check and the sequence allocation must be one transaction: two
+  // simultaneous agent requests must not both see an available start.
+  return transaction(db, () => {
+    if (enforceStopRule) {
+      const open = db.prepare(`SELECT id FROM cycles WHERE ${scope} AND status = 'open' LIMIT 1`).get(...binding);
+      if (open) throw new Error(`Cycle #${open.id} is still open; finish its evaluation before starting another`);
+      const recent = db.prepare(`SELECT * FROM cycles WHERE ${scope} AND status = 'closed' ORDER BY id DESC LIMIT 2`)
+        .all(...binding).reverse().map(parseCycle);
+      const status = recommendCycleContinuation(recent, { patience: 2, minDelta: 0.01 });
+      if (status.recommended === 'stop') throw new Error(`Cycle stop rule: ${status.reason}`);
+    }
+    const iterationRow = db.prepare(`SELECT COUNT(*) AS count FROM cycles WHERE ${scope}`).get(...binding);
+    const ts = now();
+    const result = db.prepare(`
+      INSERT INTO cycles(kind, project_id, parent_cycle_id, strategy_id, plan_id, task_id, iteration, hypothesis, baseline, guardrails, status, created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'open',?)
+    `).run(
+      kind, project.id, parentCycleId ?? null, strategyId ?? null, planId ?? null, taskId ?? null,
+      Number(iterationRow.count ?? 0) + 1, text, JSON.stringify(baselineObject), JSON.stringify(guardrailList), ts,
+    );
+    return { cycle: parseCycle(db.prepare('SELECT * FROM cycles WHERE id = ?').get(Number(result.lastInsertRowid))) };
+  });
 }
 
 export function getCycle(db, id) {
@@ -271,6 +284,10 @@ export function cycleStatus(db, {
   const cycles = db.prepare(`
     SELECT * FROM cycles ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id ASC
   `).all(...args).map(parseCycle);
+  return recommendCycleContinuation(cycles, { patience, minDelta });
+}
+
+function recommendCycleContinuation(cycles, { patience, minDelta }) {
   const closed = cycles.filter((cycle) => cycle.status === 'closed');
   const last = closed[closed.length - 1] ?? null;
   const limit = Math.max(1, Number(patience) || 2);
