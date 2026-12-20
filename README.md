@@ -1,4 +1,4 @@
-![AKS — Agent Knowledge System for AI agents, including memory, task management, conversation history, skills and AI documentation](docs/assets/aks-banner.png)
+![AKS — Agent Knowledge System for AI agents, including memory, task management, conversation history, skills and AI documentation](docs/assets/aks-banner-v2.png)
 
 # AKS — Agent Knowledge System
 
