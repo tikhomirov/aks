@@ -2,6 +2,9 @@
 
 # AKS — Agent Knowledge System
 
+> [!NOTE]
+> **Beta · Active development.** Features and interfaces may change.
+
 AKS (Agent Knowledge System) is a local layer over SQLite that gives AI agents short rules, on-demand memory, dialog-history search and skill management. It runs locally, needs no network or external LLM for basic operation, and works with OpenCode, Claude Code, Codex, Pi and other agents.
 
 ## Why AKS exists
