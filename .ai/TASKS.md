@@ -36,4 +36,5 @@ Generated from AKS. Do not edit manually.
 | AKS-30 | T-08: links + durable outbox + enqueue из recordEvent | done |
 | AKS-31 | T-09: outbox worker, aks tracker sync, timer, идемпотентный create | done |
 | AKS-32 | T-09: outbox worker, tracker sync, timer, идемпотентный create | cancelled |
-| AKS-33 | T-10: tracker status/log/retry, link во внешних выводах задачи | in progress |
+| AKS-33 | T-10: tracker status/log/retry, link во внешних выводах задачи | done |
+| AKS-34 | T-11: E2E-приёмка MVP трекеров, документация, skill tracker-protocol | done |

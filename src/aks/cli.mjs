@@ -94,6 +94,7 @@ import {
   publicTrackerAccount,
   removeTrackerAccount,
   retryTrackerOutbox,
+  trackerDoctor,
   trackerLog,
   trackerStatus,
 } from './integrations/tracker.mjs';
@@ -145,6 +146,7 @@ Main:
   aks project unarchive <id|code>
   aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
   aks tracker list [--json] | remove <id> [--yes] | test <id>
+  aks tracker doctor [--project CODE] [--json]
   aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--json]
   aks tracker status [--project CODE] [--task ID] [--json]
   aks tracker log [--limit N] [--json]
@@ -2039,6 +2041,24 @@ export async function run(argv = process.argv.slice(2)) {
         });
         return 0;
       }
+      if (action === 'doctor') {
+        let project = null;
+        if (flags.project !== undefined) {
+          if (flags.project === true) throw new Error('Need --project <CODE> for tracker doctor');
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        }
+        const result = await trackerDoctor(memoryDb, { project, p });
+        const lines = [
+          `Tracker doctor${result.project?.code ? ` (${result.project.code})` : ''}: ${result.ok ? 'ok' : `${result.errors} problem(s)`}`,
+          ...result.checks.map((check) => {
+            const mark = check.status === 'ok' ? '✔' : (check.status === 'error' ? '✖' : '–');
+            return `${mark} ${check.name}: ${check.detail}`;
+          }),
+        ];
+        output(result, { json, text: lines.join('\n') });
+        return result.ok ? 0 : 1;
+      }
       if (action === 'sync') {
         const project = flags.project ? projectById(memoryDb, flags.project) : null;
         if (flags.project && !project) throw new Error(`Project not found: ${flags.project}`);
@@ -2077,7 +2097,7 @@ export async function run(argv = process.argv.slice(2)) {
         if (json || !flags.quiet) output(result, { json, text: result.human });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, sync, status, log, retry`);
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, status, log, retry`);
     } finally {
       memoryDb.close();
     }

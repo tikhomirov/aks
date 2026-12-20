@@ -156,6 +156,35 @@ export class JiraAdapter extends TrackerAdapter {
     };
   }
 
+  async getProjectStatuses({ projectKey } = {}) {
+    const key = String(projectKey ?? '').trim();
+    if (!key) throw new Error('getProjectStatuses requires projectKey');
+    const response = await this.send('get', `/rest/api/2/project/${encodeURIComponent(key)}/statuses`);
+    const issueTypes = Array.isArray(response.data) ? response.data : [];
+    return issueTypes.map((type) => ({
+      id: type?.id == null ? null : String(type.id),
+      name: type?.name ?? null,
+      statuses: Array.isArray(type?.statuses) ? type.statuses.map((status) => ({
+        id: status?.id == null ? null : String(status.id),
+        name: status?.name ?? null,
+        category: status?.statusCategory?.name ?? null,
+      })) : [],
+    }));
+  }
+
+  async getTransitions({ issueKey } = {}) {
+    const key = requireIssueKey(issueKey);
+    const response = await this.send('get', issuePath(key, '/transitions'));
+    const transitions = Array.isArray(response.data?.transitions) ? response.data.transitions : [];
+    return transitions.map((transition) => ({
+      id: transition?.id == null ? null : String(transition.id),
+      name: transition?.name ?? null,
+      to: transition?.to
+        ? { id: transition.to.id == null ? null : String(transition.to.id), name: transition.to.name ?? null }
+        : null,
+    }));
+  }
+
   async createIssue({
     projectKey,
     summary,

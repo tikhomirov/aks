@@ -608,9 +608,17 @@ export async function processOp(db, opInput, deps = {}) {
 
     const bodyText = String(payload.note ?? payload.body ?? payload.text ?? '').trim();
     if (!bodyText) throw new Error('comment operation requires a non-empty note');
+    const extras = [];
+    if (payload.score !== null && payload.score !== undefined && payload.score !== '') {
+      const scoreText = `${payload.score}/10`;
+      if (!bodyText.includes(scoreText)) extras.push(`Score: ${scoreText}`);
+    }
+    const reportPath = payload.reportPath ?? payload.report_path ?? null;
+    if (reportPath && !bodyText.includes(String(reportPath))) extras.push(`Report: ${reportPath}`);
+    const commentBody = [bodyText, ...extras].join('\n');
     const comment = await adapter.addComment({
       issueKey: link.external_key,
-      body: bodyText,
+      body: commentBody,
       marker: payload.marker ?? `[aks:outbox:${row.id}]`,
     });
     const timestamp = clock();

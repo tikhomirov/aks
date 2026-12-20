@@ -365,6 +365,8 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
           from: meta.from ?? null,
           to: meta.to ?? null,
           status: snapshot.status,
+          score: meta.score ?? null,
+          reportPath: row.report_path ?? null,
         },
         timestamp,
         availableAt,

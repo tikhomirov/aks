@@ -1,71 +1,80 @@
 # Трекеры: Jira, Confluence и другие
 
-Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты.
+Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-11 / AKS-28…AKS-34): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`) и отображение внешних ссылок в задаче. Pull/import, Confluence и BB UI — следующие фазы.
 
-Текущий объём (T-06…T-10 / AKS-28…AKS-33): схема БД, аккаунты, привязка проекта, проверка подключения, валидация `.ai/integrations.yml`, Jira-адаптер Server/DC REST v2 (create/update/transition/comment/get/search), durable outbox, `tracker sync` с идемпотентным create и наблюдаемость (`status`/`log`/`retry`, ссылки трекера в задаче). Pull/import — T-11…T-12.
+> Важно: **BB-binding** (`integration_projects`, `aks project status`) и **tracker-binding** (`tracker_*`, `task_tracker_links`, `aks tracker status`) — разные сущности. Они не смешиваются и не заменяют друг друга; подробнее — в [docs/integration-api.md](integration-api.md).
 
-## Секреты
+## Требования
 
-- Токен **никогда** не передаётся аргументом CLI и не хранится в БД. В `tracker_accounts` лежит только `secret_ref` — имя переменной окружения или ключа в файле секретов.
-- Источники секрета (в порядке приоритета):
-  1. переменная окружения с именем `secret_ref`;
-  2. файл `~/.config/aks/secrets.env` (при `AKS_HOME` — `$AKS_HOME/config/secrets.env`).
-- Формат файла: `KEY=VALUE`, комментарии с `#`, кавычки для значений с пробелами. При записи файл получает права `0600`.
-- Ошибки и логи проходят через `redact`; значение токена не печатается ни в `list`, ни в `status`, ни в `test`.
+- Node.js 22.13+ (встроенный `node:sqlite`).
+- Jira Server/Data Center с REST API v2. Jira Cloud (REST v3/ADF) в MVP не поддерживается.
+- Сетевой доступ с хоста AKS до Jira по HTTPS. `http://` разрешён только для `localhost`, `127.0.0.1` и `::1` (локальные тесты/стенды); URL с логином/паролем, query или fragment отклоняется.
+- Для корпоративного прокси/CA: Node `fetch` не читает `HTTP_PROXY` автоматически; используйте прямой доступ и `NODE_EXTRA_CA_CERTS` для корпоративного CA (прокси-адаптер — отдельная задача).
 
-```bash
-# ~/.config/aks/secrets.env
-JIRA_PAT=...
-JIRA_EMAIL=agent@example.com
-```
-
-## Команды
+## Быстрый старт
 
 ```bash
-# Добавить подключение. id = --name; токен задаётся только именем переменной.
+# 1. Сохраните токен в окружение или ~/.config/aks/secrets.env (chmod 600)
+export JIRA_PAT='...'
+
+# 2. Добавьте аккаунт (в БД попадёт только имя переменной secret_ref, не токен)
 aks tracker add --provider jira --name jira-main \
   --url https://jira.example.com --auth pat --secret-env JIRA_PAT
 
-# Jira Server/DC с basic auth (для совместимости)
-aks tracker add --provider jira --name jira-basic \
-  --url https://jira.example.com --auth basic --email agent@example.com --secret-env JIRA_PAT
+# 3. Привяжите проект AKS к Jira-проекту
+aks tracker bind --tracker jira-main --external PROJ --project AKS
 
-aks tracker list [--json]
-aks tracker test jira-main [--json]      # GET /rest/api/2/myself, verify() через fetch
-aks tracker remove jira-main [--yes]     # без --yes ничего не удаляет
+# 4. Проверьте подключение и доступ к проекту
+aks tracker test jira-main
+aks tracker doctor --project AKS
 
-# Привязать проект AKS к внешнему проекту
-aks tracker bind --tracker jira-main --external PROJ --project AKS \
-  [--external-id 10000] [--direction push|pull|both|off] [--json]
+# 5. Работайте с задачами как обычно; outbox наполняется атомарно
+aks task start "first tracked task" --tag docs
+aks tracker status --project AKS
+aks tracker sync --limit 50
 
-aks tracker status [--project AKS] [--task AKS-1] [--json]
-aks tracker log [--limit 20] [--json]
-aks tracker retry <outbox-id>
-
-# Синхронизация outbox с внешним трекером
-aks tracker sync [--project AKS] [--limit 50] [--offline] [--wait] [--dry-run] [--json]
+# 6. Внешний ключ и URL появятся в задаче
+aks task show AKS-1
 ```
 
-Наблюдаемость:
+## Аккаунты и секреты
 
-- `tracker status --project CODE` — bindings (`tracker_id`, `provider`, внешний ключ, `direction`, `last_sync_at`, `last_error`), счётчики outbox (`pending`/`running`/`done`/`failed`/`dead`) и число links. Секреты не выводятся.
-- `tracker status --task ID` — ссылки `task_tracker_links` (`external_key`, `external_url`/`url`, `sync_state`, `last_synced_at`, `last_error`) и связанные операции outbox.
-- `tracker log [--limit N]` — последние `tracker_events` (новые первыми), `details` редактируются и обрезаются.
-- `tracker retry <outbox-id>` — только для `dead`/`failed`: возвращает операцию в `pending`, сбрасывает `attempts` и `last_error`, ставит `available_at`/`updated_at` на текущее время и пишет событие `retry` в `tracker_events`.
-- `aks task show ID` и `--json` (`tracker_links`) показывают внешние ссылки задачи строкой `Tracker: <KEY> <URL>` и массивом, не меняя прежние поля.
-- Backoff воркера — экспоненциальный с потолком 15 минут и jitter (0.8–1.2), учитывает `Retry-After` (секунды и HTTP-date) из ответа 429/503.
+```bash
+aks tracker add --provider jira --name <id> --url <https-url> \
+  --auth pat --secret-env <ENV> [--email agent@example.com]
+aks tracker list [--json]
+aks tracker test <id> [--json]
+aks tracker remove <id> --yes
+aks tracker doctor [--project CODE] [--json]
+```
 
-Правила:
+- `--provider` — `jira` (в MVP зарегистрирован только Jira; Confluence в списке провайдеров есть, адаптер — позже).
+- `--auth` — `pat` (Bearer), `bearer`, `basic` (нужен `--email`, токен кодируется в `email:token`). `oauth` валиден в конфиге, но сетевой адаптер его пока не поддерживает.
+- `--secret-env` — **имя** переменной/ключа, а не токен. Передача `--token`/`--api-token` в CLI запрещена.
+- Токен никогда не хранится в БД: в `tracker_accounts.secret_ref` лежит только имя ссылки (`JIRA_PAT`).
+- Источники секрета в порядке приоритета:
+  1. переменная окружения с именем `secret_ref`;
+  2. файл `~/.config/aks/secrets.env` (при `AKS_HOME` — `$AKS_HOME/config/secrets.env`), формат `KEY=VALUE`, комментарии `#`, кавычки для пробелов; при записи файл получает права `0600`.
+- Ошибки, `status`, `log`, `task show` и `doctor` проходят через `redact`/scrub; значение токена не печатается даже если сервер вернул его в `statusText` или теле ошибки.
+- `aks tracker test <id>` вызывает `verify()` (`GET /rest/api/2/myself`) и подтверждает авторизацию/пользователя. Доступность конкретного проекта проверяет `tracker doctor`.
+- `aks tracker remove <id> --yes` без `--yes` отказывает; удаление аккаунта каскадно удаляет его привязки/связи/outbox.
 
-- `baseUrl` — только `https`. Исключение — `http://localhost` и `http://127.0.0.1` для локальных тестов. URL с логином/паролем, query или fragment отклоняется.
-- `bind` создаёт или обновляет строку `tracker_projects`. По умолчанию `external_project_id` = внешний ключ (`PROJ`), `external_project_key` = `PROJ`.
-- Если код проекта AKS совпадает с внешним ключом (например, `AKS` и `AKS`), `bind` выводит предупреждение и поле `warning` в JSON, но привязку создаёт: это разные пространства имён.
-- `tracker test` в CLI использует реальный `fetch`; в тестах `verify()` вызывается с инжектированным `fetchImpl`, сеть не нужна.
-- `tracker status` не смешивается с `aks project status` (там BB-привязки).
+## Привязка проекта (tracker-binding)
 
-## `.ai/integrations.yml`
+```bash
+aks tracker bind --tracker jira-main --external PROJ --project AKS \
+  [--external-id 10000] [--direction push|pull|both|off] [--json]
+```
 
-Проектный контракт: какой внешний проект, направление синхронизации и маппинг. Файл версионируется вместе с репозиторием.
+- `tracker_projects` хранит соответствие `AKS project ↔ tracker account/external project`.
+- `external_project_id` по умолчанию равен `external_project_key` (`PROJ`); можно задать числовой id Jira через `--external-id`.
+- `direction`: `push` (по умолчанию) и `both` участвуют в доставке outbox; `pull` и `off` сейчас не ставят операции (pull/import — фаза 2). Повторный `bind` обновляет существующую привязку и увеличивает `revision`.
+- Если код проекта AKS совпадает с ключом Jira (`AKS` и `AKS`), `bind` выводит предупреждение и поле `warning` в JSON: это разные пространства имён, AKS-номера не равны Jira-номерам.
+- Несколько привязок допустимы; worker обрабатывает операции каждой привязки последовательно и не смешивает их. В MVP проверяйте друг за другом.
+
+### `.ai/integrations.yml`
+
+Проектный контракт (версионируется в репозитории, валидируется `validateIntegrationsConfig`/`loadIntegrationsConfig`):
 
 ```yaml
 version: 1
@@ -74,18 +83,32 @@ trackers:
     provider: jira
     account: jira-main          # id из aks tracker add
     project: PROJ               # ключ внешнего проекта
-    direction: both             # push | pull | both | off
+    direction: push             # push | pull | both | off
     issue_type: Task
     labels: [aks]
     status:
       push:
         planned: "To Do"
         in_progress: "In Progress"
+        blocked: "Blocked"
         done: "Done"
+        not_done: "Done"
+        cancelled: "Done"
+      pull:
+        "To Do": planned
+        "In Progress": in_progress
+        "Blocked": blocked
+        "Done": done
+      resolutions:
+        not_done: "Won't Do"
+        cancelled: "Won't Do"
+      transitions:             # явные id/имена переходов; иначе поиск по имени целевого статуса
+        in_progress: "21"
+        done: "31"
     fields:
-      assignee: none            # none | map | owner
+      assignee: none           # none | map | owner
     sync:
-      import: backlog           # off | backlog | active
+      import: backlog          # off | backlog | active (фаза 2)
       comments: pull
   - id: confluence-docs
     provider: confluence
@@ -96,52 +119,130 @@ trackers:
       report: true
 ```
 
-Валидация (`validateIntegrationsConfig`, `loadIntegrationsConfig`):
+Правила валидации:
 
 - `version` обязателен и равен `1`;
-- `trackers` — массив;
-- у каждого элемента: уникальный `id`, известный `provider` (`jira`, `confluence`), `account`, `direction` из `push|pull|both|off`;
+- `trackers` — массив; `id` уникален; `provider` из `jira|confluence`; `account` и `direction` (`push|pull|both|off`) обязательны;
 - для `jira` обязателен `project`, для `confluence` — `space`;
-- `labels` — массив строк; `status`, `fields`, `sync`, `documents` — объекты;
-- ошибки собираются списком с путём (`trackers[0].direction: ...`), а не обрывают проверку на первой.
+- `labels` — массив строк; `status`, `fields`, `sync`, `documents` — объекты; ошибки собираются списком с путём (`trackers[0].direction: ...`).
 
-## Jira-адаптер (Server/DC, REST v2)
+**Текущее ограничение MVP:** `.ai/integrations.yml` пока только валидируется; автоматического переноса его маппинга в `tracker_projects.config` нет. Runtime использует дефолтный маппинг из `src/aks/integrations/mapping.mjs` (см. ниже); загрузка/UI-настройка маппинга и `pull` — следующие задачи. `tracker doctor` проверяет то, что реально отдаёт адаптер.
 
-Единственный диалект — Jira Server/Data Center REST API v2 с PAT (`Bearer`); Cloud (REST v3/ADF) не поддерживается. Все запросы идут через общий HTTP-клиент (`src/aks/integrations/http.mjs`: timeout, retry, redaction), сеть в тестах не нужна (`fetchImpl` инжектируется).
+## Маппинг по умолчанию
 
-`JiraAdapter` (`src/aks/integrations/providers/jira.mjs`) реализует контракт `TrackerAdapter`:
+| AKS-статус | Jira-статус | Resolution |
+|---|---|---|
+| `planned` | To Do | — |
+| `in_progress` | In Progress | — |
+| `blocked` | Blocked | — |
+| `done` | Done | Done |
+| `not_done` | Done | Won't Do |
+| `cancelled` | Done | Won't Do |
 
-- `createIssue({ projectKey, summary, description, issueType, labels, priority, assignee, marker })` → `POST /rest/api/2/issue`, возвращает `{ externalId, key, url: <baseUrl>/browse/<key>, version }`;
-- `updateIssue({ issueKey, summary, labels })` → `PUT /rest/api/2/issue/<key>`; в payload уходят только переданные поля, пустой payload — ошибка;
-- `transitionIssue({ issueKey, status, transitionId, mapping })` → `GET .../transitions`, затем `POST .../transitions`. `transitionId` берётся явно или из `mapping.status.transitions`; иначе поиск перехода по имени целевого статуса (`to.name`, затем `name`); 0 совпадений — ошибка со списком доступных, >1 — ошибка неоднозначности с id; для `not_done`/`cancelled` в переход включается `resolution` из маппинга;
-- `addComment({ issueKey, body, marker })` → `POST .../comment`; маркер (например `[aks:AKS-25]`) добавляется в конец и не дублируется; возвращает `{ id, created, body }`;
-- `getIssue({ issueKey, fields })` → `GET /rest/api/2/issue/<key>?fields=...` → нормализованный `{ id, key, summary, description (plain/wiki), status: { id, name, category }, labels, updated, url }`;
-- `searchIssues({ jql, limit, startAt, fields })` → `GET /rest/api/2/search?jql=...&startAt=...&maxResults=...&fields=...` → `{ issues, total, startAt, maxResults }`;
-- `verify()` → `GET /rest/api/2/myself` (как в `aks tracker test`).
+- Summary = описание задачи (до 255 символов); description содержит блок `AKS: <ID>`, статус, роль, теги.
+- Метки: `aks`, `aks-<CODE>-<N>`, теги задачи, `kind`, `role`; метка `aks-<CODE>-<N>` — ключ идемпотентности create.
+- `issue_type` по умолчанию `Task`.
+- Переход ищется по явному `transitionId` из `status.transitions`, иначе по имени целевого статуса (`to.name`, затем `name`); неоднозначность/отсутствие перехода — ошибка с перечнем доступных.
+- Поля `assignee`/`priority` в outbox MVP не передаются (маппинг полей и комментариев — фаза 2).
 
-Маппинг (`src/aks/integrations/mapping.mjs`, чистые функции без сети):
+## Outbox и синхронизация
 
-- `resolvePushStatus(config, aksStatus)` → `{ status, resolution }`; дефолты AKS-22 §5.8 (`planned→To Do`, `in_progress→In Progress`, `blocked→Blocked`, `done/not_done/cancelled→Done` с resolution `Done`/`Won't Do`/`Won't Do`); переопределяется `status.push` и `status.resolutions` в `.ai/integrations.yml`; неизвестный AKS-статус — ошибка;
-- `resolvePullStatus(config, jiraStatusName, category?)` → AKS-статус или `null`; сначала `status.pull`, затем дефолты, затем fallback на `statusCategory`;
-- `resolveTransitionId(mapping, ...keys)` → id перехода из `status.transitions` (по AKS- или Jira-имени) или `null`;
-- `buildLabels({ projectCode, taskNumber, tags, kind, role, extra })` → `['aks', 'aks-<CODE>-<N>', ...]` с нормализацией под Jira (пробелы → `-`, допустимые символы) и дедупликацией;
-- `buildIssuePayload({ task, config, marker })` → `{ projectKey, summary (≤255), description с блоком `AKS: <ID>`, issueType (по умолчанию `Task`), labels }`;
-- `normalizeJiraError(error)` → понятный текст для 400/401/403/404 (401 — проверьте PAT в `secret_ref`, 403 — нет прав, 404 — issue/project не найден, 400 — проверьте поля); значение токена не попадает в сообщение.
+Изменения задач ставят операции в `tracker_outbox` **в той же транзакции**, что и событие задачи (`recordEvent`):
 
-## Схема БД
+- `task start` (событие `created`/`started` в `in_progress`) → ровно одна `create_issue` (если ещё нет link; дедуп `create:<task>`);
+- смена статуса (`status:*`, `blocked`, `reopened`, `unblocked`) → `transition` (`transition:<task>:<from>:<to>`);
+- `assigned`/`updated` и изменение полей → `update_fields` с hash-подписью, если payload изменился;
+- `done` (с `--score --report`) → `transition` + `comment` со score и путём отчёта `Reports/<ID>.md`;
+- `test:*`, `check:*`, `coverage`, `mutation_score`, `verifier:*`, заметки → `comment` с `event_id`;
+- без привязки `push`/`both` или при `direction: pull|off` строки не создаются; откат транзакции задачи откатывает и outbox.
 
-Таблицы создаются в `src/aks/schema.sql` с `IF NOT EXISTS`, поэтому существующая база получает их при следующем открытии на запись:
+Доставка:
 
-- `tracker_accounts` — подключения, `secret_ref`, без токенов;
-- `tracker_projects` — привязка AKS-проекта к внешнему, `direction`, cursor;
-- `task_tracker_links` — связь AKS-задачи с внешним issue;
-- `tracker_outbox` + `tracker_outbox_ready_idx` — durable-очередь операций;
-- `tracker_conflicts` — конфликты для ручного решения;
-- `doc_links` — документы Confluence/Notion;
-- `tracker_events` — аудит синхронизации.
+```bash
+aks tracker sync [--project CODE] [--limit 50] [--offline] [--wait] [--dry-run] [--json]
+# служебные флаги таймера: --budget-ms 5000 --quiet
+```
 
-## Ограничения текущей итерации
+- `claimOps` в `BEGIN IMMEDIATE` помечает пачку `running` и фиксирует транзакцию; HTTP выполняется **вне транзакции** (БД не блокируется на время сети). Операции одной привязки идут последовательно.
+- `--limit N` ограничивает число операций за проход; foreground-бюджет по умолчанию 10 с (необработанные `running` возвращаются в `pending`), `--wait` снимает бюджет, `--dry-run` только считает готовые `pending`, `--offline` (или `AKS_OFFLINE=1`) не читает секрет и не делает HTTP.
+- Без привязок команда быстро выходит (`skippedNoBinding: 1`).
+- **Идемпотентный create:** перед повтором при `attempts > 0` или после возврата залипшего `running` (старше 10 минут) worker ищет issue по JQL `project = "<KEY>" AND labels = "aks-<CODE>-<N>"`:
+  - найдено ровно одно → link создаётся без нового POST;
+  - не найдено → create выполняется;
+  - найдено больше одного → операция переходит в `failed` с текстом `Create conflict: ...` (дубли надо разобрать человеку, автоматически не удалять).
+- **Повторы:** `408/425/429/500/502/503/504`, сетевые ошибки/таймауты → `attempts++`, `pending` с `available_at` = now + `Retry-After` (секунды или HTTP-date) либо экспоненциальный backoff `30s * 2^attempts` с jitter 0.8–1.2 и потолком 15 минут. После 8 попыток — `dead`.
+- **Без повторов:** `400/401/403/404`, невалидный конфиг/неподдерживаемая операция/нет link у `transition|update_fields|comment` → сразу `failed`/`dead` с понятным `last_error`; повторов нет.
+- Успех: `done`, link (`external_id`, `external_key`, `external_url`, `sync_state=linked`), событие в `tracker_events`, `last_sync_at` и очистка `last_error`.
+- Комментарий к `done` содержит score (`8/10 ...`) и `Report: Reports/<ID>.md`; маркер `[aks:outbox:<id>]` добавляется адаптером.
 
-- Jira-адаптер реализует `verify()`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `searchIssues` (диалект Server/DC v2, PAT); вложения и `resolveProject`-валидация прав — позже.
-- Pull/import из внешнего трекера — T-11/T-12.
-- Confluence-адаптер и `doc_links`-операции — T-17/T-18.
+## Наблюдаемость
+
+```bash
+aks tracker status [--project CODE] [--task ID] [--json]
+aks tracker log [--limit 20] [--json]
+aks tracker retry <outbox-id> [--json]
+aks task show <ID> [--json]
+```
+
+- `tracker status` (без флагов — все привязки): bindings (`tracker_id`, `provider`, `external_project_key`, `direction`, `last_sync_at`, `last_error`), ссылки, счётчики outbox по всем статусам (`pending`, `running`, `done`, `failed`, `dead`). `--task ID` показывает ссылки задачи и связанные операции outbox; `--project CODE` фильтрует по проекту. Секреты и payload не выводятся.
+- `tracker log [--limit N]` — последние `tracker_events` (новые первыми), `details` редактируются и обрезаются.
+- `tracker retry <outbox-id>` — только для `failed`/`dead`: переводит в `pending`, сбрасывает `attempts` в 0 и `last_error`, ставит `available_at` на сейчас и пишет событие `retry`. Для `pending`/`running`/`done` — ошибка (не трогайте запланированный backoff).
+- `aks task show ID` печатает строку `Tracker: <KEY> <URL> (<state>)`; в JSON задачи добавлено `tracker_links` с `external_key`, `external_url`/`url`, `sync_state`, `last_synced_at`, `last_error`; прежние поля не меняются.
+
+### `tracker doctor`
+
+```bash
+aks tracker doctor [--project CODE] [--json]
+```
+
+Проверки (для каждой привязки, при `--project` — только его):
+
+1. `binding` — наличие привязки; иначе ошибка и exit 1.
+2. `account` — аккаунт существует и активен.
+3. `connection` — секрет найден (`resolveSecret`) и `verify()` (`/rest/api/2/myself`) успешен; ошибки 401/403/404/сеть показываются с редактированием секрета.
+4. `project` — `resolveProject(external)` (`GET /rest/api/2/project/<KEY>`), подтверждает доступность проекта.
+5. `statuses` — если адаптер отдаёт `getProjectStatuses`: статусы и их id по типам задач (`GET .../project/<KEY>/statuses`).
+6. `transitions` — если адаптер отдаёт `getTransitions`: переходы для первой связанной задачи (`GET .../issue/<KEY>/transitions`); без link — `skip`.
+
+Выход `0` только если нет ошибок; `1` при любой проблеме. `tracker test` проверяет только подключение к Jira, `doctor` — проект/статусы/переходы.
+
+## Таймер
+
+В `aks timers`/`aks init` зарегистрировано задание `aks-tracker-sync` каждые 15 минут:
+
+```ini
+ExecStart=node /path/bin/aks tracker sync --limit 20 --budget-ms 5000 --quiet
+```
+
+```bash
+aks timers status
+aks timers install          # или aks init; systemd user units, при недоступности — cron fallback
+aks timers remove
+```
+
+Таймер забирает `pending`-операции, дозревшие по `available_at`, и не требует ручного `sync`. При `AKS_OFFLINE=1` синхронизация не выходит в сеть. Проверить последние запуски можно через `aks tracker log`/`aks tracker status` и `aks tracker sync --dry-run`.
+
+## Troubleshooting
+
+| Симптом | Что проверить | Действие |
+|---|---|---|
+| `429` / `503` / rate limit | `tracker status --json`: операция `pending`, `available_at` в будущем, `last_error` содержит статус | Это штатный backoff/`Retry-After`; дождитесь `available_at` или запустите `tracker sync` позже. Не вызывайте `retry` для `pending` — он откажет. |
+| `401 authentication failed` | имя `secret_ref` и переменной/файла `secrets.env`; истёк/неверный PAT | Операция `failed` (1 попытка, повторов нет). Исправьте секрет, затем `aks tracker retry <id>` и `aks tracker sync`; проверьте `aks tracker test <id>`. Токен не передавайте аргументом. |
+| `403 access denied` | права пользователя/токена на проект или issue | Выдайте права в Jira; операция `failed`. После исправления `tracker retry <id>` + `sync`. |
+| `400 bad request` | `project key`, `issue type`, `summary`/`labels`; `tracker doctor --project CODE` | Исправьте привязку/конфиг; операция `failed` без повторов. `retry` после исправления причины. |
+| `404 not found` | ключ внешнего проекта/issue или `baseUrl`; `doctor` показывает `project` | Исправьте `--external`/URL; `retry` после исправления. |
+| `dead` после 8 попыток | `tracker status --json`/`tracker log`: серия 429/5xx/сетевых ошибок или таймаутов | Сначала устраните причину (сеть/лимиты/секрет), затем `aks tracker retry <id>` (сбросит `attempts` и `last_error`) и `sync`. |
+| `failed: Create conflict: N issues found for label ...` | В Jira несколько issue с одной меткой `aks-<CODE>-<N>` | Автоматически дубли не удаляются. Найдите корректный issue вручную, уберите лишние/лишнюю метку в Jira; затем `retry`/`sync`. При необходимости свяжите задачу вручную (команда link — фаза 2). |
+| `failed: No tracker link ...` | Операция `transition/update_fields/comment` попала в outbox раньше `create_issue` или link потерян | Проверьте `tracker status --task ID`; дождитесь/докрутите `create_issue` (`sync`) и повторите операцию через `retry` (если она `failed`/`dead`). |
+| `last_error: Scheduled retry ...` / `stale ...` | `running` завис >10 минут (crash/обрыв) | Следующий `sync` вернёт операцию в `pending`; для create сначала выполнится поиск по метке — дубль не создастся. |
+| Нет HTTP, задача создана | `AKS_OFFLINE=1` или `sync --offline`; `tracker status --project CODE`: `pending` | Это офлайн-режим: задачи работают локально, `sync` позже создаст issue один раз. |
+| `Secret ... is not set` | переменная не задана в окружении процесса (таймер видит не те env?) и нет в `secrets.env` | Задайте переменную в окружении хоста/таймера или в `~/.config/aks/secrets.env` (0600). |
+| Ключ `AKS-N` путается с Jira `AKS-N` | предупреждение `bind` | Коды и ключи — разные пространства; смотрите `tracker status` и `Tracker:`-строку в задаче. |
+
+## Ограничения MVP
+
+- Только Jira Server/DC REST API v2 (PAT/Bearer/Basic); Jira Cloud v3/ADF, вложения, Confluence, GitHub/Linear и др. — не реализованы.
+- Обратная синхронизация/pull/import, `tracker_conflicts` и команды `tracker link/conflicts/resolve`, `tracker map`, `tracker unbind`, `tracker numbering` — следующие фазы (T-12+). Таблица `tracker_conflicts` создана, но CLI-разрешения конфликтов пока нет.
+- `.ai/integrations.yml` валидируется, но его маппинг пока не применяется к `tracker_projects.config` автоматически; runtime использует дефолтный маппинг.
+- MCP и публичный `createKnowledgeStore` не экспортируют tracker-методы в текущей итерации; доступны CLI и ядро (`src/aks/integrations/*`). BB UI — T-14.
+- `tracker doctor` проверяет статусы/переходы в объёме методов адаптера; проверка метаданных полей (assignee/priority/issue types) и прав на запись отдельными вызовами — позже.

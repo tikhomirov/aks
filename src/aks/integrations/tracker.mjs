@@ -1,7 +1,9 @@
+import { paths } from '../paths.mjs';
 import { transaction } from '../db.mjs';
 import { now, redact, truncate } from '../util.mjs';
-import { DIRECTIONS, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
+import { DIRECTIONS, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
+import { createTrackerAdapter } from './registry.mjs';
 
 const TRACKER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 export const OUTBOX_STATUSES = Object.freeze(['pending', 'running', 'done', 'failed', 'dead']);
@@ -359,5 +361,156 @@ export function retryTrackerOutbox(db, outboxId, { now: clockNow = now, actor = 
     updated_at: updated.updated_at,
     last_error: updated.last_error == null ? null : redact(updated.last_error),
     outbox,
+  };
+}
+
+function doctorScrub(message, secret) {
+  let text = String(message ?? '');
+  const token = String(secret ?? '');
+  if (token.length >= 4) text = text.split(token).join('[REDACTED]');
+  return truncate(redact(text).replace(/\s+/g, ' ').trim(), 500);
+}
+
+function formatDoctorStatuses(issueTypes) {
+  return issueTypes.map((type) => {
+    const names = (type.statuses ?? [])
+      .map((status) => (status.name ? `${status.name}${status.id ? `(${status.id})` : ''}` : status.id))
+      .filter(Boolean)
+      .join(', ');
+    return `${type.name ?? 'issueType'}: ${names || 'none'}`;
+  }).join('; ');
+}
+
+function formatDoctorTransitions(issueKey, transitions) {
+  const list = transitions.map((transition) => {
+    const target = transition.to?.name ? ` -> ${transition.to.name}` : '';
+    return `${transition.id ?? '?'} ${transition.name ?? '?'}${target}`;
+  }).join(', ');
+  return `${issueKey}: ${list || 'none'}`;
+}
+
+export async function trackerDoctor(db, {
+  project = null,
+  p = paths(),
+  env = process.env,
+  fetchImpl,
+  timeoutMs,
+  retries,
+  budgetMs,
+  now: clockNow,
+  sleep,
+  random,
+} = {}) {
+  const select = `SELECT tp.*, p.code AS project_code
+    FROM tracker_projects tp
+    JOIN projects p ON p.id = tp.project_id`;
+  const bindingRows = project
+    ? db.prepare(`${select} WHERE tp.project_id = ? ORDER BY tp.id`).all(project.id)
+    : db.prepare(`${select} ORDER BY tp.id`).all();
+  const checks = [];
+  const add = (name, status, detail) => checks.push({ name, status, detail });
+  if (!bindingRows.length) {
+    add(
+      'binding',
+      'error',
+      project
+        ? `No tracker bindings for project ${project.code ?? project.id}`
+        : 'No tracker bindings configured',
+    );
+    return {
+      ok: false,
+      errors: 1,
+      project: project ? { id: project.id, code: project.code ?? null } : null,
+      bindings: [],
+      checks,
+    };
+  }
+
+  for (const binding of bindingRows) {
+    const externalKey = binding.external_project_key ?? binding.external_project_id;
+    const prefix = `${binding.tracker_id}/${externalKey}`;
+    const account = getTrackerAccount(db, binding.tracker_id);
+    if (!account) {
+      add(`${prefix}:account`, 'error', `Tracker account not found: ${binding.tracker_id}`);
+      continue;
+    }
+    if (account.status !== 'active') {
+      add(`${prefix}:account`, 'error', `Tracker account ${account.id} is ${account.status}`);
+      continue;
+    }
+
+    let secret = null;
+    let adapter = null;
+    try {
+      secret = resolveSecret(account.secret_ref, { p, env });
+      adapter = createTrackerAdapter({
+        account,
+        secret,
+        fetchImpl,
+        timeoutMs,
+        retries,
+        budgetMs,
+        now: clockNow,
+        sleep,
+        random,
+      });
+      const verified = await adapter.verify();
+      const user = verified?.user?.displayName ?? verified?.user?.name ?? '—';
+      add(`${prefix}:connection`, 'ok', doctorScrub(`authenticated as ${user}`, secret));
+    } catch (error) {
+      add(`${prefix}:connection`, 'error', doctorScrub(error?.message ?? String(error), secret));
+      continue;
+    }
+
+    const safe = (value) => doctorScrub(value, secret);
+    try {
+      const resolved = await adapter.resolveProject(externalKey);
+      const label = [resolved?.key, resolved?.name].filter(Boolean).join(' — ') || externalKey;
+      add(`${prefix}:project`, 'ok', safe(`project accessible: ${label}`));
+    } catch (error) {
+      add(`${prefix}:project`, 'error', safe(error?.message ?? String(error)));
+      continue;
+    }
+
+    if (typeof adapter.getProjectStatuses === 'function') {
+      try {
+        const issueTypes = await adapter.getProjectStatuses({ projectKey: externalKey });
+        if (Array.isArray(issueTypes) && issueTypes.length) {
+          add(`${prefix}:statuses`, 'ok', safe(formatDoctorStatuses(issueTypes)));
+        } else {
+          add(`${prefix}:statuses`, 'warn', 'adapter returned no statuses');
+        }
+      } catch (error) {
+        add(`${prefix}:statuses`, 'error', safe(error?.message ?? String(error)));
+      }
+    }
+
+    if (typeof adapter.getTransitions === 'function') {
+      const link = db.prepare(`SELECT external_key FROM task_tracker_links
+        WHERE tracker_project_id = ? ORDER BY id LIMIT 1`).get(binding.id);
+      if (!link) {
+        add(`${prefix}:transitions`, 'skip', 'no linked issue; transitions not checked');
+      } else {
+        try {
+          const transitions = await adapter.getTransitions({ issueKey: link.external_key });
+          add(
+            `${prefix}:transitions`,
+            'ok',
+            safe(formatDoctorTransitions(link.external_key, Array.isArray(transitions) ? transitions : [])),
+          );
+        } catch (error) {
+          add(`${prefix}:transitions`, 'error', safe(error?.message ?? String(error)));
+        }
+      }
+    }
+  }
+
+  const errors = checks.filter((check) => check.status === 'error').length;
+  return {
+    ok: errors === 0,
+    errors,
+    project: project ? { id: project.id, code: project.code ?? null } : null,
+    bindings: bindingRows.map(publicBinding),
+    checks,
   };
 }
