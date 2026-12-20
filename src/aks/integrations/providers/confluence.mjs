@@ -8,6 +8,9 @@ import { redact } from '../../util.mjs';
 import { markdownToStorage } from '../confluence-format.mjs';
 
 const PAGE_EXPAND = 'version,space,body.storage,metadata.labels,ancestors';
+const DEFAULT_PAGE_LIMIT = 50;
+const MAX_PAGE_LIMIT = 100;
+const MAX_PAGINATION_REQUESTS = 1000;
 
 const CONFLUENCE_ERROR_HINTS = Object.freeze({
   400: 'bad request: check the Confluence page payload and base URL',
@@ -240,6 +243,65 @@ export class ConfluenceAdapter extends DocAdapter {
     const page = normalizePage(response.data ?? {}, this.account);
     if (!page.id) throw new Error('Confluence page response did not include an id');
     return page;
+  }
+
+  async listPages({ space, rootPage = null, root_page = undefined, limit = DEFAULT_PAGE_LIMIT } = {}) {
+    const spaceKey = String(space ?? '').trim();
+    const rootRaw = rootPage !== null && rootPage !== undefined ? rootPage : root_page;
+    const rootId = rootRaw === null || rootRaw === undefined || String(rootRaw).trim() === ''
+      ? null
+      : String(rootRaw).trim();
+    if (rootId !== null && !/^\d+$/.test(rootId)) {
+      throw new Error('listPages rootPage must be numeric (Confluence page id)');
+    }
+    if (!rootId && !spaceKey) throw new Error('listPages requires space or rootPage');
+    const rawLimit = Number(limit);
+    if (!Number.isFinite(rawLimit) || rawLimit < 1) {
+      throw new Error('listPages limit must be a positive integer');
+    }
+    const max = Math.min(MAX_PAGE_LIMIT, Math.max(1, Math.floor(rawLimit)));
+    const pages = [];
+    const seen = new Set();
+    let start = 0;
+    for (let requestNo = 0; requestNo < MAX_PAGINATION_REQUESTS && pages.length < max; requestNo += 1) {
+      const pageSize = Math.min(MAX_PAGE_LIMIT, max - pages.length);
+      const query = new URLSearchParams({
+        start: String(start),
+        limit: String(pageSize),
+        expand: PAGE_EXPAND,
+      });
+      let requestPath;
+      if (rootId) {
+        requestPath = `/rest/api/content/${encodeURIComponent(rootId)}/child/page?${query}`;
+      } else {
+        query.set('type', 'page');
+        query.set('spaceKey', spaceKey);
+        requestPath = `/rest/api/content?${query}`;
+      }
+      const response = await this.send('get', requestPath);
+      const data = response.data;
+      const results = Array.isArray(data?.results)
+        ? data.results
+        : (Array.isArray(data) ? data : []);
+      if (!results.length) break;
+      let added = 0;
+      for (const item of results) {
+        if (pages.length >= max) break;
+        if (!item || typeof item !== 'object') continue;
+        const page = normalizePage(item, this.account);
+        if (!page.id || seen.has(page.id)) continue;
+        if (rootId && !page.parentId) page.parentId = rootId;
+        seen.add(page.id);
+        pages.push(page);
+        added += 1;
+      }
+      if (pages.length >= max || added === 0) break;
+      const hasNextLink = Boolean(data?._links?.next);
+      const fullPage = results.length >= pageSize;
+      start += results.length;
+      if (!fullPage && !hasNextLink) break;
+    }
+    return pages;
   }
 
   async findPage({ space, title, parentId = null } = {}) {

@@ -9,6 +9,7 @@ export const INTEGRATIONS_FILE = '.ai/integrations.yml';
 export const DIRECTIONS = Object.freeze(['push', 'pull', 'both', 'off']);
 export const IMPORT_POLICIES = Object.freeze(['off', 'backlog', 'active']);
 export const COMMENT_POLICIES = Object.freeze(['off', 'pull']);
+export const DOCUMENT_KNOWLEDGE_POLICIES = Object.freeze(['manual', 'off']);
 export const GITHUB_DEFAULT_BASE_URL = 'https://api.github.com';
 const GITHUB_REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const AUTH_KINDS = new Set(['basic', 'bearer', 'pat', 'oauth', 'github-app']);
@@ -285,6 +286,14 @@ export function validateIntegrationsConfig(input) {
       }
       if (isPlainObject(entry.status)) validateTrackerStatus(label, entry.status, errors);
       if (isPlainObject(entry.fields)) validateTrackerFields(label, entry.fields, errors);
+      if (isPlainObject(entry.documents) && entry.documents.knowledge !== undefined) {
+        const knowledge = typeof entry.documents.knowledge === 'string'
+          ? entry.documents.knowledge.trim().toLowerCase()
+          : '';
+        if (!DOCUMENT_KNOWLEDGE_POLICIES.includes(knowledge)) {
+          errors.push(`${label}.documents.knowledge: expected ${DOCUMENT_KNOWLEDGE_POLICIES.join('|')}`);
+        }
+      }
       const importPolicy = entry.import ?? entry.sync?.import;
       if (importPolicy !== undefined) {
         if (typeof importPolicy !== 'string' || !IMPORT_POLICIES.includes(importPolicy)) {

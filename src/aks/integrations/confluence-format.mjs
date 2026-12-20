@@ -71,7 +71,7 @@ function stripInlineMarkdown(value) {
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/_([^_]+)_/g, '$1')
-    .replace(/\\([\\`*_{}\[\]()#+\-.!|>~])/g, '$1');
+    .replace(/\\([\\`*_{}\[\]()#+\-.!|>~<])/g, '$1');
 }
 
 function parseLinkAt(src, index, isImage = false) {
@@ -178,7 +178,7 @@ function renderInline(text) {
       i += 1;
       continue;
     }
-    if (ch === '\\' && i + 1 < src.length && /[\\`*_{}\[\]()#+\-.!|>~]/.test(src[i + 1])) {
+    if (ch === '\\' && i + 1 < src.length && /[\\`*_{}\[\]()#+\-.!|>~<]/.test(src[i + 1])) {
       out += escapeHtml(src[i + 1]);
       i += 2;
       continue;
@@ -456,4 +456,448 @@ export function markdownToStorage(markdown) {
     out.push(`<p>${renderInline(paragraph.join('\n').trim())}</p>`);
   }
   return out.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic storage XHTML -> Markdown converter (T-18).
+// Pure string/token parsing: no DOM, no script execution, no raw HTML output.
+// Entities are decoded once; anything that still looks like an HTML tag in
+// text is backslash-escaped so the resulting Markdown cannot inject raw HTML.
+
+const NAMED_ENTITIES = Object.freeze({
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  laquo: '\u00ab',
+  raquo: '\u00bb',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+});
+
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'source', 'track', 'wbr',
+]);
+
+const INLINE_TAGS = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'data', 'del', 'dfn',
+  'em', 'i', 'img', 'ins', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span',
+  'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr',
+]);
+
+const BLOCK_TAGS = new Set([
+  'address', 'article', 'aside', 'blockquote', 'body', 'dd', 'details',
+  'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'html', 'li', 'main',
+  'nav', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'tbody', 'td',
+  'tfoot', 'th', 'thead', 'tr', 'ul',
+]);
+
+function decodeEntities(text) {
+  return String(text ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (match, entity) => {
+    if (entity[0] === '#') {
+      const hex = entity[1] === 'x' || entity[1] === 'X';
+      const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfFF)) return match;
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return match;
+      }
+    }
+    const named = NAMED_ENTITIES[entity.toLowerCase()];
+    return named ?? match;
+  });
+}
+
+function parseAttributes(text) {
+  const attrs = {};
+  const re = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let match;
+  while ((match = re.exec(String(text ?? '')))) {
+    const name = match[1].toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs[name] = decodeEntities(value);
+  }
+  return attrs;
+}
+
+function parseStorageHtml(html) {
+  const src = String(html ?? '');
+  const root = { type: 'root', tag: '#root', attrs: {}, children: [] };
+  const stack = [root];
+  const appendText = (text) => {
+    if (!text) return;
+    const decoded = decodeEntities(text);
+    if (!decoded) return;
+    const parent = stack[stack.length - 1];
+    const last = parent.children[parent.children.length - 1];
+    if (last && last.type === 'text') last.text += decoded;
+    else parent.children.push({ type: 'text', text: decoded });
+  };
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) {
+      appendText(src.slice(i));
+      break;
+    }
+    if (lt > i) appendText(src.slice(i, lt));
+    if (src.startsWith('<!--', lt)) {
+      const end = src.indexOf('-->', lt + 4);
+      i = end === -1 ? src.length : end + 3;
+      continue;
+    }
+    if (src.startsWith('<![CDATA[', lt)) {
+      const end = src.indexOf(']]>', lt + 9);
+      const raw = src.slice(lt + 9, end === -1 ? src.length : end);
+      stack[stack.length - 1].children.push({ type: 'text', text: raw });
+      i = end === -1 ? src.length : end + 3;
+      continue;
+    }
+    if (src[lt + 1] === '!' || src[lt + 1] === '?') {
+      const end = src.indexOf('>', lt + 2);
+      i = end === -1 ? src.length : end + 1;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = null;
+    while (j < src.length) {
+      const ch = src[j];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j += 1;
+    }
+    if (j >= src.length) {
+      appendText(src.slice(lt));
+      break;
+    }
+    const raw = src.slice(lt + 1, j).trim();
+    i = j + 1;
+    if (!raw) continue;
+    if (raw.startsWith('/')) {
+      const nameMatch = raw.match(/^\/\s*([^\s>]+)/);
+      if (!nameMatch) continue;
+      const name = nameMatch[1].toLowerCase();
+      for (let k = stack.length - 1; k >= 1; k -= 1) {
+        if (stack[k].tag === name) {
+          stack.length = k;
+          break;
+        }
+      }
+      continue;
+    }
+    const selfClosing = /\/\s*$/.test(raw);
+    const content = selfClosing ? raw.replace(/\/\s*$/, '').trim() : raw;
+    const nameMatch = content.match(/^([^\s/>]+)/);
+    if (!nameMatch) continue;
+    const tag = nameMatch[1].toLowerCase();
+    const attrs = parseAttributes(content.slice(nameMatch[0].length));
+    if (tag === 'script' || tag === 'style') {
+      const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const closeRe = new RegExp(`</\\s*${escapedTag}\\s*>`, 'i');
+      const rest = src.slice(i);
+      const match = closeRe.exec(rest);
+      i = match ? i + match.index + match[0].length : src.length;
+      continue;
+    }
+    const element = { type: 'element', tag, attrs, children: [] };
+    stack[stack.length - 1].children.push(element);
+    if (!selfClosing && !VOID_TAGS.has(tag)) stack.push(element);
+  }
+  return root;
+}
+
+function rawText(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.text;
+  if (node.type !== 'element') return '';
+  if (node.tag === 'script' || node.tag === 'style') return '';
+  if (node.tag === 'br') return '\n';
+  return node.children.map(rawText).join('');
+}
+
+function escapeMarkdownText(text) {
+  return String(text ?? '').replace(/<(?=[A-Za-z/!?])/g, '\\<');
+}
+
+function renderTextNode(text) {
+  return escapeMarkdownText(String(text ?? '').replace(/\s+/g, ' '));
+}
+
+function wrapInline(marker, raw) {
+  const cleaned = String(raw ?? '').replace(/\s+/g, ' ');
+  const trimmed = cleaned.trim();
+  if (!trimmed) return cleaned ? ' ' : '';
+  const lead = /^\s/.test(cleaned) ? ' ' : '';
+  const trail = /\s$/.test(cleaned) ? ' ' : '';
+  return `${lead}${marker}${trimmed}${marker}${trail}`;
+}
+
+function renderInlineCode(text) {
+  const code = String(text ?? '').replace(/\n/g, ' ');
+  if (!code) return '';
+  let maxRun = 0;
+  for (const match of code.matchAll(/`+/g)) maxRun = Math.max(maxRun, match[0].length);
+  const fence = '`'.repeat(maxRun + 1);
+  const needsPad = /^`|`$/.test(code) || (/^ /.test(code) && / $/.test(code) && code.trim() !== '');
+  return needsPad ? `${fence} ${code} ${fence}` : `${fence}${code}${fence}`;
+}
+
+function formatLinkDestination(url) {
+  const clean = String(url).trim();
+  if (/[\s<>()]/.test(clean)) {
+    return `<${clean.replace(/</g, '%3C').replace(/>/g, '%3E')}>`;
+  }
+  return clean;
+}
+
+function renderAnchor(node) {
+  const href = safeUrl(node.attrs?.href);
+  const labelRaw = renderInlineChildren(node).replace(/\s+/g, ' ').trim();
+  if (!href) return labelRaw;
+  const text = (labelRaw || href).replace(/([\[\]])/g, '\\$1');
+  return `[${text}](${formatLinkDestination(href)})`;
+}
+
+function renderImage(node) {
+  const src = safeUrl(node.attrs?.src);
+  const alt = String(node.attrs?.alt ?? renderInlineChildren(node) ?? '').trim();
+  if (!src) return alt;
+  return `![${alt.replace(/\]/g, '\\]')}](${formatLinkDestination(src)})`;
+}
+
+function renderInlineNode(node) {
+  if (!node) return '';
+  if (node.type === 'text') return renderTextNode(node.text);
+  if (node.type !== 'element') return '';
+  const tag = node.tag;
+  if (tag === 'script' || tag === 'style') return '';
+  if (tag === 'br') return '\n';
+  if (tag === 'strong' || tag === 'b') return wrapInline('**', renderInlineChildren(node));
+  if (tag === 'em' || tag === 'i') return wrapInline('*', renderInlineChildren(node));
+  if (tag === 'del' || tag === 's' || tag === 'strike') return wrapInline('~~', renderInlineChildren(node));
+  if (tag === 'code') return renderInlineCode(rawText(node));
+  if (tag === 'a') return renderAnchor(node);
+  if (tag === 'img') return renderImage(node);
+  if (tag === 'hr') return '\n\n---\n\n';
+  return renderInlineChildren(node);
+}
+
+function renderInlineChildren(node) {
+  return (node?.children ?? []).map(renderInlineNode).join('');
+}
+
+function isBlockElement(node) {
+  if (!node || node.type !== 'element') return false;
+  if (INLINE_TAGS.has(node.tag)) return false;
+  if (BLOCK_TAGS.has(node.tag)) return true;
+  let found = false;
+  const walk = (children) => {
+    for (const child of children) {
+      if (found || !child || child.type !== 'element') continue;
+      if (BLOCK_TAGS.has(child.tag)) {
+        found = true;
+        return;
+      }
+      if (INLINE_TAGS.has(child.tag)) continue;
+      walk(child.children);
+    }
+  };
+  walk(node.children);
+  return found;
+}
+
+function renderBlocks(nodes) {
+  const blocks = [];
+  let inlineBuf = '';
+  const flush = () => {
+    const text = inlineBuf.replace(/\s+/g, ' ').trim();
+    if (text) blocks.push(text);
+    inlineBuf = '';
+  };
+  for (const node of nodes ?? []) {
+    if (!node) continue;
+    if (node.type === 'text') {
+      inlineBuf += renderTextNode(node.text);
+      continue;
+    }
+    if (node.type !== 'element') continue;
+    if (node.tag === 'script' || node.tag === 'style') continue;
+    if (isBlockElement(node)) {
+      flush();
+      const rendered = renderBlockElement(node);
+      if (rendered && rendered.trim()) blocks.push(rendered);
+    } else {
+      inlineBuf += renderInlineNode(node);
+    }
+  }
+  flush();
+  return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function renderPre(node) {
+  let codeEl = null;
+  const findCode = (children) => {
+    for (const child of children) {
+      if (codeEl) return;
+      if (child.type === 'element' && child.tag === 'code') {
+        codeEl = child;
+        return;
+      }
+      if (child.type === 'element') findCode(child.children);
+    }
+  };
+  findCode(node.children);
+  let code = rawText(codeEl ?? node).replace(/\r\n?/g, '\n');
+  if (code.endsWith('\n')) code = code.slice(0, -1);
+  const classAttr = String(codeEl?.attrs?.class ?? node.attrs?.class ?? '').trim();
+  const langMatch = classAttr.match(/(?:^|\s)language-([A-Za-z0-9_+-]+)/);
+  const lang = langMatch ? langMatch[1] : '';
+  let maxRun = 0;
+  for (const match of code.matchAll(/`+/g)) maxRun = Math.max(maxRun, match[0].length);
+  const fence = '`'.repeat(Math.max(3, maxRun + 1));
+  if (!code) return `${fence}${lang}\n${fence}`;
+  return `${fence}${lang}\n${code}\n${fence}`;
+}
+
+function renderMarkdownList(node, ordered) {
+  const items = [];
+  const collect = (children) => {
+    for (const child of children) {
+      if (!child || child.type !== 'element') continue;
+      if (child.tag === 'li') items.push(child);
+      else if (child.tag === 'ul' || child.tag === 'ol') collect(child.children);
+    }
+  };
+  collect(node.children);
+  const lines = [];
+  let index = 0;
+  for (const li of items) {
+    index += 1;
+    const blocks = [];
+    const nested = [];
+    let inlineBuf = '';
+    const flush = () => {
+      const text = inlineBuf.replace(/\s+/g, ' ').trim();
+      if (text) blocks.push(text);
+      inlineBuf = '';
+    };
+    for (const child of li.children) {
+      if (!child) continue;
+      if (child.type === 'text') {
+        inlineBuf += renderTextNode(child.text);
+        continue;
+      }
+      if (child.type !== 'element') continue;
+      if (child.tag === 'ul' || child.tag === 'ol') {
+        flush();
+        nested.push(child);
+        continue;
+      }
+      if (child.tag === 'p' || child.tag === 'div' || child.tag === 'pre' || child.tag === 'blockquote'
+        || child.tag === 'table' || /^h[1-6]$/.test(child.tag) || child.tag === 'hr') {
+        flush();
+        const rendered = renderBlockElement(child);
+        if (rendered && rendered.trim()) blocks.push(rendered.trim());
+        continue;
+      }
+      if (isBlockElement(child)) {
+        flush();
+        const rendered = renderBlockElement(child);
+        if (rendered && rendered.trim()) blocks.push(rendered.trim());
+        continue;
+      }
+      inlineBuf += renderInlineNode(child);
+    }
+    flush();
+    const contentParts = blocks.filter(Boolean);
+    const content = contentParts.join('\n').replace(/\n{2,}/g, '\n').trim();
+    const marker = ordered ? `${index}. ` : '- ';
+    const pad = ' '.repeat(marker.length);
+    const contentLines = content ? content.split('\n') : [''];
+    lines.push(`${marker}${contentLines[0]}`);
+    for (let k = 1; k < contentLines.length; k += 1) {
+      lines.push(`${pad}${contentLines[k]}`);
+    }
+    for (const sub of nested) {
+      const subMarkdown = renderMarkdownList(sub, sub.tag === 'ol');
+      for (const subLine of subMarkdown.split('\n')) lines.push(`  ${subLine}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function renderTable(node) {
+  const rows = [];
+  const collect = (children) => {
+    for (const child of children) {
+      if (!child || child.type !== 'element') continue;
+      if (child.tag === 'tr') rows.push(child);
+      else if (child.tag === 'thead' || child.tag === 'tbody' || child.tag === 'tfoot') collect(child.children);
+    }
+  };
+  collect(node.children);
+  if (!rows.length) return '';
+  const matrix = rows.map((row) => row.children
+    .filter((cell) => cell && cell.type === 'element' && (cell.tag === 'th' || cell.tag === 'td'))
+    .map((cell) => renderInlineChildren(cell).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|').replace(/\n/g, ' ')));
+  const columnCount = Math.max(...matrix.map((cells) => cells.length));
+  if (!columnCount) return '';
+  const padRow = (cells) => {
+    const out = [];
+    for (let c = 0; c < columnCount; c += 1) out.push(cells[c] ?? '');
+    return out;
+  };
+  const header = padRow(matrix[0]);
+  const body = matrix.slice(1).map(padRow);
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${Array.from({ length: columnCount }, () => '---').join(' | ')} |`,
+    ...body.map((cells) => `| ${cells.join(' | ')} |`),
+  ];
+  return lines.join('\n');
+}
+
+function renderBlockElement(node) {
+  const tag = node.tag;
+  if (/^h[1-6]$/.test(tag)) {
+    const level = Number(tag.slice(1));
+    const text = renderInlineChildren(node).replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    return `${'#'.repeat(level)} ${text}`;
+  }
+  if (tag === 'p') return renderInlineChildren(node).trim();
+  if (tag === 'hr') return '---';
+  if (tag === 'pre') return renderPre(node);
+  if (tag === 'blockquote') {
+    const inner = renderBlocks(node.children);
+    return inner.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
+  }
+  if (tag === 'ul') return renderMarkdownList(node, false);
+  if (tag === 'ol') return renderMarkdownList(node, true);
+  if (tag === 'table') return renderTable(node);
+  if (tag === 'script' || tag === 'style') return '';
+  return renderBlocks(node.children);
+}
+
+export function storageToMarkdown(storageHtml) {
+  const root = parseStorageHtml(storageHtml);
+  return renderBlocks(root.children).replace(/\n{3,}/g, '\n\n').trim();
 }

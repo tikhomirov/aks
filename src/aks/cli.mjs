@@ -109,7 +109,7 @@ import {
 import { verifyTrackerAccount } from './integrations/registry.mjs';
 import { importFromTracker, syncProject } from './integrations/sync.mjs';
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
-import { bindDocProject, docsPush, docsStatus } from './integrations/docs.mjs';
+import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
 const VERSION = '1.2.0';
 
@@ -166,8 +166,9 @@ Main:
   aks tracker import [--project CODE] [--binding N] [--jql "JQL"] [--limit N] [--dry-run] [--preserve-number] [--json]
   aks tracker conflicts [--project CODE] [--all] [--json]
   aks tracker resolve <id> --local|--remote|--merge [--note "..."] [--json]
-  aks docs bind --tracker <id> --space <KEY> --project <CODE> [--root-page <ID>] [--json]
+  aks docs bind --tracker <id> --space <KEY> --project <CODE> [--root-page <ID>] [--knowledge manual|off] [--json]
   aks docs push [--project <CODE>] [--tracker <id>] [--kind report|knowledge|handoff] [--task <ID>] [--dry-run] [--json]
+  aks docs pull [--project <CODE>] [--tracker <id>] [--binding <N>] [--kind knowledge] [--limit N] [--dry-run] [--json]
   aks docs status [--project <CODE>] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
@@ -2352,6 +2353,7 @@ export async function run(argv = process.argv.slice(2)) {
         if (flags.tracker === undefined || flags.tracker === true) throw new Error('Need --tracker <id> for docs bind');
         if (flags.space === undefined || flags.space === true) throw new Error('Need --space <SPACE> for docs bind');
         if (flags['root-page'] === true) throw new Error('Need --root-page <page-id> for docs bind');
+        if (flags.knowledge === true) throw new Error('Need --knowledge manual|off for docs bind');
         if (flags.project === true) throw new Error('Need --project <CODE> for docs bind');
         let project = null;
         if (flags.project !== undefined) {
@@ -2366,10 +2368,11 @@ export async function run(argv = process.argv.slice(2)) {
           project,
           space: flags.space,
           rootPage: flags['root-page'],
+          knowledge: flags.knowledge,
         });
         output(binding, {
           json,
-          text: `Bound Confluence docs ${binding.tracker_id}/${binding.space} to ${binding.project} (direction ${binding.direction}, root_page ${binding.root_page ?? '—'})`,
+          text: `Bound Confluence docs ${binding.tracker_id}/${binding.space} to ${binding.project} (direction ${binding.direction}, root_page ${binding.root_page ?? '—'}, knowledge ${binding.knowledge ?? 'off'})`,
         });
         return 0;
       }
@@ -2427,6 +2430,67 @@ export async function run(argv = process.argv.slice(2)) {
         });
         return 0;
       }
+      if (action === 'pull') {
+        for (const [name, message] of [
+          ['project', 'Need --project <CODE> for docs pull'],
+          ['tracker', 'Need --tracker <id> for docs pull'],
+          ['binding', 'Need --binding <N> for docs pull'],
+          ['kind', 'Need --kind knowledge for docs pull'],
+          ['limit', 'Need --limit <N> for docs pull'],
+        ]) {
+          if (flags[name] === true) throw new Error(message);
+        }
+        let project = null;
+        if (flags.project !== undefined) {
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        } else {
+          project = currentProject(memoryDb, { cwd, create: false });
+        }
+        let bindingId = null;
+        if (flags.binding !== undefined) {
+          const numeric = Number(flags.binding);
+          if (!Number.isInteger(numeric) || numeric < 1) throw new Error('--binding must be a positive integer');
+          bindingId = numeric;
+        }
+        const result = await docsPull(memoryDb, {
+          project,
+          bindingId,
+          tracker: flags.tracker ?? null,
+          kind: flags.kind ?? 'knowledge',
+          limit: flags.limit,
+          dryRun: flags['dry-run'] === true,
+          p,
+        });
+        if (result.dry_run) {
+          output(result, {
+            json,
+            text: `Dry run docs pull: binding ${result.binding.id} policy=${result.policy} kind=${result.kind} space=${result.plan.space}${result.plan.root_page ? ` root=${result.plan.root_page}` : ''} limit=${result.limit} tracked=${result.doc_links.length} conflicts=${result.conflicts.length}`,
+          });
+          return 0;
+        }
+        if (result.conflicts.length || result.action === 'conflict') {
+          const first = result.conflicts[0] ?? {};
+          output(result, {
+            json,
+            text: `Docs pull conflict: page ${first.pageId ?? '—'} local=${first.localVersion ?? '—'} remote=${first.remoteVersion ?? '—'} path=${first.localPath ?? '—'} (created=${result.counts.created} updated=${result.counts.updated} skipped=${result.counts.skipped})`,
+          });
+          return 1;
+        }
+        if (result.errors.length || result.action === 'error') {
+          const first = result.errors[0] ?? {};
+          output(result, {
+            json,
+            text: `Docs pull failed for page ${first.pageId ?? '—'}: ${first.error ?? 'unknown error'} (created=${result.counts.created} updated=${result.counts.updated} skipped=${result.counts.skipped})`,
+          });
+          return 1;
+        }
+        output(result, {
+          json,
+          text: `Docs pull ${result.action}: fetched=${result.counts.fetched} created=${result.counts.created} updated=${result.counts.updated} unchanged=${result.counts.unchanged} skipped=${result.counts.skipped} policy=${result.policy}`,
+        });
+        return 0;
+      }
       if (action === 'status') {
         if (flags.project === true) throw new Error('Need --project <CODE> for docs status');
         if (flags.tracker === true) throw new Error('Need --tracker <id> for docs status');
@@ -2447,7 +2511,7 @@ export async function run(argv = process.argv.slice(2)) {
         if (!result.bindings.length) lines.push('  none');
         else for (const binding of result.bindings) {
           const lastSync = binding.last_sync_at ? new Date(binding.last_sync_at).toISOString() : '—';
-          lines.push(`  ${binding.tracker_id}/${binding.space ?? binding.external_project_key} -> ${binding.project} (${binding.direction}, root_page=${binding.root_page ?? '—'}) last_sync=${lastSync}${binding.last_error ? ` error=${binding.last_error}` : ''}`);
+          lines.push(`  ${binding.tracker_id}/${binding.space ?? binding.external_project_key} -> ${binding.project} (${binding.direction}, knowledge=${binding.knowledge ?? 'off'}, root_page=${binding.root_page ?? '—'}) last_sync=${lastSync}${binding.last_error ? ` error=${binding.last_error}` : ''}`);
         }
         lines.push(`Doc links: ${result.doc_links.length}`);
         if (!result.doc_links.length) lines.push('  none');
@@ -2467,7 +2531,7 @@ export async function run(argv = process.argv.slice(2)) {
         output(result, { json, text: lines.join('\n') });
         return 0;
       }
-      throw new Error(`Unknown docs command: ${action}. Available: bind, push, status`);
+      throw new Error(`Unknown docs command: ${action}. Available: bind, push, pull, status`);
     } finally {
       memoryDb.close();
     }
