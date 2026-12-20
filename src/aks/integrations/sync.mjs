@@ -8,6 +8,14 @@ import { paths } from '../paths.mjs';
 import { redact, truncate } from '../util.mjs';
 import { resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
+import {
+  buildPullJql,
+  importFromTracker,
+  pullProject,
+  resolveImportPolicy,
+} from './pull.mjs';
+
+export { buildPullJql, importFromTracker, pullProject, resolveImportPolicy };
 
 export const MAX_ATTEMPTS = 8;
 export const BASE_BACKOFF_MS = 30_000;
@@ -639,7 +647,7 @@ export async function processOp(db, opInput, deps = {}) {
   }
 }
 
-export async function syncProject(db, {
+async function pushProject(db, {
   project = null,
   limit = DEFAULT_SYNC_LIMIT,
   offline = false,
@@ -773,4 +781,94 @@ export async function syncProject(db, {
 
   counts.pending = countPending(db, ids, clock(), false);
   return { ...counts, human: humanSummary(counts) };
+}
+
+function pullSyncResult(pull, { direction = 'pull', offline = false, dryRun = false } = {}) {
+  const errors = Array.isArray(pull.errors) ? pull.errors : [];
+  const base = {
+    claimed: 0,
+    done: 0,
+    failed: 0,
+    dead: 0,
+    conflicts: Array.isArray(pull.conflicts) ? pull.conflicts.length : 0,
+    skippedNoBinding: 0,
+    pending: 0,
+    offline: Boolean(offline),
+    dryRun: Boolean(dryRun),
+    budgetExhausted: false,
+    direction,
+    fetched: Number(pull.fetched ?? 0),
+    imported: Number(pull.imported ?? 0),
+    planned: Number(pull.planned ?? 0),
+    skipped: Number(pull.skipped ?? 0),
+    pullErrors: errors.length,
+    errors,
+    pull,
+  };
+  const stats = `fetched ${base.fetched}, imported ${base.imported}, skipped ${base.skipped}, errors ${base.pullErrors}`;
+  const label = dryRun ? 'dry-run' : (offline ? 'offline' : 'pull');
+  return {
+    ...base,
+    human: `Tracker sync (${label}): ${stats}`,
+  };
+}
+
+export async function syncProject(db, {
+  direction = 'push',
+  jql = null,
+  ...options
+} = {}) {
+  const dir = String(direction ?? 'push').trim().toLowerCase();
+  if (!['push', 'pull', 'both'].includes(dir)) {
+    throw new Error('--direction must be one of push|pull|both');
+  }
+  if (dir === 'push') return pushProject(db, options);
+  const offline = Boolean(options.offline);
+  const dryRun = Boolean(options.dryRun);
+  const resolvedProject = resolveProjectRow(db, options.project);
+  const pullDeps = options.deps ?? {};
+  if (dir === 'pull') {
+    const pull = await pullProject(db, {
+      project: resolvedProject,
+      jql,
+      limit: options.limit ?? DEFAULT_SYNC_LIMIT,
+      offline,
+      dryRun,
+      now: options.now,
+      deps: {
+        ...pullDeps,
+        ...(options.random !== undefined && pullDeps.random === undefined ? { random: options.random } : {}),
+      },
+    });
+    return pullSyncResult(pull, { direction: 'pull', offline, dryRun });
+  }
+  const push = await pushProject(db, options);
+  const pull = await pullProject(db, {
+    project: resolvedProject,
+    jql,
+    limit: options.limit ?? DEFAULT_SYNC_LIMIT,
+    offline,
+    dryRun,
+    now: options.now,
+    deps: {
+      ...pullDeps,
+      ...(options.random !== undefined && pullDeps.random === undefined ? { random: options.random } : {}),
+    },
+  });
+  const pullView = pullSyncResult(pull, { direction: 'both', offline, dryRun });
+  const pullHasBindings = Array.isArray(pull.bindings) && pull.bindings.length > 0;
+  return {
+    ...push,
+    direction: 'both',
+    skippedNoBinding: push.skippedNoBinding && !pullHasBindings ? 1 : 0,
+    conflicts: Number(push.conflicts ?? 0) + Number(pullView.conflicts ?? 0),
+    fetched: pullView.fetched,
+    imported: pullView.imported,
+    planned: pullView.planned,
+    skipped: pullView.skipped,
+    pullErrors: pullView.pullErrors,
+    errors: pullView.errors,
+    pull,
+    human: `${push.human}; ${pullView.human}`,
+  };
 }

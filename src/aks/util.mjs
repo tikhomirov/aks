@@ -65,7 +65,7 @@ export function parseArgs(argv) {
     'offline', 'update', 'upgrade', 'vacuum', 'archive-auto-proposed', 'include-proposed', 'pinned',
     'conflicts', 'read', 'write', 'admin', 'blocking', 'accept', 'reject', 'opencode', 'claude-mem',
     'purge', 'yes', 'quiet', 'full', 'helpful', 'wrong', 'require-failing-test', 'require-dor',
-    'suggest-rules', 'fail', 'confirm-human', 'wait',
+    'suggest-rules', 'fail', 'confirm-human', 'wait', 'preserve-number',
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     let arg = argv[i];

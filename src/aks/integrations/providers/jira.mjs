@@ -96,7 +96,7 @@ function matchTransitions(transitions, target) {
 function normalizeIssue(data, account) {
   const fields = data.fields ?? {};
   const status = fields.status ?? {};
-  const category = status.statusCategory?.name ?? null;
+  const category = status.statusCategory?.name ?? status.statusCategory?.key ?? null;
   return {
     id: data.id == null ? null : String(data.id),
     key: data.key ?? null,

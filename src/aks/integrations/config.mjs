@@ -6,6 +6,7 @@ import { KNOWN_PROVIDERS } from './adapter.mjs';
 
 export const INTEGRATIONS_FILE = '.ai/integrations.yml';
 export const DIRECTIONS = Object.freeze(['push', 'pull', 'both', 'off']);
+export const IMPORT_POLICIES = Object.freeze(['off', 'backlog', 'active']);
 const AUTH_KINDS = new Set(['basic', 'bearer', 'pat', 'oauth']);
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -177,6 +178,12 @@ export function validateIntegrationsConfig(input) {
       }
       for (const key of ['status', 'fields', 'sync', 'documents']) {
         if (entry[key] !== undefined && !isPlainObject(entry[key])) errors.push(`${label}.${key}: expected an object`);
+      }
+      const importPolicy = entry.import ?? entry.sync?.import;
+      if (importPolicy !== undefined) {
+        if (typeof importPolicy !== 'string' || !IMPORT_POLICIES.includes(importPolicy)) {
+          errors.push(`${label}.sync.import: expected ${IMPORT_POLICIES.join('|')}`);
+        }
       }
     });
   }

@@ -99,7 +99,7 @@ import {
   trackerStatus,
 } from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
-import { syncProject } from './integrations/sync.mjs';
+import { importFromTracker, syncProject } from './integrations/sync.mjs';
 
 const VERSION = '1.2.0';
 
@@ -147,11 +147,12 @@ Main:
   aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
   aks tracker list [--json] | remove <id> [--yes] | test <id>
   aks tracker doctor [--project CODE] [--json]
-  aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--json]
+  aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--import off|backlog|active] [--json]
   aks tracker status [--project CODE] [--task ID] [--json]
   aks tracker log [--limit N] [--json]
   aks tracker retry <outbox-id> [--json]
-  aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--json]
+  aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--direction push|pull|both] [--jql "JQL"] [--json]
+  aks tracker import [--project CODE] [--binding N] [--jql "JQL"] [--limit N] [--dry-run] [--preserve-number] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -1966,6 +1967,7 @@ export async function run(argv = process.argv.slice(2)) {
       if (action === 'bind') {
         if (flags.tracker === undefined || flags.tracker === true) throw new Error('Need --tracker <id> for tracker bind');
         if (flags.external === undefined || flags.external === true) throw new Error('Need --external <PROJECT_KEY> for tracker bind');
+        if (flags.import === true) throw new Error('Need --import off|backlog|active for tracker bind');
         const project = flags.project ? projectById(memoryDb, flags.project) : currentProject(memoryDb, { cwd, create: false });
         if (!project) throw new Error('Project not found. Use --project <CODE> or run in a registered project directory.');
         const result = bindTrackerProject(memoryDb, {
@@ -1974,8 +1976,9 @@ export async function run(argv = process.argv.slice(2)) {
           externalProjectKey: flags.external,
           externalProjectId: flags['external-id'] ?? flags.external,
           direction: flags.direction ?? 'push',
+          importPolicy: flags.import,
         });
-        const lines = [`Bound ${result.binding.tracker_id}/${result.binding.external_project_key} to ${project.code} (direction ${result.binding.direction})`];
+        const lines = [`Bound ${result.binding.tracker_id}/${result.binding.external_project_key} to ${project.code} (direction ${result.binding.direction}, import ${result.binding.import})`];
         if (result.warning) lines.push(`Warning: ${result.warning}`);
         output(result, { json, text: lines.join('\n') });
         return 0;
@@ -2065,6 +2068,13 @@ export async function run(argv = process.argv.slice(2)) {
         if (flags.limit === true) throw new Error('Need --limit <N>');
         const limit = flags.limit === undefined ? 50 : Number(flags.limit);
         if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer');
+        const direction = flags.direction === undefined ? 'push' : String(flags.direction).trim().toLowerCase();
+        if (!['push', 'pull', 'both'].includes(direction)) throw new Error('--direction must be one of push|pull|both');
+        let jql = null;
+        if (flags.jql !== undefined) {
+          if (flags.jql === true) throw new Error('Need --jql <query>');
+          jql = String(flags.jql);
+        }
         let budgetMs;
         if (flags['budget-ms'] !== undefined) {
           if (flags['budget-ms'] === true) throw new Error('Need --budget-ms <MS>');
@@ -2078,6 +2088,8 @@ export async function run(argv = process.argv.slice(2)) {
         try {
           result = await syncProject(memoryDb, {
             project,
+            direction,
+            jql,
             limit,
             offline,
             dryRun,
@@ -2097,7 +2109,52 @@ export async function run(argv = process.argv.slice(2)) {
         if (json || !flags.quiet) output(result, { json, text: result.human });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, status, log, retry`);
+      if (action === 'import') {
+        let project = null;
+        if (flags.project !== undefined) {
+          if (flags.project === true) throw new Error('Need --project <CODE> for tracker import');
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        }
+        let bindingId = null;
+        if (flags.binding !== undefined) {
+          if (flags.binding === true) throw new Error('Need --binding <N> for tracker import');
+          const parsed = Number(flags.binding);
+          if (!Number.isInteger(parsed) || parsed < 1) throw new Error('--binding must be a positive integer');
+          bindingId = parsed;
+        }
+        if (flags.limit === true) throw new Error('Need --limit <N>');
+        const limit = flags.limit === undefined ? 50 : Number(flags.limit);
+        if (!Number.isInteger(limit) || limit < 1) throw new Error('--limit must be a positive integer');
+        let jql = null;
+        if (flags.jql !== undefined) {
+          if (flags.jql === true) throw new Error('Need --jql <query>');
+          jql = String(flags.jql);
+        }
+        const dryRun = flags['dry-run'] === true;
+        const preserveNumber = flags['preserve-number'] === true;
+        const result = await importFromTracker(memoryDb, {
+          project,
+          bindingId,
+          jql,
+          limit,
+          dryRun,
+          preserveNumber,
+          deps: { p },
+        });
+        const lines = [result.human];
+        if (result.conflicts.length) {
+          for (const conflict of result.conflicts) lines.push(`  conflict: ${conflict.message}`);
+        }
+        if (result.dry_run && result.tasks.length) {
+          for (const entry of result.tasks) {
+            lines.push(`  ${entry.action}: ${entry.task_id ?? '?'} <- ${entry.external_key}`);
+          }
+        }
+        output(result, { json, text: lines.join('\n') });
+        return 0;
+      }
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, import, status, log, retry`);
     } finally {
       memoryDb.close();
     }

@@ -201,7 +201,7 @@ function transitionTarget(action, meta, db, taskId) {
 
 function commentNote(action, meta) {
   if (isUpdateEvent(action)) return null;
-  if (action === 'created' || action === 'started' || action === 'planned') return null;
+  if (action === 'created' || action === 'started' || action === 'planned' || action === 'imported') return null;
   const note = meta.note === null || meta.note === undefined ? '' : String(meta.note).trim();
   return note || null;
 }
@@ -262,6 +262,9 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
   const taskId = String(row.id ?? '').trim();
   const actionName = String(action ?? '').trim();
   if (!taskId || !actionName) return [];
+  // Imported tasks come from the tracker (origin = remote): never echo them
+  // back into the outbox for any binding.
+  if (actionName === 'imported') return [];
 
   const bindings = db.prepare(`SELECT * FROM tracker_projects
     WHERE project_id = ? AND direction IN ${PUSH_DIRECTIONS}

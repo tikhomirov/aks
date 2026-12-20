@@ -691,6 +691,163 @@ export function allocateTaskNumber(db, project) {
   return number;
 }
 
+const EXTERNAL_KEY_NUMBER = /^[A-Za-z][A-Za-z0-9_]*-(\d+)$/;
+
+export function externalKeyNumber(externalKey) {
+  const match = String(externalKey ?? '').trim().match(EXTERNAL_KEY_NUMBER);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
+export function importConflictError(conflicts) {
+  const list = Array.isArray(conflicts) ? conflicts : [];
+  const details = list.map((conflict) => conflict.message).join('; ');
+  const error = new Error(`Import conflict: ${details || 'unknown conflict'}`);
+  error.code = 'IMPORT_CONFLICT';
+  error.conflicts = list;
+  return error;
+}
+
+function advanceSequenceForPreservedNumber(db, project, number) {
+  const existing = db.prepare('SELECT next_number, last_issued FROM project_sequences WHERE project_id = ?').get(project.id);
+  const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(project.id).value);
+  const nextNumber = Math.max(Number(existing?.next_number ?? 1), max + 1, number + 1);
+  const lastIssued = Math.max(Number(existing?.last_issued ?? 0), number);
+  const timestamp = now();
+  db.prepare(`
+    INSERT INTO project_sequences(project_id, next_number, last_issued, updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(project_id) DO UPDATE SET
+      next_number = MAX(project_sequences.next_number, excluded.next_number),
+      last_issued = MAX(COALESCE(project_sequences.last_issued, 0), excluded.last_issued),
+      updated_at = excluded.updated_at
+  `).run(project.id, nextNumber, lastIssued, timestamp);
+}
+
+// Import a tracker issue directly into the planned backlog. Unlike startTask,
+// this bypasses DoR/TDD gates and never enqueues outbox operations.
+export function importTask(db, project, {
+  description,
+  externalId,
+  externalKey,
+  externalUrl = null,
+  remoteVersion = null,
+  syncSnapshot = {},
+  trackerProjectId,
+  preserveNumber = false,
+  tags = [],
+  role = null,
+  assignee = null,
+  kind = null,
+} = {}) {
+  if (!project?.id || !project?.code) throw new Error('importTask requires a project with code');
+  const bindingId = Number(trackerProjectId);
+  if (!Number.isInteger(bindingId) || bindingId < 1) {
+    throw new Error('importTask requires trackerProjectId');
+  }
+  const extId = String(externalId ?? '').trim();
+  const extKey = String(externalKey ?? '').trim();
+  if (!extId) throw new Error('importTask requires externalId');
+  if (!extKey) throw new Error('importTask requires externalKey');
+  const text = normalizeDescription(description).slice(0, DESCRIPTION_LIMIT);
+  if (!text) throw new Error('importTask requires description');
+  const binding = db.prepare('SELECT * FROM tracker_projects WHERE id = ?').get(bindingId);
+  if (!binding) throw new Error(`Tracker binding not found: ${bindingId}`);
+  if (binding.project_id !== project.id) {
+    throw new Error(`Tracker binding ${bindingId} does not belong to project ${project.code}`);
+  }
+  const importTags = normalizeTags(tags);
+  const importRole = normalizeRole(role);
+  const importAssignee = normalizeAssignee(assignee);
+  const importKind = normalizeKind(kind);
+  const snapshot = typeof syncSnapshot === 'string'
+    ? syncSnapshot
+    : JSON.stringify(syncSnapshot ?? {});
+  const remote = remoteVersion === null || remoteVersion === undefined ? null : String(remoteVersion);
+  const url = externalUrl === null || externalUrl === undefined ? null : String(externalUrl);
+
+  return transaction(db, () => {
+    const existingLink = db.prepare(`SELECT * FROM task_tracker_links
+      WHERE tracker_project_id = ? AND external_id = ?`).get(bindingId, extId);
+    if (existingLink) {
+      const existingTask = db.prepare('SELECT * FROM tasks WHERE id = ?').get(existingLink.task_id);
+      return { task: existingTask, link: existingLink, created: false, duplicate: true };
+    }
+
+    let number;
+    if (preserveNumber) {
+      const parsed = externalKeyNumber(extKey);
+      if (parsed === null) {
+        throw importConflictError([{
+          type: 'invalid_external_key',
+          task_id: null,
+          external_id: extId,
+          external_key: extKey,
+          message: `${extKey}: cannot derive a task number from external key`,
+        }]);
+      }
+      const taskId = `${project.code}-${parsed}`;
+      if (db.prepare('SELECT id FROM tasks WHERE id = ?').get(taskId)) {
+        throw importConflictError([{
+          type: 'task_exists',
+          task_id: taskId,
+          external_id: extId,
+          external_key: extKey,
+          message: `${taskId} already exists (external key ${extKey})`,
+        }]);
+      }
+      number = parsed;
+    } else {
+      number = allocateTaskNumber(db, project);
+    }
+    const id = `${project.code}-${number}`;
+    if (db.prepare('SELECT id FROM tasks WHERE id = ?').get(id)) {
+      throw importConflictError([{
+        type: 'task_exists',
+        task_id: id,
+        external_id: extId,
+        external_key: extKey,
+        message: `${id} already exists (external key ${extKey})`,
+      }]);
+    }
+    const timestamp = now();
+    db.prepare(`INSERT INTO tasks(id, project_id, number, description, role, assignee, kind, status, tags, tdd_required, dor, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,'planned',?,0,'{}',?,?)`).run(
+      id,
+      project.id,
+      number,
+      text,
+      importRole,
+      importAssignee,
+      importKind,
+      JSON.stringify(importTags),
+      timestamp,
+      timestamp,
+    );
+    if (preserveNumber) advanceSequenceForPreservedNumber(db, project, number);
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    recordEvent(db, task, 'imported', { to: 'planned', note: `Imported from ${extKey}` });
+    const linkInfo = db.prepare(`INSERT INTO task_tracker_links(
+        task_id, tracker_project_id, external_id, external_key, external_url,
+        remote_version, sync_snapshot, sync_state, last_synced_at, last_error, created_at, updated_at
+      ) VALUES(?,?,?,?,?,?,?,'linked',?,NULL,?,?)`).run(
+      id,
+      bindingId,
+      extId,
+      extKey,
+      url,
+      remote,
+      snapshot,
+      timestamp,
+      timestamp,
+      timestamp,
+    );
+    const link = db.prepare('SELECT * FROM task_tracker_links WHERE id = ?').get(Number(linkInfo.lastInsertRowid));
+    return { task, link, created: true, duplicate: false };
+  });
+}
+
 export function projectNumbering(db, project) {
   const sequence = db.prepare('SELECT * FROM project_sequences WHERE project_id = ?').get(project.id);
   const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(project.id).value);

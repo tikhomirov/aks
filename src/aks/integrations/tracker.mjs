@@ -1,7 +1,7 @@
 import { paths } from '../paths.mjs';
 import { transaction } from '../db.mjs';
 import { now, redact, truncate } from '../util.mjs';
-import { DIRECTIONS, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
+import { DIRECTIONS, IMPORT_POLICIES, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createTrackerAdapter } from './registry.mjs';
 
@@ -39,6 +39,8 @@ export function publicTrackerAccount(row) {
 
 export function publicBinding(row) {
   if (!row) return null;
+  const config = accountConfig(row);
+  const importPolicy = String(config.import ?? config.sync?.import ?? 'off').trim().toLowerCase() || 'off';
   return {
     id: row.id,
     tracker_id: row.tracker_id,
@@ -50,6 +52,8 @@ export function publicBinding(row) {
     project_id: row.project_id,
     project: row.project_code ?? null,
     direction: row.direction,
+    import: importPolicy,
+    cursor: row.cursor ?? null,
     last_sync_at: row.last_sync_at ?? null,
     last_error: row.last_error == null ? null : redact(row.last_error),
     revision: row.revision,
@@ -167,12 +171,22 @@ export function bindTrackerProject(db, {
   externalProjectId,
   externalProjectKey = null,
   direction = 'push',
+  importPolicy = undefined,
+  import: importAlias = undefined,
 }) {
   const account = getTrackerAccount(db, trackerId);
   if (!account) throw new Error(`Tracker account not found: ${String(trackerId ?? '').trim()}`);
   if (!project?.id) throw new Error('Project is required for tracker bind');
   const dir = String(direction ?? 'push').trim().toLowerCase();
   if (!DIRECTIONS.includes(dir)) throw new Error(`--direction must be one of ${DIRECTIONS.join('|')}`);
+  const policyInput = importPolicy ?? importAlias;
+  let policy = null;
+  if (policyInput !== undefined && policyInput !== null) {
+    policy = String(policyInput).trim().toLowerCase();
+    if (!IMPORT_POLICIES.includes(policy)) {
+      throw new Error(`--import must be one of ${IMPORT_POLICIES.join('|')}`);
+    }
+  }
   const externalKey = String(externalProjectKey ?? externalProjectId ?? '').trim();
   if (!externalKey) throw new Error('Need --external <PROJECT_KEY>');
   const externalId = String(externalProjectId ?? externalKey).trim() || externalKey;
@@ -181,11 +195,15 @@ export function bindTrackerProject(db, {
     .get(account.id, externalId);
   let bindingId;
   if (existing) {
+    const config = accountConfig(existing);
+    if (policy !== null) config.import = policy;
+    const serialized = policy === null ? (existing.config ?? '{}') : JSON.stringify(config);
     db.prepare(`UPDATE tracker_projects
-      SET external_project_key = ?, project_id = ?, direction = ?, revision = revision + 1, updated_at = ?
-      WHERE id = ?`).run(externalKey, project.id, dir, timestamp, existing.id);
+      SET external_project_key = ?, project_id = ?, direction = ?, config = ?, revision = revision + 1, updated_at = ?
+      WHERE id = ?`).run(externalKey, project.id, dir, serialized, timestamp, existing.id);
     bindingId = existing.id;
   } else {
+    const config = policy === null ? '{}' : JSON.stringify({ import: policy });
     const info = db.prepare(`INSERT INTO tracker_projects(tracker_id, external_project_id, external_project_key, project_id, direction, config, revision, created_at, updated_at)
       VALUES(?,?,?,?,?,?,?,?,?)`).run(
       account.id,
@@ -193,7 +211,7 @@ export function bindTrackerProject(db, {
       externalKey,
       project.id,
       dir,
-      '{}',
+      config,
       1,
       timestamp,
       timestamp,

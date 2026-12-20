@@ -38,3 +38,4 @@ Generated from AKS. Do not edit manually.
 | AKS-32 | T-09: outbox worker, tracker sync, timer, идемпотентный create | cancelled |
 | AKS-33 | T-10: tracker status/log/retry, link во внешних выводах задачи | done |
 | AKS-34 | T-11: E2E-приёмка MVP трекеров, документация, skill tracker-protocol | done |
+| AKS-35 | T-12: pull/import — JQL polling, cursor, importTask(planned) | done |
