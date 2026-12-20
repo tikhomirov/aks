@@ -8,7 +8,21 @@ import { redact, truncate } from '../util.mjs';
 import { IMPORT_POLICIES, resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
 import { resolvePullStatus } from './mapping.mjs';
-import { externalKeyNumber, importConflictError, importTask } from '../tasks.mjs';
+import {
+  allowRemoteClose,
+  isTaskGated,
+  openConflictCount,
+  openConflictForField,
+  upsertConflict,
+} from './conflicts.mjs';
+import { buildSnapshot, canonicalDescription, cloneBase, parseSnapshot } from './snapshot.mjs';
+import {
+  applyRemoteTaskUpdate,
+  externalKeyNumber,
+  importConflictError,
+  importTask,
+  isFinalStatus,
+} from '../tasks.mjs';
 
 export const DEFAULT_IMPORT_LIMIT = 50;
 export const CURSOR_OVERLAP_MS = 2 * 60_000;
@@ -199,8 +213,8 @@ function nextCursor(current, issues) {
 
 function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbers = false }) {
   const config = parseJsonObject(binding.config);
-  const existingLinks = new Set(db.prepare('SELECT external_id FROM task_tracker_links WHERE tracker_project_id = ?')
-    .all(binding.id).map((row) => String(row.external_id)));
+  const existingLinks = new Map(db.prepare('SELECT * FROM task_tracker_links WHERE tracker_project_id = ?')
+    .all(binding.id).map((row) => [String(row.external_id), row]));
   const skipped = [];
   const items = [];
   const conflicts = [];
@@ -213,15 +227,24 @@ function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbe
       skipped.push({ external_id: extId || null, external_key: extKey || null, reason: 'invalid_issue' });
       continue;
     }
-    if (existingLinks.has(extId)) {
-      skipped.push({ external_id: extId, external_key: extKey, reason: 'already-linked' });
-      continue;
-    }
     if (seen.has(extId)) {
       skipped.push({ external_id: extId, external_key: extKey, reason: 'duplicate-in-page' });
       continue;
     }
     seen.add(extId);
+    if (existingLinks.has(extId)) {
+      const link = existingLinks.get(extId);
+      items.push({
+        issue,
+        extId,
+        extKey,
+        kind: 'linked',
+        link,
+        taskId: link.task_id,
+        conflict: false,
+      });
+      continue;
+    }
     if (policy === 'active') {
       const mapped = resolvePullStatus(config, issue.status?.name ?? null, issue.status?.category ?? null);
       if (mapped !== 'in_progress') {
@@ -234,13 +257,14 @@ function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbe
         continue;
       }
     }
-    items.push({ issue, extId, extKey, taskId: null, conflict: false });
+    items.push({ issue, extId, extKey, kind: 'new', link: null, taskId: null, conflict: false });
   }
 
   const projectCode = binding.project_code;
+  const newItems = items.filter((item) => item.kind !== 'linked');
   if (preserveNumber) {
     const claims = new Map();
-    for (const item of items) {
+    for (const item of newItems) {
       const number = externalKeyNumber(item.extKey);
       if (number === null) {
         item.conflict = true;
@@ -290,7 +314,7 @@ function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbe
     const sequence = db.prepare('SELECT next_number FROM project_sequences WHERE project_id = ?').get(binding.project_id);
     const max = Number(db.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(binding.project_id).value);
     let nextNumber = Math.max(Number(sequence?.next_number ?? 1), max + 1);
-    for (const item of items) {
+    for (const item of newItems) {
       let number = nextNumber;
       while (db.prepare('SELECT 1 AS found FROM tasks WHERE id = ?').get(`${projectCode}-${number}`)) number += 1;
       item.taskId = `${projectCode}-${number}`;
@@ -302,11 +326,291 @@ function operatePlan(db, binding, issues, { policy, preserveNumber, predictNumbe
 
 function planEntries(items) {
   return items.map((item) => ({
-    action: item.conflict ? 'conflict' : 'import',
+    action: item.kind === 'linked' ? 'linked' : (item.conflict ? 'conflict' : 'import'),
     task_id: item.taskId ?? null,
     external_id: item.extId,
     external_key: item.extKey,
   }));
+}
+
+function conflictDescriptor(conflict, taskId) {
+  return {
+    id: conflict.id,
+    link_id: conflict.link_id,
+    task_id: taskId ?? null,
+    field: conflict.field,
+    type: conflict.type ?? 'diverged',
+    status: conflict.status,
+  };
+}
+
+function applyLinkedIssueUpdate(db, { link: linkInput, issue, binding, timestamp }) {
+  const link = db.prepare('SELECT * FROM task_tracker_links WHERE id = ?').get(linkInput.id);
+  if (!link) return { action: 'missing', applied: [], conflicts: [], linked: false };
+  const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(link.task_id);
+  if (!task) return { action: 'missing', applied: [], conflicts: [], linked: false };
+  const config = parseJsonObject(binding.config);
+  const remoteDesc = canonicalDescription(issue.summary ?? '');
+  const remoteStatusRaw = issue.status?.name ?? null;
+  const mappedStatus = resolvePullStatus(config, issue.status?.name ?? null, issue.status?.category ?? null);
+  const parsed = parseSnapshot(link.sync_snapshot);
+  const extraSnapshot = parsed.raw && typeof parsed.raw === 'object' ? parsed.raw : {};
+  const remoteVersion = issue.updated ?? link.remote_version ?? null;
+
+  let base;
+  if (parsed.recognized) {
+    base = cloneBase(parsed.base);
+  } else if (extraSnapshot.summary !== undefined || extraSnapshot.status !== undefined) {
+    // Migrate a T-12 import snapshot (summary/status/updated) to base form.
+    const legacySummary = extraSnapshot.summary !== null && extraSnapshot.summary !== undefined
+      ? canonicalDescription(extraSnapshot.summary)
+      : canonicalDescription(task.description);
+    const legacyStatusName = typeof extraSnapshot.status === 'string'
+      ? extraSnapshot.status
+      : (extraSnapshot.status?.name ?? null);
+    base = {
+      local: {
+        description: legacySummary || canonicalDescription(task.description),
+        status: 'planned',
+      },
+      remote: {
+        description: legacySummary || remoteDesc,
+        status: legacyStatusName,
+      },
+    };
+  } else {
+    // Legacy link without a snapshot: establish a safe baseline from current
+    // state instead of overwriting the local task. Gate protection still
+    // applies if the remote issue is trying to close a gated task.
+    base = {
+      local: { description: task.description, status: task.status },
+      remote: { description: remoteDesc, status: remoteStatusRaw },
+    };
+    const conflicts = [];
+    const closing = mappedStatus !== null && isFinalStatus(mappedStatus);
+    if (closing && !isFinalStatus(task.status) && isTaskGated(db, null, task)) {
+      const saved = upsertConflict(db, {
+        linkId: link.id,
+        field: 'status',
+        type: 'remote_closed',
+        baseValue: task.status,
+        localValue: task.status,
+        remoteValue: remoteStatusRaw,
+        timestamp,
+      });
+      conflicts.push(conflictDescriptor(saved.conflict, task.id));
+      const snapshot = JSON.stringify(buildSnapshot(base, remoteVersion));
+      const openCount = openConflictCount(db, link.id);
+      db.prepare(`UPDATE task_tracker_links
+        SET remote_version = ?, sync_snapshot = ?, sync_state = ?, last_synced_at = ?,
+            last_error = NULL, updated_at = ?
+        WHERE id = ?`).run(
+        remoteVersion,
+        snapshot,
+        openCount > 0 ? 'conflict' : 'linked',
+        timestamp,
+        timestamp,
+        link.id,
+      );
+      return { action: 'conflict', applied: [], conflicts, linked: true };
+    }
+    const snapshot = JSON.stringify(buildSnapshot(base, remoteVersion));
+    const openCount = openConflictCount(db, link.id);
+    db.prepare(`UPDATE task_tracker_links
+      SET remote_version = ?, sync_snapshot = ?, sync_state = ?, last_synced_at = ?,
+          last_error = NULL, updated_at = ?
+      WHERE id = ?`).run(
+      remoteVersion,
+      snapshot,
+      openCount > 0 ? 'conflict' : 'linked',
+      timestamp,
+      timestamp,
+      link.id,
+    );
+    return { action: 'unchanged', applied: [], conflicts: [], linked: true };
+  }
+
+  const gated = isTaskGated(db, null, task);
+  const allowClose = allowRemoteClose(config);
+  const applied = [];
+  const conflicts = [];
+  let currentTask = task;
+  let conflictTouched = false;
+
+  // description (mapped from Jira summary)
+  {
+    const open = openConflictForField(db, link.id, 'description');
+    const localDesc = String(currentTask.description ?? '');
+    const baseLocal = String(base.local.description ?? '');
+    const baseRemote = String(base.remote.description ?? '');
+    const localChanged = localDesc !== baseLocal;
+    const remoteChanged = remoteDesc !== baseRemote;
+    if (open) {
+      conflictTouched = true;
+      if (remoteChanged || String(open.remote_value ?? '') !== remoteDesc) {
+        const saved = upsertConflict(db, {
+          linkId: link.id,
+          field: 'description',
+          type: open.type ?? 'diverged',
+          baseValue: baseLocal,
+          localValue: localDesc,
+          remoteValue: remoteDesc,
+          timestamp,
+        });
+        conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+      } else {
+        conflicts.push(conflictDescriptor(open, currentTask.id));
+      }
+    } else if (remoteChanged) {
+      if (localChanged && localDesc !== remoteDesc) {
+        const saved = upsertConflict(db, {
+          linkId: link.id,
+          field: 'description',
+          type: 'diverged',
+          baseValue: baseLocal,
+          localValue: localDesc,
+          remoteValue: remoteDesc,
+          timestamp,
+        });
+        conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+        conflictTouched = true;
+      } else {
+        if (localDesc !== remoteDesc && remoteDesc) {
+          currentTask = applyRemoteTaskUpdate(db, currentTask.id, { description: remoteDesc, timestamp });
+          applied.push('description');
+        }
+        base.local.description = remoteDesc;
+        base.remote.description = remoteDesc;
+      }
+    }
+  }
+
+  // status (mapped through status.pull / default mapping / category)
+  {
+    const open = openConflictForField(db, link.id, 'status');
+    const localStatus = currentTask.status;
+    const baseLocal = base.local.status ?? null;
+    const baseRemote = base.remote.status ?? null;
+    const localChanged = localStatus !== baseLocal;
+    const remoteChanged = remoteStatusRaw !== baseRemote;
+    const mapped = mappedStatus;
+    const closing = mapped !== null && isFinalStatus(mapped);
+    if (open) {
+      conflictTouched = true;
+      const nextType = closing && gated && !isFinalStatus(localStatus)
+        ? 'remote_closed'
+        : (open.type ?? 'diverged');
+      if (
+        remoteChanged
+        || String(open.remote_value ?? '') !== String(remoteStatusRaw ?? '')
+        || nextType !== open.type
+      ) {
+        const saved = upsertConflict(db, {
+          linkId: link.id,
+          field: 'status',
+          type: nextType,
+          baseValue: baseLocal,
+          localValue: localStatus,
+          remoteValue: remoteStatusRaw,
+          timestamp,
+        });
+        conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+      } else {
+        conflicts.push(conflictDescriptor(open, currentTask.id));
+      }
+    } else if (remoteChanged && remoteStatusRaw !== null) {
+      if (mapped === null) {
+        // Unmapped remote status: leave the field untouched (cursor still advances).
+      } else if (closing) {
+        if (isFinalStatus(localStatus)) {
+          if (localStatus === mapped) {
+            base.local.status = mapped;
+            base.remote.status = remoteStatusRaw;
+          } else {
+            const saved = upsertConflict(db, {
+              linkId: link.id,
+              field: 'status',
+              type: 'remote_closed',
+              baseValue: baseLocal,
+              localValue: localStatus,
+              remoteValue: remoteStatusRaw,
+              timestamp,
+            });
+            conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+            conflictTouched = true;
+          }
+        } else if (gated || !allowClose) {
+          const saved = upsertConflict(db, {
+            linkId: link.id,
+            field: 'status',
+            type: 'remote_closed',
+            baseValue: baseLocal,
+            localValue: localStatus,
+            remoteValue: remoteStatusRaw,
+            timestamp,
+          });
+          conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+          conflictTouched = true;
+        } else if (localChanged && localStatus !== mapped) {
+          const saved = upsertConflict(db, {
+            linkId: link.id,
+            field: 'status',
+            type: 'remote_closed',
+            baseValue: baseLocal,
+            localValue: localStatus,
+            remoteValue: remoteStatusRaw,
+            timestamp,
+          });
+          conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+          conflictTouched = true;
+        } else {
+          if (localStatus !== mapped) {
+            currentTask = applyRemoteTaskUpdate(db, currentTask.id, { status: mapped, timestamp });
+            applied.push('status');
+          }
+          base.local.status = mapped;
+          base.remote.status = remoteStatusRaw;
+        }
+      } else if (localChanged && localStatus !== mapped) {
+        const saved = upsertConflict(db, {
+          linkId: link.id,
+          field: 'status',
+          type: 'diverged',
+          baseValue: baseLocal,
+          localValue: localStatus,
+          remoteValue: remoteStatusRaw,
+          timestamp,
+        });
+        conflicts.push(conflictDescriptor(saved.conflict, currentTask.id));
+        conflictTouched = true;
+      } else {
+        if (localStatus !== mapped) {
+          currentTask = applyRemoteTaskUpdate(db, currentTask.id, { status: mapped, timestamp });
+          applied.push('status');
+        }
+        base.local.status = mapped;
+        base.remote.status = remoteStatusRaw;
+      }
+    }
+  }
+
+  const snapshot = JSON.stringify(buildSnapshot(base, remoteVersion, extraSnapshot));
+  const openCount = openConflictCount(db, link.id);
+  db.prepare(`UPDATE task_tracker_links
+    SET remote_version = ?, sync_snapshot = ?, sync_state = ?, last_synced_at = ?,
+        last_error = NULL, updated_at = ?
+    WHERE id = ?`).run(
+    remoteVersion,
+    snapshot,
+    openCount > 0 ? 'conflict' : 'linked',
+    timestamp,
+    timestamp,
+    link.id,
+  );
+  const action = conflictTouched || openCount > 0
+    ? 'conflict'
+    : (applied.length ? 'updated' : 'unchanged');
+  return { action, applied, conflicts, linked: true };
 }
 
 function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
@@ -317,7 +621,8 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
     predictNumbers: dryRun && !preserveNumber,
   });
   if (dryRun) {
-    const planned = plan.items.filter((item) => !item.conflict).length;
+    const planned = plan.items.filter((item) => item.kind !== 'linked' && !item.conflict).length;
+    const linked = plan.items.filter((item) => item.kind === 'linked').length;
     const conflicts = plan.conflicts;
     const cursorAfter = nextCursor(binding.cursor ?? null, issues);
     return {
@@ -330,6 +635,8 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
       cursor_after: cursorAfter,
       fetched: issues.length,
       imported: 0,
+      linked,
+      updated: 0,
       planned,
       tasks: planEntries(plan.items),
       skipped: plan.skipped,
@@ -344,9 +651,25 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
     path: binding.project_path ?? null,
   };
   const imported = [];
+  const linkedConflicts = [];
+  let linkedCount = 0;
+  let updatedCount = 0;
   for (const item of plan.items) {
+    if (item.kind === 'linked') {
+      linkedCount += 1;
+      const outcome = applyLinkedIssueUpdate(db, {
+        link: item.link,
+        issue: item.issue,
+        binding,
+        timestamp,
+      });
+      if (outcome.applied.length) updatedCount += 1;
+      if (outcome.conflicts.length) linkedConflicts.push(...outcome.conflicts);
+      continue;
+    }
     const issue = item.issue;
     const url = issue.url ?? browseUrl(binding, item.extKey);
+    const remoteDescription = canonicalDescription(issue.summary ?? '');
     const result = importTask(db, project, {
       description: String(issue.summary ?? '').trim() || item.extKey,
       externalId: item.extId,
@@ -354,6 +677,12 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
       externalUrl: url,
       remoteVersion: issue.updated ?? null,
       syncSnapshot: {
+        version: 2,
+        remote_version: issue.updated ?? null,
+        base: {
+          local: { description: remoteDescription, status: 'planned' },
+          remote: { description: remoteDescription, status: issue.status?.name ?? null },
+        },
         external_id: item.extId,
         external_key: item.extKey,
         summary: issue.summary ?? null,
@@ -407,10 +736,12 @@ function applyBinding(db, entry, { preserveNumber, dryRun, timestamp }) {
     cursor_after: cursorAfter,
     fetched: issues.length,
     imported: imported.length,
+    linked: linkedCount,
+    updated: updatedCount,
     planned: 0,
     tasks: imported,
     skipped: plan.skipped,
-    conflicts: [],
+    conflicts: linkedConflicts,
     dry_run: false,
   };
 }
@@ -458,6 +789,8 @@ function failedBindingEntry(binding, policy, error, entryJql = null) {
 function aggregate(bindingResults, { dryRun = false, preserveNumber = false, offline = false, errors = [] } = {}) {
   const fetched = bindingResults.reduce((sum, entry) => sum + Number(entry.fetched ?? 0), 0);
   const imported = bindingResults.reduce((sum, entry) => sum + Number(entry.imported ?? 0), 0);
+  const linked = bindingResults.reduce((sum, entry) => sum + Number(entry.linked ?? 0), 0);
+  const updated = bindingResults.reduce((sum, entry) => sum + Number(entry.updated ?? 0), 0);
   const planned = bindingResults.reduce((sum, entry) => sum + Number(entry.planned ?? 0), 0);
   const skippedItems = bindingResults.flatMap((entry) => entry.skipped ?? []);
   const conflicts = bindingResults.flatMap((entry) => entry.conflicts ?? []);
@@ -472,6 +805,8 @@ function aggregate(bindingResults, { dryRun = false, preserveNumber = false, off
     offline: Boolean(offline),
     fetched,
     imported,
+    linked,
+    updated,
     planned,
     skipped: skippedItems.length,
     skipped_items: skippedItems,

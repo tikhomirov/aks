@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS task_events (
   to_status TEXT,
   score INTEGER,
   note TEXT,
+  origin TEXT NOT NULL DEFAULT 'local',
   created_at INTEGER NOT NULL,
   FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 );
@@ -609,12 +610,14 @@ CREATE TABLE IF NOT EXISTS tracker_conflicts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   link_id INTEGER NOT NULL REFERENCES task_tracker_links(id) ON DELETE CASCADE,
   field TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'diverged',
   base_value TEXT,
   local_value TEXT,
   remote_value TEXT,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
   resolution TEXT,
   resolved_by TEXT,
+  note TEXT,
   created_at INTEGER NOT NULL,
   resolved_at INTEGER
 );

@@ -229,15 +229,82 @@ function findTask(db, project, taskId) {
   return task;
 }
 
-function recordEvent(db, task, action, { from = null, to = null, score = null, note = null } = {}) {
-  const info = db.prepare('INSERT INTO task_events(task_id, action, from_status, to_status, score, note, created_at) VALUES(?,?,?,?,?,?,?)')
-    .run(task.id, action, from, to, score, note, now());
+function recordEvent(db, task, action, { from = null, to = null, score = null, note = null, origin = 'local' } = {}) {
+  const info = db.prepare('INSERT INTO task_events(task_id, action, from_status, to_status, score, note, origin, created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(task.id, action, from, to, score, note, origin, now());
   enqueueTrackerEvent(db, task, action, {
     from,
     to,
     score,
     note,
+    origin,
     eventId: Number(info.lastInsertRowid),
+  });
+}
+
+// Apply tracker-originated changes directly without DoR/TDD/DoD gates and
+// without enqueueing outbox echo operations (origin='remote' is suppressed in
+// enqueueTrackerEvent). The caller (pull/conflict resolution) is responsible
+// for gate protection on closing statuses.
+export function applyRemoteTaskUpdate(db, taskId, {
+  description = undefined,
+  status = undefined,
+  note = null,
+  timestamp = null,
+} = {}) {
+  const id = String(taskId ?? '').trim();
+  if (!id) throw new Error('applyRemoteTaskUpdate requires taskId');
+  return transaction(db, () => {
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    if (!task) throw new Error(`Task not found: ${id}`);
+    const ts = timestamp === null || timestamp === undefined ? now() : Number(timestamp);
+    const sets = [];
+    const params = [];
+    let descriptionChanged = false;
+    let statusChanged = false;
+
+    if (description !== undefined) {
+      const text = normalizeDescription(description);
+      if (!text) throw new Error(`Cannot apply empty description to task ${id}`);
+      if (text !== task.description) {
+        descriptionChanged = true;
+        sets.push('description = ?');
+        params.push(text);
+      }
+    }
+    if (status !== undefined && status !== null) {
+      const nextStatus = String(status).trim();
+      if (!TASK_STATUSES[nextStatus]) {
+        throw new Error(`Unknown task status: ${nextStatus}. Allowed: ${Object.keys(TASK_STATUSES).join(', ')}`);
+      }
+      if (nextStatus !== task.status) {
+        statusChanged = true;
+        sets.push('status = ?');
+        params.push(nextStatus);
+        sets.push('closed_at = ?');
+        params.push(isFinalStatus(nextStatus) ? ts : null);
+      }
+    }
+    if (!descriptionChanged && !statusChanged) return task;
+    sets.push('updated_at = ?', 'revision = revision + 1');
+    params.push(ts, id);
+    db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+    const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    if (statusChanged) {
+      recordEvent(db, updated, `status:${updated.status}`, {
+        from: task.status,
+        to: updated.status,
+        note,
+        origin: 'remote',
+      });
+    }
+    if (descriptionChanged) {
+      recordEvent(db, updated, 'updated', {
+        note: note ?? 'description from tracker',
+        origin: 'remote',
+      });
+    }
+    return updated;
   });
 }
 

@@ -1,6 +1,6 @@
 # Трекеры: Jira, Confluence и другие
 
-Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-12 / AKS-28…AKS-35): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче и **pull/import новых Jira issues в AKS-backlog (`planned`) по JQL с курсором и политикой импорта**. Двусторонняя синхронизация статусов/полей, конфликты, Confluence и BB UI — следующие фазы.
+Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13 / AKS-28…AKS-36): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых Jira issues в AKS-backlog (`planned`) по JQL с курсором и политикой импорта**, а также **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`). Полный pull остальных полей/комментариев в память, Confluence и BB UI — следующие фазы (T-15+).
 
 > Важно: **BB-binding** (`integration_projects`, `aks project status`) и **tracker-binding** (`tracker_*`, `task_tracker_links`, `aks tracker status`) — разные сущности. Они не смешиваются и не заменяют друг друга; подробнее — в [docs/integration-api.md](integration-api.md).
 
@@ -223,6 +223,41 @@ aks tracker import --project AKS [--jql '...'] [--limit N] \
 
 `aks tracker import ... --dry-run` (и `importFromTracker(..., { dryRun: true })`) выполняет поиск и строит план, но **не пишет в БД** ни задачи, ни links, ни события, ни `project_sequences`, ни `cursor`, ни `last_error`. В результате есть `planned` (сколько было бы импортировано), `tasks` (план: `action: import|conflict`, `task_id`, `external_key`), `skipped_items` и `conflicts`. При конфликтах `--preserve-number` dry-run не падает, а показывает их списком.
 
+## Конфликты синхронизации и защита ворот AKS (T-13)
+
+Для каждой уже связанной задачи pull сравнивает три состояния (base / local / remote) минимум по `description` (в Jira это `summary`) и `status`:
+
+- `task_tracker_links.sync_snapshot` хранит `remote_version` и `base.local` / `base.remote` (`description`, `status`) — значения последней успешной синхронизации с обеих сторон. Старые ссылки без snapshot безопасно мигрируют: T-12-снимок (`summary`/`status`/`updated`) даёт базовые значения, пустой snapshot получает baseline из текущего состояния без перезаписи локальной задачи (защита ворот при remote close при этом всё равно работает).
+- При получении обновлённого связанного issue (JQL poll) `localChanged = local != base.local`, `remoteChanged = remote != base.remote`. Если изменилось только удалённое (`local == base`) — значение применяется к задаче: `description` напрямую, `status` по маппингу `status.pull` / дефолтному маппингу / категории. Изменения применяются с `origin = 'remote'` (`task_events.origin`) и **не ставят outbox-операции** (echo suppression).
+- Если локально и удалённо одно поле изменилось на разные значения — создаётся открытый конфликт в `tracker_conflicts` (`link_id`, `field`, `type`, `base_value`, `local_value`, `remote_value`, `status = open`), `task_tracker_links.sync_state = 'conflict'`, локальная задача **не перезаписывается** (никакого молчаливого last-write-wins). Повторный poll того же/обновлённого issue переиспользует открытый конфликт по `(link_id, field)` и не плодит дубли. Открытый конфликт по полю блокирует применение только этого поля; остальные поля без конфликта могут примениться.
+- `sync_state` возвращается в `linked`, когда открытых конфликтов по ссылке не осталось.
+
+### Ворота AKS и `allow_remote_close`
+
+- Gated-задача — есть ворота качества: `tdd_required = 1`, тег/kind `code`, либо заполненные обязательные DoR-поля. Не-gated — legacy/импортированные `planned`-задачи без ворот (`tdd_required = 0`, пустые теги/DoR).
+- Удалённый закрывающий статус (`Done`/финальный по маппингу) **не закрывает** gated-задачу: создаётся открытый конфликт `type = 'remote_closed'`, `field = 'status'`, `remote_value = 'Done'`, `local_value = <текущий статус>`, задача остаётся в работе. `aks task done`, DoR/TDD/DoD-ворота не обходятся.
+- `allow_remote_close` в `tracker_projects.config` (плоский `{ "allow_remote_close": true }` или `{ "sync": { "allow_remote_close": true } }`) разрешает автоматическое закрытие **только для не-gated задач**; для gated он игнорируется и создаётся `remote_closed`. Без флага закрывающий статус также даёт `remote_closed`. Незакрывающие статусы (`in_progress`, `blocked`, `planned`, ...) применяются безопасно без эха.
+
+### Echo suppression и успешный push
+
+- Любое событие с `origin = 'remote'` (pull или `resolve --remote`) не создаёт outbox-операций.
+- Успешный push `create_issue` / `update_fields` / `transition` обновляет `sync_snapshot` (base local/remote для затронутых полей) и `remote_version` (версия из ответа адаптера либо ISO-метка времени синхронизации). Следующий pull того же значения не создаёт ложный конфликт и не порождает echo-цикл `outbox ↔ pull`.
+
+### CLI разрешения конфликтов
+
+```bash
+aks tracker conflicts [--project CODE] [--all] [--json]
+aks tracker resolve <id> --local|--remote|--merge [--note "..."] [--json]
+```
+
+- `tracker conflicts` показывает открытые конфликты (с `--all` — и resolved) с полями `id`, `task_id`, `link_id`, `field`, `type`, `base_value`, `local_value`, `remote_value`, `status`, `resolution`, `resolved_by`, `resolved_at`, `note`, `created_at`. Значения проходят redaction секрета привязки и общих шаблонов; заметки/ошибки тоже не раскрывают токен.
+- `tracker resolve <id> --local` — оставляет локальное значение, помечает конфликт `resolved` (`resolution = local`), обновляет `base.remote` текущим удалённым значением (повторный poll не создаёт конфликт заново) и ставит в outbox push локального значения: `update_fields` для `description`, `transition` для `status`.
+- `tracker resolve <id> --remote` — применяет удалённое значение (`description` или маппинг статуса) без outbox-эха, обновляет base snapshot. Для gated `remote_closed` отказывает с инструкцией закрыть задачу через `aks task done` после прохождения ворот (или использовать `--local`); для не-gated явное `--remote` закрывает задачу.
+- `tracker resolve <id> --merge` — детерминированно объединяет `description`, сохраняя оба изменения (при конфликте одной строки — `local | remote`), ставит merged-значение в задачу и outbox `update_fields`; для `status`/несливаемого поля возвращает понятную ошибку.
+- Resolve пишет `resolution`, `resolved_by`, `resolved_at`, `note` (если передан `--note`), событие `resolve` в `tracker_events` и возвращает `link.sync_state = linked` при отсутствии других открытых конфликтов; дубли конфликтов не создаются.
+
+**Границы T-13:** синхронизируются минимум `description` и `status` + защита ворот; полный pull остальных полей (labels/assignee/priority и т.п.), комментарии Jira → память AKS, вложения, Confluence и BB UI остаются на T-15+ (см. `Reports/AKS-22.md` §5.4–5.5).
+
 ## Наблюдаемость
 
 ```bash
@@ -290,7 +325,7 @@ aks timers remove
 ## Ограничения MVP
 
 - Только Jira Server/DC REST API v2 (PAT/Bearer/Basic); Jira Cloud v3/ADF, вложения, Confluence, GitHub/Linear и др. — не реализованы.
-- Pull/import — только создание новых AKS-задач в `planned` (backlog) с дедупликацией по `external_id` и курсором. Изменение статусов/полей уже связанных задач, закрытие из Jira через ворота AKS, комментарии Jira → память, `tracker_conflicts` и команды `tracker link/conflicts/resolve`, `tracker map`, `tracker unbind`, `tracker numbering` — следующие фазы (T-13/T-15+). Таблица `tracker_conflicts` создана, но CLI-разрешения конфликтов пока нет.
+- Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач T-13 синхронизирует только минимум `description`/`status`, ведёт `tracker_conflicts`, `tracker conflicts/resolve` и защиту ворот AKS (включая `allow_remote_close`). Полный pull полей/комментариев в память, `tracker link/map/unbind/numbering`, Confluence и BB UI — следующие фазы (T-15+).
 - За один pull-вызов обрабатывается одна страница `searchIssues` (до `--limit`, по умолчанию 50); при большом объёме нужен повторный poll. Пагинация `startAt` внутри одного вызова не выполняется.
 - JQL-дата курсора форматируется как `YYYY-MM-DD HH:mm` по wall-clock строки `updated` из Jira (перекрытие 2 минуты компенсирует небольшое расхождение/задержку); при нестандартном формате/таймзоне Jira проверьте `--dry-run`/лог запросов.
 - Внешний summary обрезается до 100 символов (лимит описания AKS); labels/status/description сохраняются в `sync_snapshot`, но не становятся тегами/полями AKS автоматически.

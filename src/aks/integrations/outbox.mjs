@@ -253,6 +253,7 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
     score: null,
     note: null,
     eventId: null,
+    origin: 'local',
     now: null,
     availableAt: null,
     ...options,
@@ -262,6 +263,8 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
   const taskId = String(row.id ?? '').trim();
   const actionName = String(action ?? '').trim();
   if (!taskId || !actionName) return [];
+  // Tracker-originated changes never echo back into the outbox.
+  if (String(meta.origin ?? 'local').trim().toLowerCase() === 'remote') return [];
   // Imported tasks come from the tracker (origin = remote): never echo them
   // back into the outbox for any binding.
   if (actionName === 'imported') return [];
@@ -378,4 +381,57 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
     }
   }
   return inserted;
+}
+
+// Queue the local side of a resolved conflict: description -> update_fields,
+// status -> transition. Deduplicated per conflict so repeated resolve/retry
+// never creates duplicate operations.
+export function enqueueConflictResolutionPush(db, task, binding, {
+  conflictId,
+  field,
+  timestamp = currentNow(),
+  availableAt = null,
+} = {}) {
+  const row = resolveTaskRow(db, task);
+  if (!row || !row.project_id) return null;
+  if (!binding?.id) return null;
+  const taskId = String(row.id ?? '').trim();
+  if (!taskId) return null;
+  const ts = normalizeTimestamp(timestamp, currentNow());
+  const readyAt = normalizeTimestamp(availableAt ?? ts, ts);
+  const snapshot = taskSnapshot(row, projectCodeFor(db, row.project_id));
+  const linkId = linkIdFor(db, taskId, binding.id);
+  if (field === 'description') {
+    const payload = updateFieldsPayload(snapshot, binding);
+    const signature = fieldsSignature(payload);
+    return insertOutbox(db, binding.id, {
+      taskId,
+      linkId,
+      operation: 'update_fields',
+      dedupeKey: `resolve:${conflictId}:update_fields:${hashText(signature)}`,
+      payload,
+      timestamp: ts,
+      availableAt: readyAt,
+    });
+  }
+  if (field === 'status') {
+    const target = snapshot.status;
+    if (!target) return null;
+    return insertOutbox(db, binding.id, {
+      taskId,
+      linkId,
+      operation: 'transition',
+      dedupeKey: `resolve:${conflictId}:transition:${target}`,
+      payload: {
+        taskId,
+        from: null,
+        to: target,
+        status: target,
+        score: null,
+      },
+      timestamp: ts,
+      availableAt: readyAt,
+    });
+  }
+  throw new Error(`Cannot enqueue conflict resolution for unsupported field: ${field}`);
 }

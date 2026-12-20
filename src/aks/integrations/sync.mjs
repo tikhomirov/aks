@@ -8,6 +8,8 @@ import { paths } from '../paths.mjs';
 import { redact, truncate } from '../util.mjs';
 import { resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
+import { resolvePushStatus } from './mapping.mjs';
+import { buildSnapshot, canonicalDescription, cloneBase, parseSnapshot } from './snapshot.mjs';
 import {
   buildPullJql,
   importFromTracker,
@@ -16,6 +18,7 @@ import {
 } from './pull.mjs';
 
 export { buildPullJql, importFromTracker, pullProject, resolveImportPolicy };
+export { listTrackerConflicts, resolveTrackerConflict } from './conflicts.mjs';
 
 export const MAX_ATTEMPTS = 8;
 export const BASE_BACKOFF_MS = 30_000;
@@ -338,6 +341,89 @@ function handleFailure(db, row, error, { secret, clock, operation, random }) {
   return { outcome: 'failed', status: 'failed', operation, attempts, error: message };
 }
 
+function mappedPushStatus(config, status) {
+  const target = String(status ?? '').trim();
+  if (!target) return null;
+  try {
+    return resolvePushStatus(config, target).status;
+  } catch {
+    return target;
+  }
+}
+
+function snapshotBaseAfterPush(db, {
+  linkId,
+  row,
+  taskId,
+  operation,
+}) {
+  const linkRow = linkId
+    ? db.prepare('SELECT sync_snapshot FROM task_tracker_links WHERE id = ?').get(linkId)
+    : null;
+  const task = taskId
+    ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId)
+    : null;
+  const binding = loadBinding(db, row.tracker_project_id);
+  const config = parseJsonObject(binding?.config);
+  const payload = parseJsonObject(row.payload);
+  const parsed = parseSnapshot(linkRow?.sync_snapshot ?? '{}');
+  let base;
+  if (parsed.recognized) {
+    base = cloneBase(parsed.base);
+  } else {
+    const status = task?.status ?? null;
+    base = {
+      local: { description: String(task?.description ?? ''), status },
+      remote: {
+        description: String(task?.description ?? ''),
+        status: mappedPushStatus(config, status) ?? status,
+      },
+    };
+  }
+  if (operation === 'create_issue' || operation === 'update_fields') {
+    const description = canonicalDescription(payload.summary ?? task?.description ?? '');
+    base.local.description = description;
+    base.remote.description = description;
+    if (operation === 'create_issue' && payload.status) {
+      const target = String(payload.status);
+      base.local.status = target;
+      base.remote.status = mappedPushStatus(config, target) ?? target;
+    }
+  } else if (operation === 'transition') {
+    const target = String(payload.to ?? payload.status ?? task?.status ?? '').trim();
+    if (target) {
+      base.local.status = target;
+      base.remote.status = mappedPushStatus(config, target) ?? target;
+    }
+  }
+  return base;
+}
+
+function updateLinkAfterPush(db, {
+  linkId,
+  row,
+  taskId,
+  operation,
+  timestamp,
+  version = null,
+}) {
+  if (!linkId) return;
+  if (!['create_issue', 'update_fields', 'transition'].includes(operation)) {
+    db.prepare(`UPDATE task_tracker_links
+      SET last_synced_at = ?, last_error = NULL, updated_at = ?
+      WHERE id = ?`).run(timestamp, timestamp, linkId);
+    return;
+  }
+  const base = snapshotBaseAfterPush(db, { linkId, row, taskId, operation });
+  const remoteVersion = version !== null && version !== undefined && String(version).trim() !== ''
+    ? String(version)
+    : new Date(Number(timestamp)).toISOString();
+  const snapshot = JSON.stringify(buildSnapshot(base, remoteVersion));
+  db.prepare(`UPDATE task_tracker_links
+    SET last_synced_at = ?, last_error = NULL, sync_snapshot = ?, remote_version = ?, updated_at = ?
+    WHERE id = ?`).run(timestamp, snapshot, remoteVersion, timestamp, linkId);
+}
+
 function completeOperation(db, row, {
   operation,
   taskId,
@@ -346,6 +432,7 @@ function completeOperation(db, row, {
   timestamp,
   eventAction,
   details = {},
+  version = null,
 }) {
   return transaction(db, () => {
     let linkId = link?.id ?? row.link_id ?? null;
@@ -367,18 +454,28 @@ function completeOperation(db, row, {
         .get(taskId, row.tracker_project_id);
       if (saved) {
         linkId = saved.id;
-        db.prepare(`UPDATE task_tracker_links
-          SET last_synced_at = ?, last_error = NULL, updated_at = ?
-          WHERE id = ?`).run(timestamp, timestamp, linkId);
+        updateLinkAfterPush(db, {
+          linkId,
+          row,
+          taskId,
+          operation,
+          timestamp,
+          version: version ?? external.version ?? null,
+        });
       }
       db.prepare(`UPDATE tracker_outbox
         SET status = 'done', link_id = ?, locked_at = NULL, last_error = NULL, updated_at = ?
         WHERE id = ?`).run(linkId, timestamp, row.id);
     } else {
       if (linkId) {
-        db.prepare(`UPDATE task_tracker_links
-          SET last_synced_at = ?, last_error = NULL, updated_at = ?
-          WHERE id = ?`).run(timestamp, timestamp, linkId);
+        updateLinkAfterPush(db, {
+          linkId,
+          row,
+          taskId,
+          operation,
+          timestamp,
+          version,
+        });
       }
       db.prepare(`UPDATE tracker_outbox
         SET status = 'done', locked_at = NULL, last_error = NULL, updated_at = ?
@@ -480,6 +577,7 @@ export async function processOp(db, opInput, deps = {}) {
         externalKey: link.external_key,
         url: link.external_url,
         alreadyLinked: true,
+        version: link.remote_version ?? null,
       };
       completeOperation(db, row, {
         operation,
@@ -537,6 +635,7 @@ export async function processOp(db, opInput, deps = {}) {
             externalKey: String(issue.key),
             url: issue.url ?? browseUrl(binding, issue.key),
             recovered: true,
+            version: issue.updated ?? null,
           };
         }
       }
@@ -550,6 +649,7 @@ export async function processOp(db, opInput, deps = {}) {
           externalKey: String(created.key),
           url: created.url ?? browseUrl(binding, created.key),
           recovered: false,
+          version: created.version ?? null,
         };
       }
       const timestamp = clock();
@@ -583,6 +683,7 @@ export async function processOp(db, opInput, deps = {}) {
         link,
         timestamp,
         eventAction: 'transition',
+        version: result?.version ?? null,
         details: {
           externalKey: link.external_key,
           status: target,
@@ -605,6 +706,7 @@ export async function processOp(db, opInput, deps = {}) {
         link,
         timestamp,
         eventAction: 'update',
+        version: result?.version ?? null,
         details: {
           externalKey: link.external_key,
           summary: payload.summary ?? null,

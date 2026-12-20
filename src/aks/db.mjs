@@ -152,6 +152,9 @@ function migrate(db) {
     ['agent_permissions', 'can_replace', 'INTEGER NOT NULL DEFAULT -1'],
     ['agent_permissions', 'can_forget', 'INTEGER NOT NULL DEFAULT -1'],
     ['task_tests', 'type', "TEXT NOT NULL DEFAULT 'unit'"],
+    ['task_events', 'origin', "TEXT NOT NULL DEFAULT 'local'"],
+    ['tracker_conflicts', 'type', "TEXT NOT NULL DEFAULT 'diverged'"],
+    ['tracker_conflicts', 'note', 'TEXT'],
   ];
   for (const [table, column, definition] of columns) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all();

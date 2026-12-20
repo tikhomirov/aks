@@ -100,6 +100,7 @@ import {
 } from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
 import { importFromTracker, syncProject } from './integrations/sync.mjs';
+import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 
 const VERSION = '1.2.0';
 
@@ -153,6 +154,8 @@ Main:
   aks tracker retry <outbox-id> [--json]
   aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--direction push|pull|both] [--jql "JQL"] [--json]
   aks tracker import [--project CODE] [--binding N] [--jql "JQL"] [--limit N] [--dry-run] [--preserve-number] [--json]
+  aks tracker conflicts [--project CODE] [--all] [--json]
+  aks tracker resolve <id> --local|--remote|--merge [--note "..."] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
@@ -2154,7 +2157,45 @@ export async function run(argv = process.argv.slice(2)) {
         output(result, { json, text: lines.join('\n') });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, import, status, log, retry`);
+      if (action === 'conflicts') {
+        let project = null;
+        if (flags.project !== undefined) {
+          if (flags.project === true) throw new Error('Need --project <CODE> for tracker conflicts');
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        }
+        const rows = listTrackerConflicts(memoryDb, {
+          project,
+          all: flags.all === true,
+          p,
+          env: process.env,
+        });
+        const text = rows.length
+          ? rows.map((row) => `#${row.id} [${row.status}] ${row.task_id ?? '?'} ${row.field}${row.type ? ` (${row.type})` : ''}: base=${row.base_value ?? '—'} local=${row.local_value ?? '—'} remote=${row.remote_value ?? '—'}${row.resolution ? ` resolution=${row.resolution}` : ''}`).join('\n')
+          : 'No tracker conflicts.';
+        output(rows, { json, text });
+        return 0;
+      }
+      if (action === 'resolve') {
+        const id = positional[2];
+        if (!id) throw new Error('Need tracker conflict id: aks tracker resolve <id> --local|--remote|--merge');
+        const choices = ['local', 'remote', 'merge'].filter((choice) => flags[choice] === true);
+        if (choices.length !== 1) throw new Error('Specify exactly one of --local, --remote, --merge');
+        if (flags.note === true) throw new Error('Need --note <text> for tracker resolve');
+        const note = flags.note === undefined ? null : String(flags.note);
+        const result = resolveTrackerConflict(memoryDb, {
+          conflictId: id,
+          choice: choices[0],
+          note,
+          actor: 'cli',
+          p,
+          env: process.env,
+        });
+        const text = `Resolved tracker conflict #${result.id} (${result.field}) via ${result.resolution}: ${result.task?.id ?? result.task_id} -> link ${result.link?.sync_state}${result.note ? ` (${result.note})` : ''}`;
+        output(result, { json, text });
+        return 0;
+      }
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, import, conflicts, resolve, status, log, retry`);
     } finally {
       memoryDb.close();
     }
