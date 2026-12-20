@@ -196,6 +196,44 @@ CREATE TABLE IF NOT EXISTS task_events (
 
 CREATE INDEX IF NOT EXISTS task_events_task_idx ON task_events(task_id, created_at);
 
+-- Task comments and artifacts (T-16, see docs/task-comments.md).
+CREATE TABLE IF NOT EXISTS task_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  author TEXT,
+  body TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'local',
+  external_id TEXT,
+  source_ref TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (task_id, source, external_id),
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_comments_task_idx ON task_comments(task_id, id);
+
+CREATE TABLE IF NOT EXISTS task_artifacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT,
+  path TEXT,
+  url TEXT,
+  sha256 TEXT,
+  size INTEGER CHECK (size IS NULL OR size >= 0),
+  source TEXT NOT NULL DEFAULT 'local',
+  external_id TEXT,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  CHECK (path IS NOT NULL OR url IS NOT NULL),
+  UNIQUE (task_id, source, external_id),
+  FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS task_artifacts_task_idx ON task_artifacts(task_id, id);
+
 CREATE TABLE IF NOT EXISTS memories (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   scope TEXT NOT NULL CHECK (scope IN ('global', 'domain', 'project', 'task', 'agent')),

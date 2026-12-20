@@ -13,7 +13,7 @@ import {
   redReasonMatches,
 } from './evidence.mjs';
 import { blockingDecisionMessages, openBlockingDecisions } from './governance.mjs';
-import { hashText, now, redact, withFileLock, writeFileAtomic } from './util.mjs';
+import { hashText, now, parseId, redact, withFileLock, writeFileAtomic } from './util.mjs';
 
 export const TASK_STATUSES = {
   planned: 'planned',
@@ -2214,4 +2214,456 @@ export function formatTask(task) {
     return `Tracker: ${link.external_key}${url ? ` ${url}` : ''}${state}`;
   });
   return [main, ...trackerLines].join('\n');
+}
+
+export const COMMENT_BODY_LIMIT = 20000;
+export const ARTIFACT_NAME_LIMIT = 200;
+const COMMENT_AUTHOR_LIMIT = 120;
+const SOURCE_LIMIT = 64;
+const EXTERNAL_ID_LIMIT = 256;
+const SOURCE_REF_LIMIT = 1000;
+const ARTIFACT_KIND_LIMIT = 60;
+const ARTIFACT_PATH_LIMIT = 1000;
+const ARTIFACT_URL_LIMIT = 2000;
+const ARTIFACT_METADATA_LIMIT = 64000;
+
+function normalizeCommentBody(value) {
+  if (typeof value !== 'string') throw new Error('Comment body is required');
+  const text = value.trim();
+  if (!text) throw new Error('Comment body is required');
+  if (text.length > COMMENT_BODY_LIMIT) {
+    throw new Error(`Comment body is too long (max ${COMMENT_BODY_LIMIT} characters)`);
+  }
+  return text;
+}
+
+function optionalText(value, label, max) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`);
+  const text = value.trim();
+  if (!text) return null;
+  if (text.length > max) throw new Error(`${label} is too long (max ${max} characters)`);
+  return text;
+}
+
+function requiredText(value, label, max) {
+  if (typeof value !== 'string') throw new Error(`${label} is required`);
+  const text = value.trim();
+  if (!text) throw new Error(`${label} is required`);
+  if (text.length > max) throw new Error(`${label} is too long (max ${max} characters)`);
+  return text;
+}
+
+function normalizeSource(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return 'local';
+  if (typeof value !== 'string') throw new Error('source must be a string');
+  const source = value.trim().toLowerCase();
+  if (source.length > SOURCE_LIMIT || !/^[a-z0-9][a-z0-9._-]*$/.test(source)) {
+    throw new Error(`Invalid source: ${value}`);
+  }
+  return source;
+}
+
+function normalizeExternalId(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') throw new Error('externalId must be a string');
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > EXTERNAL_ID_LIMIT) throw new Error(`externalId is too long (max ${EXTERNAL_ID_LIMIT} characters)`);
+  return text;
+}
+
+function normalizeArtifactUrl(value) {
+  const text = optionalText(value, 'Artifact url', ARTIFACT_URL_LIMIT);
+  if (!text) return null;
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    throw new Error(`Artifact url is not a valid URL: ${text}`);
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Artifact url must use http or https');
+  return text;
+}
+
+function normalizeOptionalSha256(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value.trim())) {
+    throw new Error('Artifact sha256 must be a 64-character hex string');
+  }
+  return value.trim().toLowerCase();
+}
+
+function normalizeOptionalSize(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const size = Number(value);
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error('Artifact size must be a non-negative integer');
+  return size;
+}
+
+function normalizeMetadata(value) {
+  if (value === undefined || value === null) return {};
+  let parsed = value;
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return {};
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('Artifact metadata must be valid JSON object');
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Artifact metadata must be a JSON object');
+  }
+  const encoded = JSON.stringify(parsed);
+  if (encoded.length > ARTIFACT_METADATA_LIMIT) {
+    throw new Error(`Artifact metadata is too large (max ${ARTIFACT_METADATA_LIMIT} bytes)`);
+  }
+  return parsed;
+}
+
+function parseMetadataRow(value) {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function plainComment(row) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    author: row.author ?? null,
+    body: row.body,
+    source: row.source,
+    external_id: row.external_id ?? null,
+    source_ref: row.source_ref ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function plainArtifact(row) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    name: row.name,
+    kind: row.kind ?? null,
+    path: row.path ?? null,
+    url: row.url ?? null,
+    sha256: row.sha256 ?? null,
+    size: row.size ?? null,
+    source: row.source,
+    external_id: row.external_id ?? null,
+    metadata: parseMetadataRow(row.metadata),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function parseEntityId(value, label) {
+  const id = parseId(value);
+  if (!id) throw new Error(`${label} must be a positive integer`);
+  return id;
+}
+
+function findCommentForProject(db, project, id, taskId = undefined) {
+  const commentId = parseEntityId(id, 'Comment ID');
+  const row = db.prepare(`SELECT c.* FROM task_comments c JOIN tasks t ON t.id = c.task_id
+    WHERE c.id = ? AND t.project_id = ?`).get(commentId, project.id);
+  if (!row) throw new Error(`Comment not found: ${commentId}`);
+  if (taskId !== undefined && taskId !== null && String(taskId).trim() !== '') {
+    const task = findTask(db, project, taskId);
+    if (row.task_id !== task.id) throw new Error(`Comment ${row.id} belongs to another task (${row.task_id})`);
+  }
+  return row;
+}
+
+function findArtifactForProject(db, project, id, taskId = undefined) {
+  const artifactId = parseEntityId(id, 'Artifact ID');
+  const row = db.prepare(`SELECT a.* FROM task_artifacts a JOIN tasks t ON t.id = a.task_id
+    WHERE a.id = ? AND t.project_id = ?`).get(artifactId, project.id);
+  if (!row) throw new Error(`Artifact not found: ${artifactId}`);
+  if (taskId !== undefined && taskId !== null && String(taskId).trim() !== '') {
+    const task = findTask(db, project, taskId);
+    if (row.task_id !== task.id) throw new Error(`Artifact ${row.id} belongs to another task (${row.task_id})`);
+  }
+  return row;
+}
+
+function hashFile(file) {
+  let handle;
+  try {
+    handle = fs.openSync(file, 'r');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error(`Artifact file not found: ${file}`);
+    throw new Error(`Cannot read artifact file: ${file}`);
+  }
+  try {
+    const hash = crypto.createHash('sha256');
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let size = 0;
+    for (;;) {
+      const bytes = fs.readSync(handle, buffer, 0, buffer.length, null);
+      if (!bytes) break;
+      hash.update(buffer.subarray(0, bytes));
+      size += bytes;
+    }
+    return { sha256: hash.digest('hex'), size };
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+function isInsideRoot(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function resolveArtifactPath(project, rawPath) {
+  if (!project?.path) throw projectPathError(project);
+  const raw = requiredText(rawPath, 'Artifact path', ARTIFACT_PATH_LIMIT);
+  if (raw.includes('\0')) throw new Error('Artifact path contains an invalid character');
+  let rootReal;
+  try {
+    rootReal = fs.realpathSync(project.path);
+  } catch {
+    throw new Error(`Project path does not exist: ${project.path}`);
+  }
+  const root = path.resolve(rootReal);
+  const candidate = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(root, raw);
+  if (!isInsideRoot(root, candidate)) throw new Error(`Artifact path must stay inside the project root: ${raw}`);
+  let realCandidate;
+  try {
+    realCandidate = fs.realpathSync(candidate);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new Error(`Artifact file not found: ${raw}`);
+    throw new Error(`Cannot access artifact path: ${raw}`);
+  }
+  if (!isInsideRoot(root, realCandidate)) throw new Error(`Artifact path must stay inside the project root: ${raw}`);
+  let stat;
+  try {
+    stat = fs.statSync(realCandidate);
+  } catch {
+    throw new Error(`Artifact file not found: ${raw}`);
+  }
+  if (!stat.isFile()) throw new Error(`Artifact path is not a regular file: ${raw}`);
+  return { path: raw, realPath: realCandidate };
+}
+
+export function listTaskComments(db, { project, taskId } = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  const task = findTask(db, project, taskId);
+  return db.prepare('SELECT * FROM task_comments WHERE task_id = ? ORDER BY id').all(task.id).map(plainComment);
+}
+
+export function addTaskComment(db, {
+  project,
+  taskId,
+  body,
+  author = null,
+  source = 'local',
+  externalId = undefined,
+  external_id = undefined,
+  sourceRef = null,
+  source_ref = undefined,
+} = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  const cleanBody = normalizeCommentBody(body);
+  const cleanAuthor = optionalText(author, 'Comment author', COMMENT_AUTHOR_LIMIT);
+  const cleanSource = normalizeSource(source);
+  const cleanExternalId = normalizeExternalId(externalId ?? external_id);
+  const cleanSourceRef = optionalText(sourceRef ?? source_ref, 'Comment source_ref', SOURCE_REF_LIMIT);
+  return transaction(db, () => {
+    const task = findTask(db, project, taskId);
+    const timestamp = now();
+    if (cleanExternalId) {
+      const existing = db.prepare('SELECT * FROM task_comments WHERE task_id = ? AND source = ? AND external_id = ?')
+        .get(task.id, cleanSource, cleanExternalId);
+      if (existing) {
+        if (existing.body === cleanBody && (existing.author ?? null) === cleanAuthor && (existing.source_ref ?? null) === cleanSourceRef) {
+          return plainComment(existing);
+        }
+        const updatedAt = Math.max(timestamp, Number(existing.updated_at || 0) + 1);
+        db.prepare('UPDATE task_comments SET body = ?, author = ?, source_ref = ?, updated_at = ? WHERE id = ?')
+          .run(cleanBody, cleanAuthor, cleanSourceRef, updatedAt, existing.id);
+        return plainComment(db.prepare('SELECT * FROM task_comments WHERE id = ?').get(existing.id));
+      }
+    }
+    const info = db.prepare(`INSERT INTO task_comments(task_id, author, body, source, external_id, source_ref, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?)`).run(task.id, cleanAuthor, cleanBody, cleanSource, cleanExternalId, cleanSourceRef, timestamp, timestamp);
+    return plainComment(db.prepare('SELECT * FROM task_comments WHERE id = ?').get(Number(info.lastInsertRowid)));
+  });
+}
+
+export function upsertTaskComment(db, options = {}) {
+  const externalId = options.externalId ?? options.external_id;
+  if (externalId === undefined || externalId === null || String(externalId).trim() === '') {
+    throw new Error('External comment upsert requires externalId');
+  }
+  return addTaskComment(db, options);
+}
+
+export function updateTaskComment(db, { project, id, taskId = undefined, body, author = undefined } = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  const cleanBody = normalizeCommentBody(body);
+  const cleanAuthor = author === undefined ? undefined : optionalText(author, 'Comment author', COMMENT_AUTHOR_LIMIT);
+  return transaction(db, () => {
+    const existing = findCommentForProject(db, project, id, taskId);
+    const nextAuthor = cleanAuthor === undefined ? existing.author : cleanAuthor;
+    const updatedAt = Math.max(now(), Number(existing.updated_at || 0) + 1);
+    db.prepare('UPDATE task_comments SET body = ?, author = ?, updated_at = ? WHERE id = ?')
+      .run(cleanBody, nextAuthor, updatedAt, existing.id);
+    return plainComment(db.prepare('SELECT * FROM task_comments WHERE id = ?').get(existing.id));
+  });
+}
+
+export function deleteTaskComment(db, { project, id, taskId = undefined } = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  return transaction(db, () => {
+    const existing = findCommentForProject(db, project, id, taskId);
+    db.prepare('DELETE FROM task_comments WHERE id = ?').run(existing.id);
+    return { deleted: true, id: existing.id, task_id: existing.task_id };
+  });
+}
+
+export function listTaskArtifacts(db, { project, taskId } = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  const task = findTask(db, project, taskId);
+  return db.prepare('SELECT * FROM task_artifacts WHERE task_id = ? ORDER BY id').all(task.id).map(plainArtifact);
+}
+
+export function addTaskArtifact(db, {
+  project,
+  taskId,
+  name,
+  kind = null,
+  path: artifactPath = null,
+  url = null,
+  sha256 = undefined,
+  size = undefined,
+  metadata = undefined,
+  source = 'local',
+  externalId = undefined,
+  external_id = undefined,
+} = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  const cleanName = requiredText(name, 'Artifact name', ARTIFACT_NAME_LIMIT);
+  const cleanKind = optionalText(kind, 'Artifact kind', ARTIFACT_KIND_LIMIT);
+  const cleanSource = normalizeSource(source);
+  const cleanExternalId = normalizeExternalId(externalId ?? external_id);
+  const cleanMetadata = normalizeMetadata(metadata);
+  const metadataText = JSON.stringify(cleanMetadata);
+  const cleanUrl = normalizeArtifactUrl(url);
+  if (artifactPath !== undefined && artifactPath !== null && typeof artifactPath !== 'string') {
+    throw new Error('Artifact path must be a string');
+  }
+  const rawPath = typeof artifactPath === 'string' && artifactPath.trim() ? artifactPath.trim() : null;
+  let cleanPath = null;
+  let digest = {
+    sha256: normalizeOptionalSha256(sha256),
+    size: normalizeOptionalSize(size),
+  };
+  if (rawPath) {
+    const resolved = resolveArtifactPath(project, rawPath);
+    cleanPath = resolved.path;
+    digest = hashFile(resolved.realPath);
+  }
+  if (!cleanPath && !cleanUrl) throw new Error('Artifact requires path or url');
+  return transaction(db, () => {
+    const task = findTask(db, project, taskId);
+    const timestamp = now();
+    if (cleanExternalId) {
+      const existing = db.prepare('SELECT * FROM task_artifacts WHERE task_id = ? AND source = ? AND external_id = ?')
+        .get(task.id, cleanSource, cleanExternalId);
+      if (existing) {
+        const same = existing.name === cleanName
+          && (existing.kind ?? null) === cleanKind
+          && (existing.path ?? null) === cleanPath
+          && (existing.url ?? null) === cleanUrl
+          && (existing.sha256 ?? null) === digest.sha256
+          && (existing.size ?? null) === digest.size
+          && existing.metadata === metadataText;
+        if (same) return plainArtifact(existing);
+        const updatedAt = Math.max(timestamp, Number(existing.updated_at || 0) + 1);
+        db.prepare(`UPDATE task_artifacts SET name = ?, kind = ?, path = ?, url = ?, sha256 = ?, size = ?, metadata = ?, updated_at = ?
+          WHERE id = ?`).run(cleanName, cleanKind, cleanPath, cleanUrl, digest.sha256, digest.size, metadataText, updatedAt, existing.id);
+        return plainArtifact(db.prepare('SELECT * FROM task_artifacts WHERE id = ?').get(existing.id));
+      }
+    }
+    const info = db.prepare(`INSERT INTO task_artifacts(task_id, name, kind, path, url, sha256, size, source, external_id, metadata, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      task.id, cleanName, cleanKind, cleanPath, cleanUrl, digest.sha256, digest.size,
+      cleanSource, cleanExternalId, metadataText, timestamp, timestamp,
+    );
+    return plainArtifact(db.prepare('SELECT * FROM task_artifacts WHERE id = ?').get(Number(info.lastInsertRowid)));
+  });
+}
+
+export function upsertTaskArtifact(db, options = {}) {
+  const externalId = options.externalId ?? options.external_id;
+  if (externalId === undefined || externalId === null || String(externalId).trim() === '') {
+    throw new Error('External artifact upsert requires externalId');
+  }
+  return addTaskArtifact(db, options);
+}
+
+export function updateTaskArtifact(db, {
+  project,
+  id,
+  taskId = undefined,
+  name = undefined,
+  kind = undefined,
+  path: artifactPath = undefined,
+  url = undefined,
+  metadata = undefined,
+} = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  return transaction(db, () => {
+    const existing = findArtifactForProject(db, project, id, taskId);
+    const nextName = name === undefined ? existing.name : requiredText(name, 'Artifact name', ARTIFACT_NAME_LIMIT);
+    const nextKind = kind === undefined ? (existing.kind ?? null) : optionalText(kind, 'Artifact kind', ARTIFACT_KIND_LIMIT);
+    let nextPath = existing.path ?? null;
+    let nextUrl = existing.url ?? null;
+    let nextSha = existing.sha256 ?? null;
+    let nextSize = existing.size ?? null;
+    if (artifactPath !== undefined) {
+      if (artifactPath !== null && typeof artifactPath !== 'string') throw new Error('Artifact path must be a string');
+      const raw = typeof artifactPath === 'string' ? artifactPath.trim() : '';
+      if (!raw) {
+        nextPath = null;
+        nextSha = null;
+        nextSize = null;
+      } else {
+        const resolved = resolveArtifactPath(project, raw);
+        const digest = hashFile(resolved.realPath);
+        nextPath = resolved.path;
+        nextSha = digest.sha256;
+        nextSize = digest.size;
+      }
+    }
+    if (url !== undefined) {
+      const cleanUrl = normalizeArtifactUrl(url);
+      nextUrl = cleanUrl;
+    }
+    if (!nextPath && !nextUrl) throw new Error('Artifact requires path or url');
+    const nextMetadata = metadata === undefined ? existing.metadata : JSON.stringify(normalizeMetadata(metadata));
+    const updatedAt = Math.max(now(), Number(existing.updated_at || 0) + 1);
+    db.prepare(`UPDATE task_artifacts SET name = ?, kind = ?, path = ?, url = ?, sha256 = ?, size = ?, metadata = ?, updated_at = ?
+      WHERE id = ?`).run(nextName, nextKind, nextPath, nextUrl, nextSha, nextSize, nextMetadata, updatedAt, existing.id);
+    return plainArtifact(db.prepare('SELECT * FROM task_artifacts WHERE id = ?').get(existing.id));
+  });
+}
+
+export function deleteTaskArtifact(db, { project, id, taskId = undefined } = {}) {
+  if (!project?.id) throw new Error('Project is required');
+  return transaction(db, () => {
+    const existing = findArtifactForProject(db, project, id, taskId);
+    db.prepare('DELETE FROM task_artifacts WHERE id = ?').run(existing.id);
+    return { deleted: true, id: existing.id, task_id: existing.task_id };
+  });
 }

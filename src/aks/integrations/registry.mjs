@@ -1,18 +1,27 @@
 import { paths } from '../paths.mjs';
 import { redact } from '../util.mjs';
 import { HttpError, createHttpClient } from './http.mjs';
-import { GITHUB_DEFAULT_BASE_URL, resolveSecret } from './config.mjs';
+import { GITHUB_DEFAULT_BASE_URL, resolveSecret, validateBaseUrl } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createJiraAdapter } from './providers/jira.mjs';
 import { createGithubAdapter } from './providers/github.mjs';
+import { createConfluenceAdapter } from './providers/confluence.mjs';
 
 const FACTORIES = new Map([
   ['jira', createJiraAdapter],
   ['github', createGithubAdapter],
 ]);
 
+const DOC_FACTORIES = new Map([
+  ['confluence', createConfluenceAdapter],
+]);
+
 export function providerNames() {
   return [...FACTORIES.keys()];
+}
+
+export function docProviderNames() {
+  return [...DOC_FACTORIES.keys()];
 }
 
 export function knownProvider(name) {
@@ -92,6 +101,41 @@ export function createTrackerAdapter({
   return factory({ account, http, secret, now: clock });
 }
 
+export function createDocAdapter({
+  account,
+  secret,
+  fetchImpl,
+  timeoutMs,
+  retries,
+  budgetMs,
+  now,
+  sleep,
+  random,
+} = {}) {
+  const provider = String(account?.provider ?? '').toLowerCase();
+  const factory = DOC_FACTORIES.get(provider);
+  if (!factory) {
+    throw new Error(`Unknown doc provider: ${provider || '(none)'}. Known: ${docProviderNames().join(', ')}`);
+  }
+  const rawBaseUrl = String(account.base_url ?? '').trim();
+  if (!rawBaseUrl) throw new Error(`Tracker ${account.id}: base_url is missing`);
+  const baseUrl = validateBaseUrl(rawBaseUrl);
+  if (!secret) throw new Error(`Tracker ${account.id}: no secret configured (secret_ref)`);
+  const clock = typeof now === 'function'
+    ? now
+    : (now !== undefined && now !== null ? () => Number(now) : Date.now);
+  const httpOptions = { baseUrl, headers: authHeaders(account, secret) };
+  if (fetchImpl !== undefined) httpOptions.fetchImpl = fetchImpl;
+  if (timeoutMs !== undefined) httpOptions.timeoutMs = timeoutMs;
+  if (retries !== undefined) httpOptions.retries = retries;
+  if (budgetMs !== undefined) httpOptions.budgetMs = budgetMs;
+  if (now !== undefined && now !== null) httpOptions.now = clock;
+  if (sleep !== undefined) httpOptions.sleep = sleep;
+  if (random !== undefined) httpOptions.random = random;
+  const http = createHttpClient(httpOptions);
+  return factory({ account, http, secret, now: clock });
+}
+
 function scrubSecret(message, secret) {
   let text = String(message ?? '');
   const token = String(secret ?? '');
@@ -113,7 +157,9 @@ export async function verifyTrackerAccount(account, {
 } = {}) {
   if (!account) throw new Error('Tracker account is required');
   const token = secret ?? resolveSecret(account.secret_ref, { p, env });
-  const adapter = createTrackerAdapter({
+  const provider = String(account.provider ?? '').toLowerCase();
+  const createAdapter = DOC_FACTORIES.has(provider) ? createDocAdapter : createTrackerAdapter;
+  const adapter = createAdapter({
     account,
     secret: token,
     fetchImpl,

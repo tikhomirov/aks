@@ -42,3 +42,5 @@ Generated from AKS. Do not edit manually.
 | AKS-36 | T-13: конфликты синхронизации и защита ворот AKS | done |
 | AKS-37 | T-15: pull полей/статусов по ID, assignee-политики, комментарии Jira в память | done |
 | AKS-38 | T-19: GitHub Issues adapter — contract suite, PAT/GitHub App, labels/milestone, links | done |
+| AKS-39 | T-16: task_comments/task_artifacts — аддитивная модель и CRUD | done |
+| AKS-40 | T-17: Confluence Server/DC push — DocAdapter, doc_links, отчёты, CLI | done |

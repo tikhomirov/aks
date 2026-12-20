@@ -3,7 +3,7 @@ import { transaction } from '../db.mjs';
 import { now, redact, truncate } from '../util.mjs';
 import { DIRECTIONS, GITHUB_DEFAULT_BASE_URL, IMPORT_POLICIES, resolveGithubRepository, resolveSecret, validateAuthKind, validateBaseUrl, validateSecretRef } from './config.mjs';
 import { KNOWN_PROVIDERS } from './adapter.mjs';
-import { createTrackerAdapter } from './registry.mjs';
+import { createDocAdapter, createTrackerAdapter } from './registry.mjs';
 
 const TRACKER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 export const OUTBOX_STATUSES = Object.freeze(['pending', 'running', 'done', 'failed', 'dead']);
@@ -17,6 +17,10 @@ function accountConfig(row) {
   } catch {
     return {};
   }
+}
+
+function isDocsBindingConfig(config) {
+  return String(config?.kind ?? '') === 'confluence_space';
 }
 
 export function publicTrackerAccount(row) {
@@ -44,6 +48,7 @@ export function publicBinding(row) {
   if (!row) return null;
   const config = accountConfig(row);
   const importPolicy = String(config.import ?? config.sync?.import ?? 'off').trim().toLowerCase() || 'off';
+  const docsBinding = isDocsBindingConfig(config) || String(row.provider ?? '').toLowerCase() === 'confluence';
   return {
     id: row.id,
     tracker_id: row.tracker_id,
@@ -60,6 +65,13 @@ export function publicBinding(row) {
     last_sync_at: row.last_sync_at ?? null,
     last_error: row.last_error == null ? null : redact(row.last_error),
     revision: row.revision,
+    ...(docsBinding
+      ? {
+        kind: config.kind ?? 'confluence_space',
+        space: config.space ?? row.external_project_key ?? row.external_project_id ?? null,
+        root_page: config.root_page ?? null,
+      }
+      : {}),
   };
 }
 
@@ -497,6 +509,38 @@ export async function trackerDoctor(db, {
     }
     if (account.status !== 'active') {
       add(`${prefix}:account`, 'error', `Tracker account ${account.id} is ${account.status}`);
+      continue;
+    }
+
+    const bindingConfig = accountConfig(binding);
+    const docsBinding = isDocsBindingConfig(bindingConfig)
+      || String(account.provider ?? '').toLowerCase() === 'confluence';
+    if (docsBinding) {
+      let secret = null;
+      try {
+        secret = resolveSecret(account.secret_ref, { p, env });
+        const adapter = createDocAdapter({
+          account,
+          secret,
+          fetchImpl,
+          timeoutMs,
+          retries,
+          budgetMs,
+          now: clockNow,
+          sleep,
+          random,
+        });
+        const verified = await adapter.verify();
+        const user = verified?.user?.displayName ?? verified?.user?.name ?? verified?.user?.username ?? '—';
+        add(`${prefix}:connection`, 'ok', doctorScrub(`authenticated as ${user}`, secret));
+        add(
+          `${prefix}:documents`,
+          'ok',
+          doctorScrub(`docs binding for Confluence space ${bindingConfig.space ?? externalKey}`, secret),
+        );
+      } catch (error) {
+        add(`${prefix}:connection`, 'error', doctorScrub(error?.message ?? String(error), secret));
+      }
       continue;
     }
 

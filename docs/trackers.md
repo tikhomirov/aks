@@ -1,6 +1,6 @@
 # Трекеры: Jira, Confluence и другие
 
-Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13, T-15, T-19 / AKS-28…AKS-38): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), **GitHub Issues REST API `2022-11-28`** (PAT/Bearer и GitHub App), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых issues в AKS-backlog (`planned`) с курсором и политикой импорта**, **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`), а также **маппинг статусов/полей по ID (`status.pullById`), assignee-политики `none|map|owner`, отложенный `priority` и односторонний импорт комментариев в память AKS (`sync.comments: pull`)**. Вложения, полный pull labels/priority в модель задач, GitHub Wiki, Confluence и BB UI — следующие фазы (T-16+, T-21).
+Интеграция с внешними трекерами живёт в ядре AKS (`src/aks/integrations/`). BB-плагин только вызывает ядро и не хранит секреты. Текущий объём (T-06…T-13, T-15, T-17, T-19 / AKS-28…AKS-40): локальные аккаунты и привязки, проверка подключения, **Jira Server/Data Center REST API v2** (PAT/Bearer и Basic), **GitHub Issues REST API `2022-11-28`** (PAT/Bearer и GitHub App), **Confluence Server/Data Center REST API v1 push отчётов** (`DocAdapter`, `doc_links`, конвертер Markdown → storage XHTML, ядро `docs bind/push/status`), проверка проекта/статусов/переходов (`tracker doctor`), `task → outbox → issue`, идемпотентный create по метке, доставка и retry/dead-letter, offline, наблюдаемость (`status`/`log`/`retry`), отображение внешних ссылок в задаче, **pull/import новых issues в AKS-backlog (`planned`) с курсором и политикой импорта**, **трёхсторонняя синхронизация уже связанных задач (description/status), конфликты `tracker_conflicts`, echo suppression и защита ворот AKS** (`tracker conflicts` / `tracker resolve`, `allow_remote_close`), а также **маппинг статусов/полей по ID (`status.pullById`), assignee-политики `none|map|owner`, отложенный `priority` и односторонний импорт комментариев в память AKS (`sync.comments: pull`)**. Вложения, полный pull labels/priority в модель задач, GitHub Wiki, Confluence pull (T-18), Docs-адаптеры (T-21) и BB UI — следующие фазы.
 
 > Важно: **BB-binding** (`integration_projects`, `aks project status`) и **tracker-binding** (`tracker_*`, `task_tracker_links`, `aks tracker status`) — разные сущности. Они не смешиваются и не заменяют друг друга; подробнее — в [docs/integration-api.md](integration-api.md).
 
@@ -8,8 +8,9 @@
 
 - Node.js 22.13+ (встроенный `node:sqlite`).
 - Jira Server/Data Center с REST API v2. Jira Cloud (REST v3/ADF) в MVP не поддерживается.
+- Confluence Server/Data Center с REST API v1 (`/rest/api/content`, `/rest/api/user/current`, `/rest/api/content/{id}/label`). Confluence Cloud не поддерживается.
 - GitHub Issues REST API (public `https://api.github.com` по умолчанию или GitHub Enterprise API URL) с заголовками `Accept: application/vnd.github+json` и `X-GitHub-Api-Version: 2022-11-28`.
-- Сетевой доступ с хоста AKS до Jira/GitHub по HTTPS. `http://` разрешён только для `localhost`, `127.0.0.1` и `::1` (локальные тесты/стенды); URL с логином/паролем, query или fragment отклоняется.
+- Сетевой доступ с хоста AKS до Jira/Confluence/GitHub по HTTPS. `http://` разрешён только для `localhost`, `127.0.0.1` и `::1` (локальные тесты/стенды); URL с логином/паролем, query или fragment отклоняется.
 - Для корпоративного прокси/CA: Node `fetch` не читает `HTTP_PROXY` автоматически; используйте прямой доступ и `NODE_EXTRA_CA_CERTS` для корпоративного CA (прокси-адаптер — отдельная задача).
 
 ## Быстрый старт
@@ -54,7 +55,7 @@ aks tracker remove <id> --yes
 aks tracker doctor [--project CODE] [--json]
 ```
 
-- `--provider` — `jira`, `github` (адаптер готов) и `confluence` (в списке провайдеров есть, адаптер — позже).
+- `--provider` — `jira`, `github` (tracker-адаптеры) и `confluence` (docs-адаптер для push отчётов, см. раздел Confluence Server/DC ниже).
 - `--auth` — `pat` (Bearer), `bearer`, `basic` (нужен `--email`, токен кодируется в `email:token`). `oauth` валиден в конфиге, но сетевой адаптер его пока не поддерживает. Для GitHub: `pat`/`bearer` или `github-app`; `basic`/`oauth` отклоняются.
 - `--secret-env` — **имя** переменной/ключа, а не токен. Передача `--token`/`--api-token` в CLI запрещена.
 - Токен/приватный ключ никогда не хранится в БД: в `tracker_accounts.secret_ref` лежит только имя ссылки (`JIRA_PAT`, `GH_PAT`, `GH_APP_KEY`).
@@ -254,6 +255,74 @@ aks tracker doctor --project AKS
 - `--preserve-number` для импорта рассчитан на формат внешнего ключа `KEY-N`; ключ `owner/repo#N` даёт `invalid_external_key` (используйте обычную нумерацию AKS).
 - Pull-комментарии читают одну страницу `listComments` на issue (до 100); полного обхода больших тредов нет.
 
+## Confluence Server/DC (T-17)
+
+Confluence Server/Data Center (не Cloud) — docs-провайдер ядра AKS. В T-17 реализован только **push отчётов**; pull страниц/знаний и разрешение конфликтов (T-18), Confluence Cloud, вложения и HTML-макросы (`ac:*`) не реализованы. Все HTTP-вызовы идут через общий слой `http.mjs` (`timeout`, retry/`Retry-After`, budget, redaction); `base_url` — только `https`, либо loopback `http://localhost`, `http://127.0.0.1`, `http://[::1]` для тестов.
+
+### Аутентификация и аккаунт
+
+```bash
+export CONFLUENCE_PAT='...'
+aks tracker add --provider confluence --name conf-main \
+  --url https://confluence.example.com --auth pat --secret-env CONFLUENCE_PAT
+
+# Basic: email хранится в config аккаунта, пароль/API-токен — только в secret_ref
+aks tracker add --provider confluence --name conf-basic \
+  --url https://confluence.example.com --auth basic --email agent@example.com \
+  --secret-env CONFLUENCE_PASSWORD
+```
+
+- `--auth pat` и `bearer` → `Authorization: Bearer <secret>`; `basic` → `Authorization: Basic base64(email:secret)` через существующий `authHeaders` (`config.email`). `oauth`, `github-app` для confluence отклоняются.
+- `createDocAdapter` (`src/aks/integrations/registry.mjs`, `docProviderNames()`) создаёт `ConfluenceAdapter` (наследник `DocAdapter`) для `provider: confluence`; `createTrackerAdapter` остался для `jira`/`github`. Capabilities адаптера: `['documents']`.
+- Токен, Basic-credential и секреты редактируются в ошибках/JSON/событиях; в `tracker_accounts.secret_ref` хранится только имя переменной/ключа.
+
+### REST API v1 endpoints (`providers/confluence.mjs`)
+
+| Метод `DocAdapter` | HTTP-вызов | Результат |
+|---|---|---|
+| `verify()` | `GET /rest/api/user/current` | `{deployment:'server', apiVersion:'1', user:{name, username, displayName, email, emailAddress, key}}` |
+| `findPage({space,title,parentId?})` | `GET /rest/api/content?type=page&spaceKey=...&title=...&expand=version,space,body.storage,metadata.labels,ancestors` | `null` или нормализованная страница; `parentId` фильтрует по последнему `ancestor` |
+| `createPage({space,parentId?,title,body,labels,bodyFormat?})` | `POST /rest/api/content` + `POST /rest/api/content/{id}/label` | `type: page`, `space.key`, `ancestors` при `parentId`, `body.storage {value, representation:'storage'}`; labels батчем `[{prefix:'global', name}]` без дублей; возвращает `{externalId, id, version, url, title, labels, ...}` |
+| `updatePage({pageId,title,body,expectedVersion?,version?,labels,existingLabels?})` | `GET` текущей версии (если expected не передан) + `PUT /rest/api/content/{id}` + POST только недостающих labels | `PUT` с `id`, `type:'page'`, `title`, `version.number = expected + 1`, `body.storage`; возвращает `{externalId, version, url, labels, ...}` |
+| `getPage({pageId})` | `GET /rest/api/content/{id}?expand=version,space,body.storage,metadata.labels,ancestors` | нормализованная страница `{id, externalId, title, spaceKey, space, version, body, storage, labels, url, parentId, status}` |
+
+- Нормализация страницы: `body`/`storage` — строка storage XHTML; `labels` — имена из `metadata.labels.results`; `url` — из `_links.webui` (относительный путь дополняется `base_url`) либо fallback `/pages/viewpage.action?pageId=<id>`; `parentId` — последний элемент `ancestors`.
+- `body` в `createPage`/`updatePage` по умолчанию считается **Markdown** и конвертируется в storage XHTML. Явный `bodyFormat: 'storage'` (алиас `format: 'storage'`) отправляет уже готовый storage XHTML без конвертации — так делает `docs.mjs`, чтобы `content_hash` совпадал с отправленным телом.
+- Ошибки `400/401/403/404/409/422/429` нормализуются в `ConfluenceError` с подсказками (`authentication failed`, `access denied`, `not found`, `version conflict`, `validation failed`, `rate limit`); `401/403/404/409/422` не повторяются, `429/5xx/сеть` — через общий retry/backoff/budget/`Retry-After` из `http.mjs`.
+- Реальная сеть в тестах не используется: fake fetch и loopback-сервер `127.0.0.1` в `tests/aks/tracker-confluence.test.mjs`.
+
+### Конвертер Markdown → storage XHTML (`confluence-format.mjs`)
+
+- Детерминированный конвертер без зависимостей: заголовки `h1`–`h6`, параграфы, `**strong**`, `*em*`/`_em_`, inline `<code>`, fenced code blocks → `<pre><code>`, ссылки `<a href>` (безопасные `http/https/mailto` и относительные; `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` отклоняются — остаётся текст), списки `ul`/`ol` (включая вложенность), `blockquote`, таблицы `<table><thead>…<tbody>`, `<hr/>`.
+- Сырой HTML и спецсимволы экранируются (`<script>` не проходит); одинаковый вход даёт одинаковый XHTML. Выход используется как `body.storage.value`; `content_hash`/`remote_hash` — SHA-256 от storage XHTML.
+- Ограничения конвертера: это не полный CommonMark (setext-заголовки, сноски, HTML-таблицы с colspan/rowspan, произвольные атрибуты и макросы Confluence не поддерживаются); таблицы — минимальный GFM-подобный синтаксис.
+
+### Docs-ядро: bind / push / status (`docs.mjs`)
+
+CLI-команды реализованы в `src/aks/cli.mjs` (группа `aks docs`, HELP содержит `bind/push/status`, `--root-page`, `--dry-run`, `--kind report|knowledge|handoff`) и вызывают ядро `bindDocProject`/`docsPush`/`docsStatus` из `src/aks/integrations/docs.mjs`:
+
+```bash
+aks docs bind --tracker conf-main --space DOCS --project AKS [--root-page 123456789] [--json]
+aks docs push [--project AKS] [--tracker conf-main] [--kind report|knowledge|handoff] [--task AKS-22] [--dry-run] [--json]
+aks docs status [--project AKS] [--json]
+```
+
+- CLI-валидации и ошибки (неизвестный аккаунт/проект/команда, нет docs-binding, неверный `--binding`, неподдерживаемый `kind`) печатают понятную ошибку в stderr и завершаются с `exit != 0`; при `docs push` конфликт версий возвращает `exit 1` и JSON/текст с `pageId/localVersion/remoteVersion/url`; `docs status` остаётся информационной командой (`exit 0`) и показывает bindings/doc_links/conflicts/errors. `--dry-run` не резолвит секрет, не делает HTTP и не пишет в БД. Без `--project` команды push/status используют текущий зарегистрированный проект (если он есть), а bind требует `--project` или запуск в проекте. `--json` поддерживается всеми тремя командами.
+- `bindDocProject(db, {trackerId, project, space, rootPage?})`: проверяет аккаунт `provider: confluence` (и `status: active`), синтаксис space key и numeric `rootPage`; создаёт/обновляет docs-binding в `tracker_projects` с `direction: 'off'` и `config: {kind: 'confluence_space', space, root_page}` **без изменения схемы БД**. Повторный bind обновляет ту же строку и увеличивает `revision`; другой проект/трекер-привязка на тот же space отклоняются. `direction: 'off'` исключает binding из outbox/sync/pull.
+- Совместимость `tracker status`/`tracker doctor`: docs-binding виден в `tracker status` с полями `kind: 'confluence_space'`, `space`, `root_page`, `direction: 'off'`; `tracker doctor` для такого binding проверяет `verify()` через DocAdapter и добавляет проверки `connection`/`documents`, не вызывая issue-методы и не роняя команды.
+- `docsPush(db, {project?, bindingId?, tracker?, kind='report', taskId, dryRun?, ...})`:
+  - T-17 поддерживает только `kind: 'report'`; `knowledge` и `handoff` явно отклоняются (`only kind "report" is supported; T-18 covers knowledge/pull`).
+  - Источник — `<project.path>/Reports/<taskId>.md`; задача должна существовать в БД и принадлежать проекту binding, файл отчёта — существовать. В `doc_links`: `kind: 'report'`, `target_id = taskId`, `source_path = 'Reports/<TASK>.md'`.
+  - Стабильный title: первый `H1` отчёта (inline-разметка снимается) либо `Report <taskId>`. Labels: `aks`, `aks-report`, `<taskId>`, `aks-<taskId>` (+ `binding.config.labels`), нормализуются и дедуплицируются.
+  - Поиск существующей страницы: сначала `doc_links` по `(tracker_project_id, kind, target_id/source_path)`; если ссылки нет — `findPage(space, title, root_page)`. Совпавшая по содержимому страница адоптируется (doc_link без POST), страница с тем же title и другим содержимым даёт конфликт без перезаписи.
+  - Первый push создаёт страницу один раз (`POST /rest/api/content`, затем labels) и пишет `doc_links` (`external_id`, `external_version`, `external_url`, `content_hash`, `remote_hash`, `direction: 'push'`, `last_synced_at`) + `tracker_projects.last_sync_at`. Повторный push того же контента делает GET страницы, проверяет конфликт и возвращает `action: 'unchanged'` без POST/PUT и без изменения `doc_links`.
+  - Изменённый контент: `PUT` с `version.number = remote.version + 1`, обновление labels без дублей, обновление `doc_links` (`external_version`, `content_hash`, `remote_hash`, `external_url`, `last_synced_at`) и `last_sync_at` binding.
+  - **Конфликт версий:** перед update/unchanged читается удалённая страница (`getPage`). Если `remote.version != doc_links.external_version` и `hash(remote storage) != doc_links.content_hash` (страница изменена в Confluence), ничего не перезаписывается: результат `{ok: false, action: 'conflict', conflict: {pageId, localVersion, remoteVersion, url, ...}, ...}` (те же поля также на верхнем уровне), в `tracker_events` пишется `action: 'docs_conflict'` с pageId/localVersion/remoteVersion/url (redaction), выставляется `tracker_projects.last_error`, `doc_links` не меняется. Разрешение конфликтов — вне T-17 (T-18/ручное).
+  - `dryRun: true` (CLI `--dry-run`): не читает секрет, не делает HTTP и не пишет в БД; возвращает `{ok: true, dry_run: true, action: 'create'|'update'|'noop', plan: {binding_id, tracker_id, space, root_page, kind, task_id, source_path, title, labels, content_hash, page_id?, expected_version?, url?}, binding, doc_link, conflicts}`. Удалённое изменение без HTTP не определяется: dry-run показывает план по локальному `doc_links` и уже записанные события `docs_conflict`.
+- `docsStatus(db, {project?, bindingId?, tracker?})`: возвращает `bindings` (с `direction/space/root_page/last_sync_at/last_error`), `doc_links` (`links` — алиас), `conflicts` (события `docs_conflict` с `pageId`, `localVersion`, `remoteVersion`, `url`), `errors` (bindings с `last_error`) и `counts`; сеть не используется.
+- Первый кейс — отчёт AKS-22: loopback fake Confluence (`127.0.0.1`) в `tracker-confluence.test.mjs` пушит реальный `Reports/AKS-22.md` (заголовки, таблицы, code blocks → storage XHTML, labels), повторный push не создаёт дубль/update, изменённый контент даёт version 2, внешнее изменение страницы даёт видимый конфликт в результате и `docsStatus`. Отдельный CLI e2e-тест поднимает temp `AKS_HOME`/`HOME`, `aks init` + `aks project init`, fake Confluence на `127.0.0.1` и проходит `aks tracker add` → `aks docs bind` → `aks docs push --dry-run` → `create` → повторный push → `update` (version 2) → удалённое изменение → конфликт (`exit 1`) → `aks docs status`.
+- Ограничения T-17: Confluence Cloud не поддерживается; pull страниц/знаний и разрешение конфликтов (T-18) не реализованы; `knowledge`/`handoff` push и вложения не реализованы; при удалении страницы в Confluence `docsPush` вернёт 404 (orphaned-обработка — позже); HTML-макросы `ac:*` не генерируются; реальные вызовы Confluence в тестах не выполнялись.
+
 ## Outbox и синхронизация
 
 Изменения задач ставят операции в `tracker_outbox` **в той же транзакции**, что и событие задачи (`recordEvent`):
@@ -429,8 +498,8 @@ aks timers remove
 
 ## Ограничения MVP
 
-- Jira Server/DC REST API v2 и GitHub Issues REST API 2022-11-28 (PAT/Bearer и GitHub App) реализованы; Jira Cloud v3/ADF, вложения, GitHub Wiki, Confluence, Linear и др. — не реализованы.
-- Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач синхронизируются `description`/`status` (T-13), маппинг статусов по ID (`status.pullById`, T-15), assignee-политики только на push, priority отложен, комментарии Jira читаются в память AKS по `sync.comments: pull` (T-15). Полного зеркалирования комментариев, вложений и `task_comments` (T-16), `tracker link/map/unbind/numbering`, Confluence и BB UI — следующие фазы.
+- Jira Server/DC REST API v2, GitHub Issues REST API 2022-11-28 (PAT/Bearer и GitHub App) и Confluence Server/DC REST API v1 (push отчётов, T-17) реализованы; Jira Cloud v3/ADF, Confluence Cloud, Confluence pull (T-18), вложения, GitHub Wiki, Docs-адаптеры T-21, Linear и др. — не реализованы.
+- Pull/import создаёт новые AKS-задачи в `planned` (backlog) с дедупликацией по `external_id` и курсором; для уже связанных задач синхронизируются `description`/`status` (T-13), маппинг статусов по ID (`status.pullById`, T-15), assignee-политики только на push, priority отложен, комментарии Jira читаются в память AKS по `sync.comments: pull` (T-15). Полного зеркалирования комментариев, вложений и `task_comments` (T-16), `tracker link/map/unbind/numbering`, Confluence pull (T-18), Docs-адаптеров (T-21) и BB UI — следующие фазы.
 - За один pull-вызов обрабатывается одна страница `searchIssues` (до `--limit`, по умолчанию 50); при большом объёме нужен повторный poll. Пагинация `startAt` внутри одного вызова не выполняется. Комментарии запрашиваются одной страницей на issue (default `maxResults` Jira); полного обхода больших тредов в pull нет.
 - JQL-дата курсора форматируется как `YYYY-MM-DD HH:mm` по wall-clock строки `updated` из Jira (перекрытие 2 минуты компенсирует небольшое расхождение/задержку); при нестандартном формате/таймзоне Jira проверьте `--dry-run`/лог запросов.
 - Внешний summary обрезается до 100 символов (лимит описания AKS); labels/status/description сохраняются в `sync_snapshot` (base local/remote), а `priority`/`assignee`/`resolution` только нормализуются в объекте issue адаптера и в `sync_snapshot` импорта/linked не записываются; поля AKS автоматически не перезаписываются (assignee/priority не трогают задачу).

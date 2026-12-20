@@ -37,9 +37,15 @@ import {
   syncProjectSkills,
 } from './project-skills.mjs';
 import {
+  addTaskArtifact,
+  addTaskComment,
   completeTask,
   createReport,
+  deleteTaskArtifact,
+  deleteTaskComment,
   getTask,
+  listTaskArtifacts,
+  listTaskComments,
   listTasks,
   normalizeTags,
   qualitySettings,
@@ -57,6 +63,8 @@ import {
   taskDor,
   taskTags,
   unblockTask,
+  updateTaskArtifact,
+  updateTaskComment,
   verifyTask,
 } from './tasks.mjs';
 import { hashText, parseId, slugify } from './util.mjs';
@@ -701,6 +709,81 @@ export function createKnowledgeStore({ home } = {}) {
         tags: taskTags(task),
         dor: taskDor(task),
       }));
+    },
+    taskComments(context, input = {}) {
+      allowKeys(input, ['taskId']);
+      const own = project(context);
+      return listTaskComments(db, { project: own, taskId: required(input.taskId, 'Task ID') });
+    },
+    taskCommentAdd(context, input = {}) {
+      allowKeys(input, ['taskId', 'body', 'author', 'source', 'externalId', 'external_id', 'sourceRef', 'source_ref']);
+      const own = project(context);
+      return addTaskComment(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        body: input.body,
+        author: input.author,
+        source: input.source,
+        externalId: input.externalId ?? input.external_id,
+        sourceRef: input.sourceRef ?? input.source_ref,
+      });
+    },
+    taskCommentUpdate(context, input = {}) {
+      allowKeys(input, ['id', 'taskId', 'body', 'author']);
+      const own = project(context);
+      return updateTaskComment(db, {
+        project: own,
+        id: input.id,
+        taskId: input.taskId,
+        body: input.body,
+        author: input.author,
+      });
+    },
+    taskCommentDelete(context, input = {}) {
+      allowKeys(input, ['id', 'taskId']);
+      const own = project(context);
+      return deleteTaskComment(db, { project: own, id: input.id, taskId: input.taskId });
+    },
+    taskArtifacts(context, input = {}) {
+      allowKeys(input, ['taskId']);
+      const own = project(context);
+      return listTaskArtifacts(db, { project: own, taskId: required(input.taskId, 'Task ID') });
+    },
+    taskArtifactAdd(context, input = {}) {
+      allowKeys(input, ['taskId', 'name', 'kind', 'path', 'url', 'metadata', 'source', 'externalId', 'external_id', 'sha256', 'size']);
+      const own = project(context);
+      return addTaskArtifact(db, {
+        project: own,
+        taskId: required(input.taskId, 'Task ID'),
+        name: input.name,
+        kind: input.kind,
+        path: input.path,
+        url: input.url,
+        metadata: input.metadata,
+        source: input.source,
+        externalId: input.externalId ?? input.external_id,
+        sha256: input.sha256,
+        size: input.size,
+      });
+    },
+    taskArtifactUpdate(context, input = {}) {
+      allowKeys(input, ['id', 'taskId', 'name', 'kind', 'path', 'url', 'metadata']);
+      const own = project(context);
+      return updateTaskArtifact(db, {
+        project: own,
+        id: input.id,
+        taskId: input.taskId,
+        name: input.name,
+        kind: input.kind,
+        path: input.path,
+        url: input.url,
+        metadata: input.metadata,
+      });
+    },
+    taskArtifactDelete(context, input = {}) {
+      allowKeys(input, ['id', 'taskId']);
+      const own = project(context);
+      return deleteTaskArtifact(db, { project: own, id: input.id, taskId: input.taskId });
     },
     retro(context, input = {}) {
       allowKeys(input, []);

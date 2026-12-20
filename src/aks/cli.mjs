@@ -46,10 +46,16 @@ import {
 } from './project-skills.mjs';
 import { reflect, suggestRules } from './reflect.mjs';
 import {
+  addTaskArtifact,
+  addTaskComment,
   completeTask,
   createReport,
+  deleteTaskArtifact,
+  deleteTaskComment,
   formatTask,
   getTask,
+  listTaskArtifacts,
+  listTaskComments,
   listTasks,
   projectNumbering,
   recordCheck,
@@ -71,6 +77,8 @@ import {
   taskProject,
   tddStatus,
   unblockTask,
+  updateTaskArtifact,
+  updateTaskComment,
   verifyTask,
 } from './tasks.mjs';
 import {
@@ -101,6 +109,7 @@ import {
 import { verifyTrackerAccount } from './integrations/registry.mjs';
 import { importFromTracker, syncProject } from './integrations/sync.mjs';
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
+import { bindDocProject, docsPush, docsStatus } from './integrations/docs.mjs';
 
 const VERSION = '1.2.0';
 
@@ -157,10 +166,17 @@ Main:
   aks tracker import [--project CODE] [--binding N] [--jql "JQL"] [--limit N] [--dry-run] [--preserve-number] [--json]
   aks tracker conflicts [--project CODE] [--all] [--json]
   aks tracker resolve <id> --local|--remote|--merge [--note "..."] [--json]
+  aks docs bind --tracker <id> --space <KEY> --project <CODE> [--root-page <ID>] [--json]
+  aks docs push [--project <CODE>] [--tracker <id>] [--kind report|knowledge|handoff] [--task <ID>] [--dry-run] [--json]
+  aks docs status [--project <CODE>] [--json]
   aks task start "description" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>
   aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync
   aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>
   aks task run --task <ID> --name <name> --kind test|check [--type unit|integration|e2e|contract] --command "CMD" --expect pass|fail [--reason TEXT] [--actor ID] [--timeout MS] [--operation-id ID] [--expected-revision N]
+  aks task comment add <ID> --body "..." [--author A] [--source S] [--external-id ID] [--source-ref REF] [--json]
+  aks task comment list <ID> [--json] | update <comment-id> --body "..." [--author A] [--json] | delete <comment-id> --yes [--json]
+  aks task artifact add <ID> --name NAME (--path FILE|--url URL) [--kind K] [--source S] [--external-id ID] [--metadata JSON] [--json]
+  aks task artifact list <ID> [--json] | update <artifact-id> [--name N] [--kind K] [--path P] [--url U] [--metadata JSON] [--json] | delete <artifact-id> --yes [--json]
   aks test record --task <ID> --status failing|passing --name <name> [--type unit|integration|e2e|contract] | repair --task <ID> [--error text]
   aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>
   aks check record --task <ID> --name <name> --status passed|failed [--command CMD] [--output TEXT] | status --task <ID>
@@ -1611,6 +1627,119 @@ export async function run(argv = process.argv.slice(2)) {
         const result = syncTasksFile(memoryDb, project, { dryRun: flags['dry-run'] === true });
         return result.action === 'kept' ? null : result;
       };
+      if (action === 'comment' || action === 'artifact') {
+        const sub = positional[2];
+        const label = action === 'comment' ? 'Comment' : 'Artifact';
+        if (!['add', 'list', 'update', 'delete'].includes(sub)) {
+          throw new Error(`Unknown task ${action} command: ${sub ?? '(missing)'}`);
+        }
+        const readFlag = (name) => {
+          const value = flags[name];
+          if (value === true) throw new Error(`Need --${name} <value>`);
+          return value;
+        };
+        const requireYes = () => {
+          if (flags.yes !== true) throw new Error(`Refusing to delete ${action} without --yes`);
+        };
+        const parseMetadataFlag = () => {
+          const raw = readFlag('metadata');
+          if (raw === undefined) return undefined;
+          try {
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
+            return parsed;
+          } catch {
+            throw new Error('Artifact metadata must be valid JSON object');
+          }
+        };
+        if (sub === 'add' || sub === 'list') {
+          const taskId = positional[3] ?? flags.task;
+          if (action === 'comment') {
+            if (sub === 'list') {
+              const rows = listTaskComments(memoryDb, { project, taskId });
+              const text = rows.length
+                ? rows.map((row) => `${row.id}  ${row.author ?? '—'}  ${row.source}${row.external_id ? `#${row.external_id}` : ''}  ${truncate(row.body.replace(/\s+/g, ' '), 160)}`).join('\n')
+                : 'No comments.';
+              output(rows, { json, text });
+              return 0;
+            }
+            const comment = addTaskComment(memoryDb, {
+              project,
+              taskId,
+              body: readFlag('body'),
+              author: readFlag('author'),
+              source: readFlag('source'),
+              externalId: readFlag('external-id'),
+              sourceRef: readFlag('source-ref'),
+            });
+            output(comment, { json, text: `Comment ${comment.id} added to ${comment.task_id}` });
+            return 0;
+          }
+          if (sub === 'list') {
+            const rows = listTaskArtifacts(memoryDb, { project, taskId });
+            const text = rows.length
+              ? rows.map((row) => {
+                const where = row.path ?? row.url ?? '—';
+                const digest = row.sha256 ? ` sha256=${row.sha256.slice(0, 12)} size=${row.size}` : '';
+                return `${row.id}  ${row.name}${row.kind ? ` [${row.kind}]` : ''}  ${where}${digest}`;
+              }).join('\n')
+              : 'No artifacts.';
+            output(rows, { json, text });
+            return 0;
+          }
+          const artifact = addTaskArtifact(memoryDb, {
+            project,
+            taskId,
+            name: readFlag('name'),
+            kind: readFlag('kind'),
+            path: readFlag('path'),
+            url: readFlag('url'),
+            metadata: parseMetadataFlag(),
+            source: readFlag('source'),
+            externalId: readFlag('external-id'),
+            sha256: readFlag('sha256'),
+            size: readFlag('size'),
+          });
+          const where = artifact.path ?? artifact.url ?? '';
+          output(artifact, { json, text: `Artifact ${artifact.id} added to ${artifact.task_id}: ${artifact.name}${where ? ` (${where})` : ''}` });
+          return 0;
+        }
+        if (sub === 'update') {
+          const id = positional[3] ?? flags.id;
+          const taskId = flags.task;
+          if (action === 'comment') {
+            const comment = updateTaskComment(memoryDb, {
+              project,
+              id,
+              taskId,
+              body: readFlag('body'),
+              author: readFlag('author'),
+            });
+            output(comment, { json, text: `Comment ${comment.id} updated` });
+            return 0;
+          }
+          const artifact = updateTaskArtifact(memoryDb, {
+            project,
+            id,
+            taskId,
+            name: readFlag('name'),
+            kind: readFlag('kind'),
+            path: readFlag('path'),
+            url: readFlag('url'),
+            metadata: parseMetadataFlag(),
+          });
+          output(artifact, { json, text: `Artifact ${artifact.id} updated` });
+          return 0;
+        }
+        requireYes();
+        const id = positional[3] ?? flags.id;
+        const taskId = flags.task;
+        const removed = action === 'comment'
+          ? deleteTaskComment(memoryDb, { project, id, taskId })
+          : deleteTaskArtifact(memoryDb, { project, id, taskId });
+        output(removed, { json, text: `${label} ${removed.id} deleted from ${removed.task_id}` });
+        return 0;
+      }
       if (action === 'start') {
         let taskId = flags.task ?? null;
         let description = flags.description ?? null;
@@ -2210,6 +2339,135 @@ export async function run(argv = process.argv.slice(2)) {
         return 0;
       }
       throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, import, conflicts, resolve, status, log, retry`);
+    } finally {
+      memoryDb.close();
+    }
+  }
+
+  if (command === 'docs') {
+    const action = positional[1] ?? 'status';
+    const memoryDb = openMemory({ p });
+    try {
+      if (action === 'bind') {
+        if (flags.tracker === undefined || flags.tracker === true) throw new Error('Need --tracker <id> for docs bind');
+        if (flags.space === undefined || flags.space === true) throw new Error('Need --space <SPACE> for docs bind');
+        if (flags['root-page'] === true) throw new Error('Need --root-page <page-id> for docs bind');
+        if (flags.project === true) throw new Error('Need --project <CODE> for docs bind');
+        let project = null;
+        if (flags.project !== undefined) {
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        } else {
+          project = currentProject(memoryDb, { cwd, create: false });
+          if (!project) throw new Error('Project not found. Use --project <CODE> or run in a registered project directory.');
+        }
+        const binding = bindDocProject(memoryDb, {
+          trackerId: flags.tracker,
+          project,
+          space: flags.space,
+          rootPage: flags['root-page'],
+        });
+        output(binding, {
+          json,
+          text: `Bound Confluence docs ${binding.tracker_id}/${binding.space} to ${binding.project} (direction ${binding.direction}, root_page ${binding.root_page ?? '—'})`,
+        });
+        return 0;
+      }
+      if (action === 'push') {
+        for (const [name, message] of [
+          ['tracker', 'Need --tracker <id> for docs push'],
+          ['binding', 'Need --binding <N> for docs push'],
+          ['project', 'Need --project <CODE> for docs push'],
+          ['task', 'Need --task <ID> for docs push'],
+          ['kind', 'Need --kind <kind> for docs push'],
+        ]) {
+          if (flags[name] === true) throw new Error(message);
+        }
+        let project = null;
+        if (flags.project !== undefined) {
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        } else {
+          project = currentProject(memoryDb, { cwd, create: false });
+        }
+        let bindingId = null;
+        if (flags.binding !== undefined) {
+          const numeric = Number(flags.binding);
+          if (!Number.isInteger(numeric) || numeric < 1) throw new Error('--binding must be a positive integer');
+          bindingId = numeric;
+        }
+        const result = await docsPush(memoryDb, {
+          project,
+          bindingId,
+          tracker: flags.tracker ?? null,
+          kind: flags.kind ?? 'report',
+          taskId: flags.task ?? null,
+          dryRun: flags['dry-run'] === true,
+          p,
+        });
+        if (result.action === 'conflict') {
+          output(result, {
+            json,
+            text: `Docs conflict for ${result.task_id}: page ${result.pageId} local version ${result.localVersion ?? '—'}, remote version ${result.remoteVersion ?? '—'}${result.url ? ` ${result.url}` : ''}`,
+          });
+          return 1;
+        }
+        if (result.dry_run) {
+          const plan = result.plan ?? {};
+          output(result, {
+            json,
+            text: `Dry run docs push (${result.action}): ${plan.title ?? result.title ?? '—'} -> ${plan.space ?? '—'}${plan.root_page ? ` root=${plan.root_page}` : ''} labels=${(plan.labels ?? []).join(', ') || '—'}${plan.page_id ? ` page=${plan.page_id} expected_version=${plan.expected_version ?? '—'}` : ''}`,
+          });
+          return 0;
+        }
+        const details = result.external_id ? ` (${result.external_id} v${result.version ?? '—'})` : '';
+        output(result, {
+          json,
+          text: `Docs push ${result.action}: ${result.title ?? result.task_id ?? '—'}${details}${result.url ? ` ${result.url}` : ''}`,
+        });
+        return 0;
+      }
+      if (action === 'status') {
+        if (flags.project === true) throw new Error('Need --project <CODE> for docs status');
+        if (flags.tracker === true) throw new Error('Need --tracker <id> for docs status');
+        if (flags.binding === true) throw new Error('Need --binding <N> for docs status');
+        let project = null;
+        if (flags.project !== undefined) {
+          project = projectById(memoryDb, flags.project);
+          if (!project) throw new Error(`Project not found: ${flags.project}`);
+        }
+        let bindingId = null;
+        if (flags.binding !== undefined) {
+          const numeric = Number(flags.binding);
+          if (!Number.isInteger(numeric) || numeric < 1) throw new Error('--binding must be a positive integer');
+          bindingId = numeric;
+        }
+        const result = docsStatus(memoryDb, { project, bindingId, tracker: flags.tracker ?? null });
+        const lines = [`Docs bindings: ${result.bindings.length}`];
+        if (!result.bindings.length) lines.push('  none');
+        else for (const binding of result.bindings) {
+          const lastSync = binding.last_sync_at ? new Date(binding.last_sync_at).toISOString() : '—';
+          lines.push(`  ${binding.tracker_id}/${binding.space ?? binding.external_project_key} -> ${binding.project} (${binding.direction}, root_page=${binding.root_page ?? '—'}) last_sync=${lastSync}${binding.last_error ? ` error=${binding.last_error}` : ''}`);
+        }
+        lines.push(`Doc links: ${result.doc_links.length}`);
+        if (!result.doc_links.length) lines.push('  none');
+        else for (const link of result.doc_links) {
+          lines.push(`  ${link.kind} ${link.target_id ?? link.source_path ?? '—'} -> ${link.external_id} v${link.external_version ?? '—'}${link.url ? ` ${link.url}` : ''} synced=${link.last_synced_at ? new Date(link.last_synced_at).toISOString() : '—'}`);
+        }
+        lines.push(`Conflicts: ${result.conflicts.length}`);
+        if (!result.conflicts.length) lines.push('  none');
+        else for (const conflict of result.conflicts) {
+          lines.push(`  #${conflict.id} ${conflict.task_id ?? '—'} page=${conflict.pageId ?? '—'} local=${conflict.localVersion ?? '—'} remote=${conflict.remoteVersion ?? '—'}${conflict.url ? ` ${conflict.url}` : ''}`);
+        }
+        lines.push(`Errors: ${result.errors.length}`);
+        if (!result.errors.length) lines.push('  none');
+        else for (const error of result.errors) {
+          lines.push(`  ${error.tracker_id}/${error.project ?? error.project_id}: ${error.error}`);
+        }
+        output(result, { json, text: lines.join('\n') });
+        return 0;
+      }
+      throw new Error(`Unknown docs command: ${action}. Available: bind, push, status`);
     } finally {
       memoryDb.close();
     }
