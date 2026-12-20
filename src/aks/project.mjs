@@ -103,8 +103,17 @@ export function detectDomains(dir) {
   return [...domains].sort();
 }
 
+export function isTransientWorkspacePath(value) {
+  const normalized = String(value ?? '').replaceAll('\\', '/');
+  return /(?:^|\/)\.bb\/plugins\/[^/]*worktree[^/]*\//u.test(normalized)
+    || /(?:^|\/)\.bb\/plugins\/[^/]+\/host-data\/workspaces\/thr_[^/]+(?:\/|$)/u.test(normalized)
+    || /(?:^|\/)worktrees\/thr_[^/]+(?:\/|$)/u.test(normalized)
+    || /(?:^|\/)workspaces\/thr_[^/]+(?:\/|$)/u.test(normalized);
+}
+
 export function detectProject(startDir) {
   let dir = normalizePath(startDir);
+  if (isTransientWorkspacePath(dir)) return null;
   const home = os.homedir();
   for (let i = 0; i < 8; i += 1) {
     const markers = ['.git', 'composer.json', 'package.json', 'pyproject.toml', 'go.mod', '.ai', 'AGENTS.md'];
@@ -437,6 +446,104 @@ function moveProjectScoped(db, sourceId, targetId) {
   if (tableExists(db, 'project_skills')) db.prepare('UPDATE project_skills SET project_id = ? WHERE project_id = ?').run(targetId, sourceId);
 }
 
+function trackerMergePlan(db, sourceId, targetId) {
+  const empty = {
+    bindingsToMove: [],
+    targetBindings: [],
+    linksToKeep: 0,
+    pendingOutbox: 0,
+    conflicts: [],
+  };
+  if (!tableExists(db, 'tracker_projects')) return empty;
+  const hasLinks = tableExists(db, 'task_tracker_links');
+  const hasOutbox = tableExists(db, 'tracker_outbox');
+  const sourceBindings = db.prepare('SELECT * FROM tracker_projects WHERE project_id = ? ORDER BY id').all(sourceId);
+  const targetBindings = db.prepare('SELECT * FROM tracker_projects WHERE project_id = ? ORDER BY id').all(targetId);
+  const conflicts = [];
+  for (const source of sourceBindings) {
+    for (const target of targetBindings) {
+      if (String(source.tracker_id) === String(target.tracker_id)) {
+        conflicts.push({
+          type: 'tracker_binding',
+          trackerId: source.tracker_id,
+          sourceBindingId: source.id,
+          targetBindingId: target.id,
+          sourceExternalProjectKey: source.external_project_key ?? source.external_project_id,
+          targetExternalProjectKey: target.external_project_key ?? target.external_project_id,
+        });
+      }
+    }
+  }
+  let sourceLinks = [];
+  let targetLinks = [];
+  if (hasLinks) {
+    sourceLinks = db.prepare(`SELECT l.* FROM task_tracker_links l
+      JOIN tracker_projects tp ON tp.id = l.tracker_project_id WHERE tp.project_id = ? ORDER BY l.id`).all(sourceId);
+    targetLinks = db.prepare(`SELECT l.* FROM task_tracker_links l
+      JOIN tracker_projects tp ON tp.id = l.tracker_project_id WHERE tp.project_id = ? ORDER BY l.id`).all(targetId);
+    const targetByTask = new Map(targetLinks.map((row) => [row.task_id, row]));
+    const targetByExternalKey = new Map(targetLinks.map((row) => [row.external_key, row]));
+    for (const link of sourceLinks) {
+      const sameTask = targetByTask.get(link.task_id);
+      if (sameTask) {
+        conflicts.push({
+          type: 'tracker_link',
+          taskId: link.task_id,
+          sourceBindingId: link.tracker_project_id,
+          targetBindingId: sameTask.tracker_project_id,
+          sourceExternalKey: link.external_key,
+          targetExternalKey: sameTask.external_key,
+        });
+        continue;
+      }
+      const sameExternal = targetByExternalKey.get(link.external_key);
+      if (sameExternal) {
+        conflicts.push({
+          type: 'tracker_link',
+          taskId: link.task_id,
+          existingTaskId: sameExternal.task_id,
+          sourceBindingId: link.tracker_project_id,
+          targetBindingId: sameExternal.tracker_project_id,
+          sourceExternalKey: link.external_key,
+          targetExternalKey: sameExternal.external_key,
+        });
+      }
+    }
+  }
+  let pendingOutbox = 0;
+  if (hasOutbox && sourceBindings.length) {
+    const placeholders = sourceBindings.map(() => '?').join(',');
+    pendingOutbox = Number(db.prepare(`SELECT COUNT(*) AS n FROM tracker_outbox
+      WHERE tracker_project_id IN (${placeholders}) AND status = 'pending'`)
+      .get(...sourceBindings.map((row) => row.id)).n);
+  }
+  return {
+    bindingsToMove: sourceBindings.map((row) => ({
+      id: row.id,
+      trackerId: row.tracker_id,
+      externalProjectId: row.external_project_id,
+      externalProjectKey: row.external_project_key ?? null,
+      direction: row.direction,
+    })),
+    targetBindings: targetBindings.map((row) => ({
+      id: row.id,
+      trackerId: row.tracker_id,
+      externalProjectId: row.external_project_id,
+      externalProjectKey: row.external_project_key ?? null,
+      direction: row.direction,
+    })),
+    linksToKeep: sourceLinks.length,
+    pendingOutbox,
+    conflicts,
+  };
+}
+
+function moveTrackerBindings(db, sourceId, targetId) {
+  if (!tableExists(db, 'tracker_projects')) return;
+  db.prepare('UPDATE tracker_projects SET project_id = ?, updated_at = ? WHERE project_id = ?')
+    .run(targetId, now(), sourceId);
+}
+
 export function unarchiveProject(db, ref) {
   const project = projectById(db, ref);
   if (!project) throw new Error(`Unknown AKS project: ${ref}`);
@@ -487,6 +594,7 @@ export function rebindIntegrationProject(db, {
         ...base,
         alreadyTarget: true,
         counts: { memories: 0, tasks: 0 },
+        tracker: { bindingsToMove: [], targetBindings: [], linksToKeep: 0, pendingOutbox: 0, conflicts: [] },
         conflicts: [],
       };
     }
@@ -505,8 +613,10 @@ export function rebindIntegrationProject(db, {
         conflicts.push({ type: 'task_id', taskId: task.id, existingTaskId: sameId.id });
       }
     }
+    const trackerPlan = trackerMergePlan(db, source.id, target.id);
+    conflicts.push(...trackerPlan.conflicts);
     if (conflicts.length && !dryRun) {
-      const summary = conflicts.map((item) => `${item.taskId} conflicts on ${item.type}`).join('; ');
+      const summary = conflicts.map((item) => `${item.taskId ?? item.trackerId ?? item.name} conflicts on ${item.type}`).join('; ');
       throw new Error(`Cannot rebind ${serverId}/${externalProjectId} from ${source.id} to ${target.id}: ${summary}`);
     }
     const memoryCount = Number(db.prepare('SELECT COUNT(*) AS count FROM memories WHERE project_id = ?').get(source.id).count);
@@ -528,12 +638,14 @@ export function rebindIntegrationProject(db, {
       counts: { memories: memoryCount, tasks: taskRows.length },
       scoped,
       sequence,
+      tracker: trackerPlan,
       conflicts,
     };
     if (dryRun || conflicts.length) return plan;
 
     db.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
     db.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    moveTrackerBindings(db, source.id, target.id);
     moveProjectScoped(db, source.id, target.id);
     applySequenceMerge(db, source.id, target.id, sequence);
     db.prepare('UPDATE integration_projects SET project_id = ? WHERE server_id = ? AND external_project_id = ?')
@@ -883,6 +995,9 @@ export function projectInit(db, {
   };
   const root = detected.path;
   const existing = findProjectByPath(db, root);
+  if (!existing && isTransientWorkspacePath(root)) {
+    throw new Error(`Refusing to register transient BB thread workspace as an AKS project: ${root}. Run from the project checkout or bind the BB project.`);
+  }
   let project = existing ?? {
     id: `p_${sha1(root).slice(0, 10)}`,
     path: root,
@@ -1167,6 +1282,8 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
   for (const name of skillRows) {
     if (targetSkillNames.has(name)) conflicts.push({ type: 'project_skill', name });
   }
+  const trackerPlan = trackerMergePlan(memoryDb, source.id, target.id);
+  conflicts.push(...trackerPlan.conflicts);
 
   const scoped = projectScopedCounts(memoryDb, source.id);
   const sequence = sequencePlan(memoryDb, source.id, target.id);
@@ -1190,6 +1307,7 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
     counts,
     scoped,
     sequence,
+    tracker: trackerPlan,
     conflicts,
     warnings,
     applied: false,
@@ -1199,6 +1317,7 @@ export function mergeProjects(memoryDb, { from, to, historyDb = null, dryRun = t
   transaction(memoryDb, () => {
     memoryDb.prepare('UPDATE memories SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
     memoryDb.prepare('UPDATE tasks SET project_id = ? WHERE project_id = ?').run(target.id, source.id);
+    moveTrackerBindings(memoryDb, source.id, target.id);
     moveProjectScoped(memoryDb, source.id, target.id);
     applySequenceMerge(memoryDb, source.id, target.id, sequence);
     memoryDb.prepare('UPDATE integration_projects SET project_id = ? WHERE project_id = ?').run(target.id, source.id);

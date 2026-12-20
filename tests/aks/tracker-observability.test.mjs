@@ -346,13 +346,20 @@ test('backoff honours Retry-After', async () => {
   const s = unitDb();
   try {
     insertLink(s.db, { trackerProjectId: s.binding.id, externalKey: 'EXT-7' });
+    // Two different tasks: per-task ordering must not serialize unrelated
+    // operations behind each other's retries.
+    s.db.prepare(`INSERT INTO tasks(id, project_id, number, description, status, tags, created_at, updated_at)
+      VALUES('TRK-2','p_test',2,'second task','in_progress','[]',?,?)`).run(T0, T0);
+    insertLink(s.db, { taskId: 'TRK-2', trackerProjectId: s.binding.id, externalId: '10002', externalKey: 'EXT-9' });
     const first = insertOutbox(s.db, {
       trackerProjectId: s.binding.id,
+      taskId: 'TRK-1',
       dedupeKey: 'comment:retry-after-seconds',
       payload: { note: 'first' },
     });
     const second = insertOutbox(s.db, {
       trackerProjectId: s.binding.id,
+      taskId: 'TRK-2',
       dedupeKey: 'comment:retry-after-date',
       payload: { note: 'second' },
     });

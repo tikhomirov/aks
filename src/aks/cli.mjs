@@ -107,7 +107,7 @@ import {
   trackerStatus,
 } from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
-import { importFromTracker, syncProject } from './integrations/sync.mjs';
+import { importFromTracker, runQueuedTrackerSyncJob, runQueuedTrackerSyncJobs, syncProject } from './integrations/sync.mjs';
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
@@ -2231,6 +2231,24 @@ export async function run(argv = process.argv.slice(2)) {
         const offline = flags.offline === true || process.env.AKS_OFFLINE === '1' || process.env.AKS_OFFLINE === 'true';
         const dryRun = flags['dry-run'] === true;
         const wait = flags.wait === true;
+        let drainedJobs = null;
+        if (!dryRun && (flags.job !== undefined || flags['drain-jobs'] === true)) {
+          if (flags.job !== undefined) {
+            if (flags.job === true) throw new Error('Need --job <id>');
+            const jobId = Number(flags.job);
+            if (!Number.isInteger(jobId) || jobId < 1) throw new Error('--job must be a positive integer');
+            const job = await runQueuedTrackerSyncJob(memoryDb, jobId, { p });
+            output(job, { json, text: `Tracker sync job ${job.jobId}: ${job.status}` });
+            return job.status === 'error' ? 1 : 0;
+          }
+          const drained = await runQueuedTrackerSyncJobs(memoryDb, { p });
+          drainedJobs = drained.jobs;
+          if (drained.jobs.some((job) => job.status === 'error') && flags.quiet !== true && !json) {
+            for (const job of drained.jobs.filter((entry) => entry.status === 'error')) {
+              process.stderr.write(`Tracker sync job ${job.jobId} failed: ${job.error}\n`);
+            }
+          }
+        }
         let result;
         try {
           result = await syncProject(memoryDb, {
@@ -2250,6 +2268,7 @@ export async function run(argv = process.argv.slice(2)) {
           }
           throw error;
         }
+        if (drainedJobs) result = { ...result, drainedJobs };
         if (!dryRun) {
           try { recordJob(memoryDb, 'aks-tracker-sync', 'ok', result); } catch { /* ignore */ }
         }
