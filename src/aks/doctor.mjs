@@ -6,7 +6,7 @@ import { dbSize, openHistory, openMemory } from './db.mjs';
 import { agentDefinitions } from './agents.mjs';
 import { bootstrapTokens } from './policy.mjs';
 import { SKILL_LIMITS } from './skills.mjs';
-import { timerStatus } from './timers.mjs';
+import { activeJobs, timerStatus } from './timers.mjs';
 import { currentProject, projectSummary } from './project.mjs';
 import { now } from './util.mjs';
 
@@ -54,7 +54,8 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
     checks.push(check('bootstrap', tokens <= 500 ? 'ok' : 'warn', `${tokens} tokens (limit 500)`));
     checks.push(check('routing', fs.existsSync(p.routingFile) ? 'ok' : 'warn', p.routingFile));
 
-    const skills = timerStatus(p);
+    const activeNames = new Set(activeJobs(p).map((job) => job.name));
+    const skills = timerStatus(p).filter((timer) => activeNames.has(timer.name));
     const installed = skills.filter((t) => t.service && t.timer).length;
     checks.push(check('timers', installed === skills.length ? 'ok' : 'warn', `${installed}/${skills.length} installed`));
 

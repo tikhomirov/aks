@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths } from '../../src/aks/paths.mjs';
 import { configureModules } from '../../src/aks/modules.mjs';
+import { doctor } from '../../src/aks/doctor.mjs';
 import {
   JOBS,
   activeJobs,
@@ -199,6 +200,16 @@ test('dry-run reports writes and removals without touching files', t => {
   assert.equal(existing.has('aks-curator'), false);
   assert.equal(existing.files().length, 12);
   assert.equal(restoreDry.files.filter((entry) => entry.action === 'would-write').length, 14);
+});
+
+test('doctor checks timer installation only for active modules', t => {
+  const s = sandbox(t);
+  installTimers(s.p);
+  s.module('disable', 'skills');
+  installTimers(s.p);
+  const check = doctor(s.p).checks.find((entry) => entry.name === 'timers');
+  assert.equal(check.status, 'ok');
+  assert.equal(check.detail, '6/6 installed');
 });
 
 test('removeTimers still removes every known job unit file', t => {
