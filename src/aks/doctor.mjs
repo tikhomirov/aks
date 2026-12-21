@@ -85,7 +85,8 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
         const tasksFile = path.join(found.path, '.ai', 'TASKS.md');
         const qualityFile = path.join(found.path, '.ai', 'quality.yml');
         const qualityMdFile = path.join(found.path, '.ai', 'quality.md');
-        const handoffDir = path.join(found.path, '.ai', 'HANDOFF');
+        const handoffDir = path.join(found.path, '.ai', 'handoff');
+        const knowledgeDir = path.join(found.path, '.ai', 'knowledge');
         checks.push(check('project', 'ok', `${summary.name} (code ${summary.code ?? 'not set'}), memory: ${JSON.stringify(summary.memory)}, tasks: ${summary.tasks.total}`));
         const sequence = memoryDb.prepare('SELECT next_number FROM project_sequences WHERE project_id = ?').get(found.id);
         const maxNumber = Number(memoryDb.prepare('SELECT COALESCE(MAX(number), 0) AS value FROM tasks WHERE project_id = ?').get(found.id).value);
@@ -102,8 +103,12 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
         checks.push(check('project-tasks', fs.existsSync(tasksFile) ? 'ok' : 'warn', tasksFile));
         checks.push(check('project-quality', (fs.existsSync(qualityFile) || fs.existsSync(qualityMdFile)) ? 'ok' : 'warn', qualityFile));
         checks.push(check('project-handoff', fs.existsSync(handoffDir) ? 'ok' : 'warn', handoffDir));
-        const legacyMemory = path.join(found.path, '.ai', 'Memory');
-        if (fs.existsSync(legacyMemory)) checks.push(check('project-handoff-legacy', 'warn', 'there is .ai/Memory: aks project init --code <CODE> --upgrade'));
+        checks.push(check('project-knowledge', fs.existsSync(knowledgeDir) ? 'ok' : 'warn', knowledgeDir));
+        for (const legacy of ['.ai/Memory', '.ai/HANDOFF', '.ai/Knowledge', '.ai/Reports', 'Reports']) {
+          if (fs.existsSync(path.join(found.path, legacy))) {
+            checks.push(check('project-legacy-layout', 'warn', `there is ${legacy}: aks project init --code <CODE> --upgrade`));
+          }
+        }
         const lines = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, 'utf8').split(/\r?\n/).length : 0;
         checks.push(check('project-agents-size', lines <= 100 ? 'ok' : 'warn', `${lines} lines (limit 100)`));
       }

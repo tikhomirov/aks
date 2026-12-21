@@ -19,7 +19,8 @@ const SPACE_KEY = /^[A-Za-z0-9_.~-]+$/;
 const PAGE_ID = /^\d+$/;
 const SAFE_TASK_ID = /^[A-Za-z0-9_-]+$/;
 const LABEL_LIMIT = 255;
-const KNOWLEDGE_DIR = '.ai/Knowledge';
+const KNOWLEDGE_DIR = '.ai/knowledge';
+const LEGACY_KNOWLEDGE_PREFIX = '.ai/Knowledge/';
 const KNOWLEDGE_PREFIX = `${KNOWLEDGE_DIR}/`;
 const KNOWLEDGE_FILENAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.md$/;
 
@@ -361,13 +362,21 @@ function resolveReportSource(db, bindingRow, taskId) {
     throw new Error(`Task ${task.id} does not belong to project ${projectRow.code ?? projectRow.id}`);
   }
   if (!projectRow.path) {
-    throw new Error(`Project ${projectRow.code ?? projectRow.id} has no path; cannot locate Reports/${task.id}.md`);
+    throw new Error(`Project ${projectRow.code ?? projectRow.id} has no path; cannot locate the task report`);
   }
-  const sourcePath = `Reports/${task.id}.md`;
-  const reportFile = path.join(projectRow.path, 'Reports', `${task.id}.md`);
-  if (!fs.existsSync(reportFile) || !fs.statSync(reportFile).isFile()) {
-    throw new Error(`Report not found: ${sourcePath}`);
-  }
+  const canonical = path.posix.join('.ai', 'reports', `${task.id}.md`);
+  const legacy = path.posix.join('Reports', `${task.id}.md`);
+  const candidates = [
+    task.report_path ? String(task.report_path).replace(/^\.\//, '') : null,
+    canonical,
+    legacy,
+  ].filter(Boolean);
+  const sourcePath = candidates.find((rel) => {
+    const file = path.join(projectRow.path, rel);
+    return fs.existsSync(file) && fs.statSync(file).isFile();
+  });
+  if (!sourcePath) throw new Error(`Report not found: ${canonical}`);
+  const reportFile = path.join(projectRow.path, sourcePath);
   const markdown = fs.readFileSync(reportFile, 'utf8');
   return { task, projectRow, reportFile, markdown, sourcePath, taskId: task.id };
 }
@@ -898,14 +907,17 @@ function normalizePullLimit(value) {
 
 function assertKnowledgeRelPath(value) {
   const raw = String(value ?? '').replace(/\\/g, '/');
-  if (!raw.startsWith(KNOWLEDGE_PREFIX)) {
+  const normalized = raw.startsWith(LEGACY_KNOWLEDGE_PREFIX)
+    ? `${KNOWLEDGE_PREFIX}${raw.slice(LEGACY_KNOWLEDGE_PREFIX.length)}`
+    : raw;
+  if (!normalized.startsWith(KNOWLEDGE_PREFIX)) {
     throw new Error(`Unsafe knowledge path (must be under ${KNOWLEDGE_DIR}): ${raw || '(empty)'}`);
   }
-  const filename = raw.slice(KNOWLEDGE_PREFIX.length);
+  const filename = normalized.slice(KNOWLEDGE_PREFIX.length);
   if (!KNOWLEDGE_FILENAME.test(filename) || filename.includes('..')) {
     throw new Error(`Unsafe knowledge path: ${raw}`);
   }
-  return raw;
+  return normalized;
 }
 
 function knowledgeSlug(title) {
@@ -924,14 +936,14 @@ function inspectKnowledgeTarget(projectPath, relPath) {
   const rel = assertKnowledgeRelPath(relPath);
   const root = path.resolve(String(projectPath ?? ''));
   if (!root) throw new Error('Project path is missing');
-  const baseDir = path.join(root, '.ai', 'Knowledge');
+  const baseDir = path.join(root, '.ai', 'knowledge');
   const filename = rel.slice(KNOWLEDGE_PREFIX.length);
   const target = path.join(baseDir, filename);
   if (path.dirname(target) !== baseDir || !target.startsWith(`${baseDir}${path.sep}`)) {
     throw new Error(`Unsafe knowledge path: ${rel}`);
   }
   let current = root;
-  for (const segment of ['.ai', 'Knowledge', filename]) {
+  for (const segment of ['.ai', 'knowledge', filename]) {
     current = path.join(current, segment);
     const stat = fs.lstatSync(current, { throwIfNoEntry: false });
     if (!stat) continue;

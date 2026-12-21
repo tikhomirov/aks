@@ -1242,7 +1242,20 @@ export function reopenTask(db, { project, taskId, note = null, operationId = nul
 
 function reportFile(project, taskId) {
   const root = requireProjectPath(project);
+  return path.join(root, '.ai', 'reports', `${taskId}.md`);
+}
+
+function legacyReportFile(project, taskId) {
+  const root = requireProjectPath(project);
   return path.join(root, 'Reports', `${taskId}.md`);
+}
+
+function resolveReportFile(project, taskId) {
+  const canonical = reportFile(project, taskId);
+  if (fs.existsSync(canonical)) return canonical;
+  const legacy = legacyReportFile(project, taskId);
+  if (fs.existsSync(legacy)) return legacy;
+  return canonical;
 }
 
 export function recordTest(db, { project, taskId, name, status, type = DEFAULT_TEST_TYPE, operationId = null, expectedRevision = undefined }) {
@@ -1550,7 +1563,7 @@ function writeRepairReport(project, task, attempts) {
   ];
   const content = `${base}\n${lines.join('\n')}`;
   writeFileAtomic(file, content);
-  return path.posix.join('Reports', `${task.id}.md`);
+  return path.posix.join('.ai', 'reports', `${task.id}.md`);
 }
 
 export function recordRepair(db, { project, taskId, error = null, limit = undefined, operationId = null, expectedRevision = undefined }) {
@@ -1843,11 +1856,11 @@ function completionGates(db, project, task, quality, { requireReportFile = false
       ? gates.has('report_filled') || gates.has('report') || (gates.has('tdd_cycle') && tdd.required)
       : Boolean(quality.dod.require_report);
     if (wantReport) {
-      const relative = path.posix.join('Reports', `${task.id}.md`);
+      const relative = path.posix.join('.ai', 'reports', `${task.id}.md`);
       if (!project.path) {
-        add(`report unavailable: Reports/${task.id}.md`);
+        add(`report unavailable: ${relative}`);
       } else {
-        const file = reportFile(project, task.id);
+        const file = resolveReportFile(project, task.id);
         if (!fs.existsSync(file)) {
           if (requireReportFile) add(`report missing: ${relative}`);
           else add(`report missing: ${relative}`);
@@ -1905,16 +1918,22 @@ export function completeTask(db, { project, taskId, score = null, report = null,
       return applyStatus(db, current, 'done');
     }
     if (score === null) throw new Error('Report without score is not accepted: add --score 0..10');
-    if (report === null) throw new Error('Score is accepted only with a report: add --report (file Reports/<id>.md)');
+    if (report === null) throw new Error('Score is accepted only with a report: add --report (file .ai/reports/<id>.md)');
     const value = Number(score);
     if (!Number.isInteger(value) || value < 0 || value > 10) throw new Error(`Score must be an integer 0..10 (got: ${score})`);
     const expected = reportFile(project, taskId);
-    const relative = path.posix.join('Reports', `${taskId}.md`);
+    const legacy = legacyReportFile(project, taskId);
+    const relative = path.posix.join('.ai', 'reports', `${taskId}.md`);
     if (report !== true) {
       const given = path.resolve(project.path, String(report));
-      if (given !== path.resolve(expected)) throw new Error(`Report name is fixed: ${relative}`);
+      if (given !== path.resolve(expected) && given !== path.resolve(legacy)) {
+        throw new Error(`Report name is fixed: ${relative}`);
+      }
     }
-    if (!fs.existsSync(expected)) throw new Error(`Report not found: ${relative}. Create it: aks task report ${taskId}`);
+    if (!fs.existsSync(resolveReportFile(project, taskId))) {
+      throw new Error(`Report not found: ${relative}. Create it: aks task report ${taskId}`);
+    }
+    const actualReport = path.relative(project.path, resolveReportFile(project, taskId)).split(path.sep).join('/');
     const gates = completionGates(db, project, current, quality, { requireReportFile: true });
     if (gates.issues.length) {
       const adjusted = adjustedScore(value, gates.tdd);
@@ -1933,7 +1952,7 @@ export function completeTask(db, { project, taskId, score = null, report = null,
     const status = effective >= quality.pass ? 'done' : 'not_done';
     return applyStatus(db, current, status, {
       score: effective,
-      reportPath: relative,
+      reportPath: actualReport,
       qualityLevel: quality.level,
       breakdown: parsedBreakdown,
       note: `${effective}/${quality.max} (pass ${quality.pass})${effective !== value ? `, TDD penalty -${value - effective}` : ''}`,
@@ -2125,7 +2144,7 @@ export function createReport(db, {
     shouldRecord: (result) => !dryRun && result?.action !== undefined,
   }, () => {
     const file = reportFile(project, task.id);
-    const relative = path.posix.join('Reports', `${task.id}.md`);
+    const relative = path.posix.join('.ai', 'reports', `${task.id}.md`);
     const exists = fs.existsSync(file);
     if (exists && !force) return { file, relative, action: 'kept' };
     const quality = qualitySettings(project.path ?? null);

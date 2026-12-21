@@ -457,6 +457,7 @@ test('full task lifecycle over integration API with gates, operation ids and rev
   }
   const dry = store.taskReport(context, { taskId, dryRun: true, operationId: 'report-dry' });
   assert.equal(dry.dryRun, true);
+  assert.equal(fs.existsSync(path.join(projectDir, '.ai', 'reports', `${taskId}.md`)), false);
   assert.equal(fs.existsSync(path.join(projectDir, 'Reports', `${taskId}.md`)), false);
   const report = store.taskReport(context, { taskId, operationId: 'report-1' });
   assert.equal(report.action, 'created');
@@ -586,7 +587,8 @@ test('workspace path is only a file root: reports go to the thread environment, 
   const task = store.taskStart(context, { description: 'Workspace task', tags: ['docs'] });
   store.taskReport(context, { taskId: task.id });
 
-  assert.ok(fs.existsSync(path.join(workspace, 'Reports', `${task.id}.md`)));
+  assert.ok(fs.existsSync(path.join(workspace, '.ai', 'reports', `${task.id}.md`)));
+  assert.equal(fs.existsSync(path.join(checkout, '.ai', 'reports', `${task.id}.md`)), false);
   assert.equal(fs.existsSync(path.join(checkout, 'Reports', `${task.id}.md`)), false);
   const identity = store.resolveProject({ serverId: 'srv', externalProjectId: 'ws' });
   assert.equal(identity.id, project.id);
