@@ -441,6 +441,15 @@ CREATE TABLE IF NOT EXISTS cycles (
 );
 
 CREATE INDEX IF NOT EXISTS cycles_scope_idx ON cycles(project_id, kind, plan_id, strategy_id, task_id, id);
+CREATE INDEX IF NOT EXISTS cycles_project_task_idx ON cycles(project_id, task_id);
+CREATE TABLE IF NOT EXISTS cycle_budgets (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  max_cycles INTEGER NOT NULL CHECK (max_cycles BETWEEN 1 AND 1000),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, task_id)
+);
+
 
 CREATE TABLE IF NOT EXISTS memory_embeddings (
   memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,

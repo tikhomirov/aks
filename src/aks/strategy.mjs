@@ -149,6 +149,35 @@ export function getPlan(db, id) {
   return row ?? null;
 }
 
+function cycleBudget(db, projectId, taskId) {
+  if (!projectId || !taskId) return null;
+  const row = db.prepare('SELECT max_cycles FROM cycle_budgets WHERE project_id = ? AND task_id = ?')
+    .get(projectId, String(taskId));
+  if (!row) return null;
+  const used = Number(db.prepare('SELECT COUNT(*) AS used FROM cycles WHERE project_id = ? AND task_id = ?')
+    .get(projectId, String(taskId)).used);
+  const maxCycles = Number(row.max_cycles);
+  return { taskId: String(taskId), maxCycles, used, remaining: Math.max(0, maxCycles - used) };
+}
+
+export function setCycleBudget(db, { project, taskId, maxCycles } = {}) {
+  if (!project?.id) throw new Error('Project context is required for a cycle budget');
+  const task = String(taskId ?? '').trim();
+  if (!task || !db.prepare('SELECT 1 FROM tasks WHERE id = ? AND project_id = ?').get(task, project.id)) {
+    throw new Error('Task not found in this project');
+  }
+  if (!Number.isInteger(maxCycles) || maxCycles < 1 || maxCycles > 1000) {
+    throw new Error('Cycle budget must be an integer between 1 and 1000');
+  }
+  return transaction(db, () => {
+    db.prepare(`
+      INSERT INTO cycle_budgets(project_id, task_id, max_cycles, updated_at) VALUES(?, ?, ?, ?)
+      ON CONFLICT(project_id, task_id) DO UPDATE SET max_cycles = excluded.max_cycles, updated_at = excluded.updated_at
+    `).run(project.id, task, maxCycles, now());
+    return cycleBudget(db, project.id, task);
+  });
+}
+
 export function startCycle(db, {
   project,
   kind = 'implementation',
@@ -191,6 +220,10 @@ export function startCycle(db, {
   // The check and the sequence allocation must be one transaction: two
   // simultaneous requests must not both see an available start.
   return transaction(db, () => {
+    const budget = cycleBudget(db, project.id, taskId);
+    if (budget && budget.remaining === 0) {
+      throw new Error(`Cycle budget exhausted for task ${budget.taskId} (${budget.used}/${budget.maxCycles})`);
+    }
     const open = db.prepare(`SELECT id FROM cycles WHERE ${scope} AND status = 'open' LIMIT 1`).get(...binding);
     if (open) throw new Error(`Cycle #${open.id} is still open; finish its evaluation before starting another`);
     const recent = db.prepare(`SELECT * FROM cycles WHERE ${scope} AND status = 'closed' ORDER BY id DESC LIMIT 2`)
@@ -286,7 +319,13 @@ export function cycleStatus(db, {
   const cycles = db.prepare(`
     SELECT * FROM cycles ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''} ORDER BY id ASC
   `).all(...args).map(parseCycle);
-  return recommendCycleContinuation(cycles, { patience, minDelta });
+  const status = recommendCycleContinuation(cycles, { patience, minDelta });
+  const budget = cycleBudget(db, projectId, taskId);
+  if (!budget) return status;
+  if (budget.remaining === 0 && status.recommended !== 'stop') {
+    return { ...status, budget, recommended: 'stop', reason: `cycle budget exhausted (${budget.used}/${budget.maxCycles})` };
+  }
+  return { ...status, budget };
 }
 
 function recommendCycleContinuation(cycles, { patience, minDelta }) {
