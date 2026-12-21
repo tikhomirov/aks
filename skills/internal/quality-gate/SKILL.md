@@ -1,5 +1,6 @@
 ---
 name: quality-gate
+category: workflow
 description: "Use when checking .ai/quality.yml gates before closing a task: TDD adherence, coverage, mutation score, report and human review requirements"
 source: aks
 version: 1.0.0

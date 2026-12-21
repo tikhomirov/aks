@@ -276,6 +276,10 @@ aks skills sync --dry-run       # show plan without writing
 aks skills sync --force         # accept existing unmanaged directories with backup
 aks skills sources              # sources, pinned commit and skills
 aks skills list
+aks skills list --category seo
+aks skills categories
+aks skills category deploy-check workflow
+aks skills router on|off|status
 aks skills search "deploy"
 aks skills learn --name deploy-check --description "Use when…" --file SKILL.md
 aks skills promote deploy-check

@@ -20,6 +20,7 @@ export const DEFAULT_CONFIG = {
   claudeMem: { path: '~/.claude-mem/claude-mem.db', imported: false, disabled: false },
   agents: [],
   trackers: {},
+  skillsRouter: { enabled: false },
 };
 
 function merge(base, extra) {
@@ -155,6 +156,8 @@ function migrate(db) {
     ['task_events', 'origin', "TEXT NOT NULL DEFAULT 'local'"],
     ['tracker_conflicts', 'type', "TEXT NOT NULL DEFAULT 'diverged'"],
     ['tracker_conflicts', 'note', 'TEXT'],
+    ['skills', 'category', 'TEXT'],
+    ['project_skills', 'category', 'TEXT'],
   ];
   for (const [table, column, definition] of columns) {
     const info = db.prepare(`PRAGMA table_info(${table})`).all();

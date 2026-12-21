@@ -1,5 +1,6 @@
 ---
 name: strategist
+category: product
 description: "Use when defining product direction, value, differentiation, strategy goals, guardrails or comparing strategic options in AKS."
 source: aks
 version: 1.0.0

@@ -1,5 +1,6 @@
 ---
 name: planner
+category: product
 description: "Use when turning a strategy, problem or goal into an actionable AKS plan, task breakdown, dependencies and acceptance criteria."
 source: aks
 version: 1.0.0

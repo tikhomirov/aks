@@ -7,7 +7,7 @@ import { taskBoard } from './board.mjs';
 import { createDecision, listDecisions, reopenDecision, resolveDecision } from './governance.mjs';
 import { currentProject, projectById } from './project.mjs';
 import { paths } from './paths.mjs';
-import { learnSkill, listSkills, officialSkillsSearch, parseSkillFile } from './skills.mjs';
+import { learnSkill, listSkills, listSkillsWithCategory, officialSkillsSearch, parseSkillFile, skillCategoriesView } from './skills.mjs';
 import {
   closeCycle,
   createPlan,
@@ -97,12 +97,18 @@ const TOOLS = [
     },
   },
   {
+    name: 'skills_categories',
+    description: 'List fixed AKS skill categories with active skill counts. Use first when the skills router hides the full catalog.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+  },
+  {
     name: 'skills_list',
     description: 'List active AKS skills available across agents and projects. Use before creating a new skill to avoid duplicates.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Optional filter by name or description' },
+        category: { type: 'string', description: 'Optional fixed category id (see skills_categories)' },
       },
       required: [],
     },
@@ -329,14 +335,25 @@ function callTool(name, args = {}) {
       db.close();
     }
   }
+  if (name === 'skills_categories') {
+    const db = openMemory({ readOnly: true });
+    try {
+      const view = skillCategoriesView(db, { p: paths() });
+      return view.categories.map((category) => `${category.id}: ${category.count} — ${category.description}`).join('\n');
+    } finally {
+      db.close();
+    }
+  }
   if (name === 'skills_list' || name === 'skills_search') {
     const db = openMemory({ readOnly: true });
     try {
-      const query = String(args.query ?? '').trim().toLowerCase();
-      const rows = listSkills(db).filter((row) => row.status === 'active');
-      const local = rows.filter((row) => !query || `${row.name} ${row.description ?? ''}`.toLowerCase().includes(query));
+      const local = listSkillsWithCategory(db, {
+        status: 'active',
+        query: String(args.query ?? ''),
+        category: args.category ?? null,
+      });
       const text = local.length
-        ? local.map((row) => `${row.name}: ${row.description}`).join('\n')
+        ? local.map((row) => `${row.name} [${row.category}]: ${row.description}`).join('\n')
         : 'No active skills found.';
       if (name === 'skills_list' || args.online !== true) return text;
       const found = officialSkillsSearch(args.query);

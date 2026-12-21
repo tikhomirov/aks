@@ -130,6 +130,10 @@ aks skills sync              # install/update skills from sources
 aks skills sync --update     # pull source changes first
 aks skills sync --dry-run    # show plan without writing
 aks skills sources           # list sources, versions and skills
+aks skills router on|off     # toggle skill-router router: hide the full catalog or restore links
+aks skills categories        # fixed skill categories with active counts
+aks skills list --category seo  # list skills in one fixed category
+aks skills category <name> <id> # assign a fixed category (new categories are human-only)
 ```
 
 Skills live in `~/.config/aks/skills/{active,drafts,archive}`, source cache in `~/.cache/aks/sources`, lock file in `~/.local/share/aks/skills.lock.json`. Skills from sources (`origin: system|external`) are protected from agent overwrites: edits go into the source repository, then `aks skills sync`.

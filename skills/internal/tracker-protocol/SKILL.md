@@ -1,5 +1,6 @@
 ---
 name: tracker-protocol
+category: workflow
 description: "Use when working with external trackers (Jira) in AKS: configure bindings, sync outbox, inspect status/log, recover dead or conflicted operations, run doctor"
 source: aks
 version: 1.0.0
