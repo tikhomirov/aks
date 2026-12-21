@@ -53,6 +53,7 @@ export const registry = createRegistry([
   },
   {
     id: 'skills', name: 'Навыки', description: 'Каталог и инструкции',
+    commands: ['skills', 'project skills'],
     tools: ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_learn'],
     operations: ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_draft',
       'skills_sync', 'skills_transition', 'skills_router_status', 'skills_router_update',

@@ -11,7 +11,7 @@ import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateCl
 import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
-import { configureModules } from './modules.mjs';
+import { assertModuleAvailable, configureModules, moduleStatus } from './modules.mjs';
 import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
 import { handoff as createHandoff, taskBoard } from './board.mjs';
@@ -199,6 +199,18 @@ Main:
 Memory is not loaded by default: short bootstrap first, the rest on demand.
 Data: ~/.local/share/aks/aks.db and history.db. Config: ~/.config/aks/config.json.
 `;
+
+function helpText(p, flags) {
+  try {
+    const project = flags.project ?? process.env.AKS_PROJECT_ID;
+    if (!moduleStatus(p, project).modules.skills?.active) {
+      return HELP.split('\n').filter((line) => !/^  aks (?:project )?skills(?:\s|$)/.test(line)).join('\n');
+    }
+  } catch {
+    // Help must stay available even if module configuration is unreadable.
+  }
+  return HELP;
+}
 
 function output(value, { json = false, text = null } = {}) {
   if (json) {
@@ -413,12 +425,12 @@ export async function run(argv = process.argv.slice(2)) {
   const cwd = process.cwd();
 
   if (flags.help) {
-    output(HELP, { json: false });
+    output(helpText(p, flags), { json: false });
     return 0;
   }
 
   if (command === 'help' || command === '--help') {
-    output(HELP, { json: false });
+    output(helpText(p, flags), { json: false });
     return 0;
   }
   if (command === 'version' || command === '--version') {
@@ -442,6 +454,10 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   ensureConfig(p);
+
+  if (command === 'skills' || (command === 'project' && positional[1] === 'skills')) {
+    assertModuleAvailable(p, 'skills', flags.project ?? process.env.AKS_PROJECT_ID);
+  }
 
   if (command === 'remember') {
     let text = positional.slice(1).join(' ').trim();

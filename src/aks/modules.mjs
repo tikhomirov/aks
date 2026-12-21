@@ -50,6 +50,14 @@ export function moduleStatus(p, project) {
   return resolveModules(readStoredConfig(p).modules, project);
 }
 
+export function assertModuleAvailable(p, id, project) {
+  const state = moduleStatus(p, project).modules[id];
+  if (!state) throw new Error('Unknown module: ' + id);
+  if (!state.enabled) throw new Error('Module disabled: ' + id);
+  if (!state.active) throw new Error('Module suspended: ' + id);
+  return state;
+}
+
 export function configureModules(p, args, flags) {
   const [action] = args;
   const global = flags.global === true;

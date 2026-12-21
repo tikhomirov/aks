@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { createKnowledgeStore, API_VERSION } from '../../src/aks/api.mjs';
 import { paths } from '../../src/aks/paths.mjs';
 
@@ -136,4 +137,100 @@ test('enabling cycles previews transitive dependencies without pinning inherited
   assert.equal(plan.modules.skills.active, false);
   assert.equal(configureModules(p, [], { project: 'demo' }).modules.cycles.active, false);
   assert.deepEqual(enable(false), plan);
+});
+
+function failure(cli, args) {
+  try {
+    cli(args);
+  } catch (error) {
+    return { status: error.status, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
+  }
+  assert.fail(`Expected aks ${args.join(' ')} to fail`);
+}
+
+test('skills module disable hides CLI and MCP surfaces, re-enable restores them and data survives', t => {
+  const { home, cli, mcp } = session(t);
+  const learned = JSON.parse(cli([
+    'skills', 'learn', '--name', 'pilot-skill',
+    '--description', 'Use when verifying the skills module lifecycle',
+    '--body', 'Inspect the module state, keep the skill file and SQLite row intact, then re-enable the module.',
+    '--active', '--json',
+  ]));
+  assert.equal(learned.status, 'active');
+  assert.equal(fs.existsSync(learned.path), true);
+  const dbFile = paths({ home }).memoryDb;
+  const skillCount = () => {
+    const db = new DatabaseSync(dbFile);
+    try {
+      return db.prepare('SELECT COUNT(*) AS count FROM skills').get().count;
+    } finally {
+      db.close();
+    }
+  };
+  assert.equal(skillCount(), 1);
+
+  const disabled = JSON.parse(cli(['modules', 'disable', 'skills', '--project', 'demo', '--json']));
+  assert.equal(disabled.modules.skills.enabled, false);
+  assert.equal(disabled.modules.skills.active, false);
+  for (const args of [['skills', 'list'], ['project', 'skills', 'list', '--project', 'demo']]) {
+    const result = failure(cli, args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Error: Module disabled: skills/);
+  }
+  const [catalog, direct] = mcp(list, { method: 'tools/call', params: { name: 'skills_list' } });
+  assert.equal(catalog.tools.some(tool => tool.name.startsWith('skills_')), false);
+  assert.equal(direct.isError, true);
+  assert.match(direct.content[0].text, /disabled/);
+  const help = cli(['help']);
+  assert.equal(/^  aks (?:project )?skills(?:\s|$)/m.test(help), false);
+  assert.equal(/^  aks selftest \| aks uninstall/m.test(help), true);
+  assert.equal(skillCount(), 1);
+  assert.equal(fs.existsSync(learned.path), true);
+
+  const enabled = JSON.parse(cli(['modules', 'enable', 'skills', '--project', 'demo', '--json']));
+  assert.equal(enabled.modules.skills.active, true);
+  const listed = JSON.parse(cli(['skills', 'list', '--json']));
+  assert.equal(listed.some(skill => skill.name === 'pilot-skill'), true);
+  const [restored, call] = mcp(list, { method: 'tools/call', params: { name: 'skills_list' } });
+  assert.deepEqual(
+    restored.tools.filter(tool => tool.name.startsWith('skills_')).map(tool => tool.name),
+    ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_learn'],
+  );
+  assert.equal(call.isError, undefined);
+  assert.match(call.content[0].text, /pilot-skill/);
+  assert.equal(/^  aks skills /m.test(cli(['help'])), true);
+  assert.equal(skillCount(), 1);
+  assert.equal(fs.existsSync(learned.path), true);
+});
+
+test('skills profile and dry-run preview do not change behavior until committed', t => {
+  const { home, cli, mcp } = session(t);
+  const preview = JSON.parse(cli(['modules', 'profile', 'Minimal', '--project', 'demo', '--dry-run', '--json']));
+  assert.equal(preview.modules.skills.active, false);
+  assert.equal(cli(['skills', 'list', '--project', 'demo', '--json']).trim(), '[]');
+  assert.equal(mcp(list)[0].tools.some(tool => tool.name === 'skills_list'), true);
+
+  const applied = JSON.parse(cli(['modules', 'profile', 'Minimal', '--project', 'demo', '--json']));
+  assert.equal(applied.modules.skills.active, false);
+  assert.equal(failure(cli, ['skills', 'list', '--project', 'demo']).stderr.includes('Module disabled: skills'), true);
+  assert.equal(mcp(list)[0].tools.some(tool => tool.name.startsWith('skills_')), false);
+
+  const reset = JSON.parse(cli(['modules', 'reset', '--project', 'demo', '--json']));
+  assert.equal(reset.modules.skills.active, true);
+  assert.equal(cli(['skills', 'list', '--project', 'demo', '--json']).trim(), '[]');
+  assert.equal(mcp(list)[0].tools.some(tool => tool.name === 'skills_list'), true);
+});
+
+test('module availability reports suspended modules and registry owns skills commands', async t => {
+  const { home } = session(t);
+  const p = paths({ home });
+  const file = p.configFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ modules: { profile: 'Minimal', overrides: { tasks: false, quality: true } } }));
+  const { assertModuleAvailable } = await import('../../src/aks/modules.mjs');
+  const { registry } = await import('../../src/aks/registry.mjs');
+  assert.throws(() => assertModuleAvailable(p, 'quality'), /Module suspended: quality/);
+  assert.throws(() => assertModuleAvailable(p, 'tasks'), /Module disabled: tasks/);
+  assert.equal(registry.owner('commands', 'skills'), 'skills');
+  assert.equal(registry.owner('commands', 'project skills'), 'skills');
 });
