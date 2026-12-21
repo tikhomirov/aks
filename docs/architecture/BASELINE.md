@@ -84,9 +84,50 @@ symlink-ссылки в каталогах агентов, ведущие в `ac
 перезаписываются, значение `skillsRouter.enabled` не меняется. Отключение
 только для проекта (`--project`) и `--dry-run` ссылки не трогают.
 
+## Контракт владения таблицами и операциями (Phase 3)
+
+`src/aks/registry.mjs` объявляет поверхность `tables` в манифестах модулей.
+`createRegistry` проверяет уникальность владельцев таблиц так же, как
+инструментов, операций, команд и способностей, и сохраняет порядок манифестов.
+
+Владение таблицами текущих модулей (по `docs/architecture/DEPENDENCIES.md` §3):
+
+- `memory`: `memories`, `memory_conflicts`, `memory_claims`, `memory_operations`,
+  `memory_versions`, `memory_events`, `memory_links`, `memory_embeddings`, `memory_fts`;
+- `skills`: `skills`, `project_skills`, `skill_events`;
+- `tasks`: `tasks`, `task_operations`, `task_events`, `task_comments`, `task_artifacts`;
+- `quality`: `task_tests`, `task_checks`, `test_repairs`, `task_verifications`, `task_runs`;
+- `strategy`: `strategies`, `plans`, `decisions`, `decision_options`, `drift_reports`;
+- `cycles`: `cycles`, `cycle_budgets`;
+- `history`: `sessions`, `turns`, `history_fts`;
+- `integrations`: `tracker_accounts`, `tracker_projects`, `task_tracker_links`,
+  `tracker_outbox`, `tracker_conflicts`, `tracker_events`, `doc_links`.
+
+Служебные таблицы `meta` и `jobs` закреплены за Core в экспортируемом
+`coreOwnership.tables`; системные операции `status`, `module_catalog`,
+`modules` перечислены в `coreOwnership.operations` и не входят в манифесты
+модулей. Таблицы `agents`, `agent_permissions`, `projects`,
+`integration_projects`, `integration_events`, `project_sequences` пока не
+имеют модуля-владельца в каталоге (в §3 это Access и Projects); они явно
+перечислены в `plannedTableOwners`.
+
+Операции хоста закреплены за модулями: `cycle_budget_set` → `cycles`;
+`tracker_cloud_read` → `integrations`; `semantic_status`, `semantic_update`,
+`semantic_reindex` → `models`; `graph`, `dashboard` → `analytics`;
+`project_status`, `project_bind`, `project_rebind`, `project_reconcile`,
+`project_resolve`, `project_adopt`, `numbering_get`, `numbering_set` → `tasks`.
+
+Архитектурный тест `tests/aks/architecture.test.mjs` проверяет запрет импорта
+доменных модулей из Core-файлов (`paths`, `util`, `db`, `registry`, `modules`),
+наличие владельца у каждого MCP-инструмента и перечисленных операций хоста,
+отклонение дублей таблиц/операций и покрытие всех таблиц из `schema.sql` и
+`history-schema.sql`. Снимок `tests/aks/contracts-v1.json` и поведение профиля
+Legacy не менялись.
+
 Проверки:
 
 ```sh
+node --test tests/aks/architecture.test.mjs tests/aks/modules.test.mjs
 node --test tests/aks/modules.test.mjs tests/aks/skills-module-lifecycle.test.mjs
 npm test
 npm run check
