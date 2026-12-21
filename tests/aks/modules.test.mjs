@@ -221,6 +221,17 @@ test('skills profile and dry-run preview do not change behavior until committed'
   assert.equal(mcp(list)[0].tools.some(tool => tool.name === 'skills_list'), true);
 });
 
+test('init skips skills sync and linking when the Skills module is globally disabled', t => {
+  const { home, cli } = session(t);
+  cli(['modules', 'disable', 'skills', '--global', '--json']);
+  const result = JSON.parse(cli(['init', '--yes', '--no-import', '--no-timers', '--json']));
+  assert.equal(result.skillsSync?.skipped, true);
+  assert.match(result.skillsSync?.reason ?? '', /module disabled: skills/);
+  assert.deepEqual(result.skills, []);
+  const linkDir = path.join(home, '.config', 'opencode', 'skills');
+  assert.equal(fs.existsSync(linkDir) && fs.readdirSync(linkDir).length > 0, false);
+});
+
 test('module availability reports suspended modules and registry owns skills commands', async t => {
   const { home } = session(t);
   const p = paths({ home });

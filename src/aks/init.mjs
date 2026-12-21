@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { agentDefinitions, applyAgent, detectAgents } from './agents.mjs';
 import { backupDatabases } from './backup.mjs';
 import { doctor } from './doctor.mjs';
-import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, updateConfig } from './db.mjs';
+import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, readStoredConfig, updateConfig } from './db.mjs';
+import { resolveModules } from './modules.mjs';
 import { ingestClaudeMem, ingestOpencode } from './history.mjs';
 import { importMarkdown } from './importers.mjs';
 import { ensureDirs, paths } from './paths.mjs';
@@ -184,7 +185,10 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
 
   let skillsSync = null;
   const skills = [];
-  if (!dryRun) {
+  const skillsModuleActive = resolveModules(readStoredConfig(p).modules).modules.skills?.active !== false;
+  if (!skillsModuleActive) {
+    skillsSync = { skipped: true, reason: 'module disabled: skills' };
+  } else if (!dryRun) {
     const memoryDb = openMemory({ p });
     try {
       if (!noSkills) {
