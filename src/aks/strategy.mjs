@@ -39,8 +39,8 @@ function parseGuardrails(value) {
   const list = Array.isArray(value) ? value : parseJson(value, splitList(value));
   return (Array.isArray(list) ? list : splitList(list)).map((entry) => {
     if (entry && typeof entry === 'object') return entry;
-    const match = String(entry).match(/^([A-Za-z0-9_.-]+)\s*>=\s*(-?\d+(?:\.\d+)?)$/);
-    return match ? { key: match[1], min: Number(match[2]) } : null;
+    const match = String(entry).match(/^([A-Za-z0-9_.-]+)\s*(>=|<=)\s*(-?\d+(?:\.\d+)?)$/);
+    return match ? { key: match[1], [match[2] === '<=' ? 'max' : 'min']: Number(match[3]) } : null;
   }).filter(Boolean);
 }
 
@@ -159,7 +159,6 @@ export function startCycle(db, {
   baseline = null,
   guardrails = [],
   parentCycleId = null,
-  enforceStopRule = false,
 } = {}) {
   if (!project) throw new Error('Project context is required for a cycle');
   if (!['strategy', 'planning', 'implementation'].includes(kind)) throw new Error(`Unknown cycle kind: ${kind}`);
@@ -190,16 +189,14 @@ export function startCycle(db, {
     AND COALESCE(strategy_id, 0) = COALESCE(?, 0) AND COALESCE(task_id, '') = COALESCE(?, '')`;
   const binding = [project.id, kind, planId ?? null, strategyId ?? null, taskId ?? ''];
   // The check and the sequence allocation must be one transaction: two
-  // simultaneous agent requests must not both see an available start.
+  // simultaneous requests must not both see an available start.
   return transaction(db, () => {
-    if (enforceStopRule) {
-      const open = db.prepare(`SELECT id FROM cycles WHERE ${scope} AND status = 'open' LIMIT 1`).get(...binding);
-      if (open) throw new Error(`Cycle #${open.id} is still open; finish its evaluation before starting another`);
-      const recent = db.prepare(`SELECT * FROM cycles WHERE ${scope} AND status = 'closed' ORDER BY id DESC LIMIT 2`)
-        .all(...binding).reverse().map(parseCycle);
-      const status = recommendCycleContinuation(recent, { patience: 2, minDelta: 0.01 });
-      if (status.recommended === 'stop') throw new Error(`Cycle stop rule: ${status.reason}`);
-    }
+    const open = db.prepare(`SELECT id FROM cycles WHERE ${scope} AND status = 'open' LIMIT 1`).get(...binding);
+    if (open) throw new Error(`Cycle #${open.id} is still open; finish its evaluation before starting another`);
+    const recent = db.prepare(`SELECT * FROM cycles WHERE ${scope} AND status = 'closed' ORDER BY id DESC LIMIT 2`)
+      .all(...binding).reverse().map(parseCycle);
+    const status = recommendCycleContinuation(recent, { patience: 2, minDelta: 0.01 });
+    if (status.recommended === 'stop') throw new Error(`Cycle stop rule: ${status.reason}`);
     const iterationRow = db.prepare(`SELECT COUNT(*) AS count FROM cycles WHERE ${scope}`).get(...binding);
     const ts = now();
     const result = db.prepare(`
@@ -237,15 +234,20 @@ export function closeCycle(db, id, { evaluation = null, verdict = 'iterate', not
   }
   const delta = {};
   for (const key of new Set([...Object.keys(baseline), ...Object.keys(evaluated)])) {
-    if (typeof baseline[key] === 'number' && typeof evaluated[key] === 'number') {
+    if (Number.isFinite(baseline[key]) && Number.isFinite(evaluated[key])) {
       delta[key] = evaluated[key] - baseline[key];
     }
   }
-  const improvement = Object.values(delta).filter((value) => typeof value === 'number' && value > 0)
-    .reduce((sum, value) => sum + value, 0);
   const guardrails = parseGuardrails(cycle.guardrails);
+  const maximize = (key) => !/(?:^|[_.-])latency(?:$|[_.-])/i.test(key)
+    && !guardrails.some((rule) => rule.key === key && Number.isFinite(rule.max));
+  // Keep the numbers shown as raw metric deltas; the score uses improvement direction.
+  const improvement = Object.entries(delta)
+    .reduce((sum, [key, change]) => sum + Math.max(0, maximize(key) ? change : -change), 0);
   const measured = (key) => Object.hasOwn(evaluated, key) && Number.isFinite(evaluated[key]);
-  const violation = guardrails.some((rule) => measured(rule.key) && evaluated[rule.key] < rule.min);
+  const violation = guardrails.some((rule) => measured(rule.key)
+    && ((Number.isFinite(rule.min) && evaluated[rule.key] < rule.min)
+      || (Number.isFinite(rule.max) && evaluated[rule.key] > rule.max)));
   const missing = [...new Set(guardrails.filter((rule) => !measured(rule.key)).map((rule) => rule.key))];
   // A known regression is already sufficient to stop; otherwise require
   // complete guardrail data before recording a closed evaluation.

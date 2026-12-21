@@ -194,7 +194,38 @@ test('agents cannot start another cycle after an observed guardrail stop in the 
   assert.equal(store.cycleStart(contextA, { ...scope, kind: 'strategy' }).cycle.iteration, 1);
 
   const manual = { projectId: contextA.projectId, role: 'human' };
-  const reset = store.cycleStart(manual, { ...scope, hypothesis: 'Human chose to re-evaluate' }).cycle;
-  store.cycleClose(manual, { id: reset.id, evaluation: { coverage: 90 }, verdict: 'keep' });
-  assert.equal(store.cycleStart(contextA, { ...scope, hypothesis: 'Continue after cleared guardrail' }).cycle.iteration, 3);
+  assert.throws(() => store.cycleStart(manual, scope), /Cycle stop rule:.*guardrail violation/i);
+  assert.throws(() => store.cycleStart({ projectId: contextA.projectId }, scope), /Cycle stop rule:.*guardrail violation/i);
+  assert.equal(store.cycleList(contextA, { kind: 'planning' }).length, 1);
+});
+
+test('rising latency is not improvement and a fourth ordinary start after stop is rejected', (t) => {
+  const { store, contextA } = fixture(t);
+  const scope = { kind: 'implementation', hypothesis: 'Latency experiment' };
+  const human = { projectId: contextA.projectId, role: 'human' };
+  for (const [index, before, after, expected] of [[1, 150, 100, 50], [2, 100, 145, 0], [3, 145, 145, 0]]) {
+    const { cycle } = store.cycleStart(human, { ...scope, baseline: { latency: before } });
+    assert.equal(cycle.iteration, index);
+    const { cycle: closed } = store.cycleClose(human, { id: cycle.id, evaluation: { latency: after } });
+    assert.equal(closed.metrics_delta.latency, after - before);
+    assert.equal(closed.improvement, expected);
+  }
+  assert.equal(store.cycleStatus(human, { kind: scope.kind }).recommended, 'stop');
+  for (const context of [human, contextA, { projectId: contextA.projectId }]) {
+    assert.throws(() => store.cycleStart(context, scope), /Cycle stop rule:.*no improvement/i);
+  }
+  assert.equal(store.cycleList(human, { kind: scope.kind }).length, 3);
+});
+
+test('a configured upper guardrail supports cost metrics and equality at the limit', (t) => {
+  const { store, contextA } = fixture(t);
+  const scope = { kind: 'planning', hypothesis: 'Bound API cost', guardrails: ['cost<=100'], baseline: { cost: 90 } };
+  const a = store.cycleStart(contextA, scope).cycle;
+  const atLimit = store.cycleClose(contextA, { id: a.id, evaluation: { cost: 100 } }).cycle;
+  assert.equal(atLimit.guardrail_violation, 0);
+  assert.equal(atLimit.improvement, 0);
+  const b = store.cycleStart(contextA, scope).cycle;
+  const over = store.cycleClose(contextA, { id: b.id, evaluation: { cost: 101 } }).cycle;
+  assert.equal(over.guardrail_violation, 1);
+  assert.equal(store.cycleStatus(contextA, { kind: scope.kind }).recommended, 'stop');
 });
