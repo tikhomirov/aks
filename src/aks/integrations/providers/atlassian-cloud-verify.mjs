@@ -14,7 +14,7 @@ export function isAtlassianCloudGateway(account) {
   }
 }
 
-export async function verifyAtlassianCloud(account, {
+async function getAtlassianCloud(account, route, {
   secret,
   authorization,
   fetchImpl = globalThis.fetch,
@@ -30,7 +30,7 @@ export async function verifyAtlassianCloud(account, {
   if (!secret || !authorization?.startsWith('Basic ')) {
     throw new Error('Atlassian Cloud verification requires Basic email and a scoped API token');
   }
-  const [path, valid] = ROUTES.get(product);
+  const [path, valid] = route;
   let response;
   try {
     response = await fetchImpl(base.origin + base.pathname.replace(/\/$/, '') + path, {
@@ -53,5 +53,40 @@ export async function verifyAtlassianCloud(account, {
     throw new Error('Unexpected Cloud API response');
   }
   if (!valid(data)) throw new Error('Unexpected Cloud API response');
+  return data;
+}
+
+
+export async function verifyAtlassianCloud(account, options) {
+  await getAtlassianCloud(account, ROUTES.get(String(account.provider).toLowerCase()), options);
   return { deployment: 'cloud', capability: 'verify-only' };
+}
+
+export async function readAtlassianCloudObject(account, reference, options) {
+  const ref = String(reference ?? '').trim();
+  if (account.provider.toLowerCase() === 'jira') {
+    const key = ref.toUpperCase();
+    if (!/^(?:[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,19}|[1-9][0-9]{0,19})$/.test(key)) {
+      throw new Error('Jira Cloud read requires an issue key or ID');
+    }
+    const route = [`/rest/api/3/issue/${key}?fields=summary,status,description`, (data) =>
+      (data?.key === key || String(data?.id ?? '') === key) && typeof data?.fields?.summary === 'string'];
+    const issue = await getAtlassianCloud(account, route, options);
+    const description = issue.fields.description?.type === 'doc' ? issue.fields.description : null;
+    return {
+      id: String(issue.id), key: issue.key, summary: issue.fields.summary,
+      status: typeof issue.fields.status?.name === 'string' ? issue.fields.status.name : null,
+      description,
+    };
+  }
+  if (!/^[1-9][0-9]{0,19}$/.test(ref)) throw new Error('Confluence Cloud read requires a numeric page ID');
+  const route = [`/wiki/api/v2/pages/${ref}?body-format=storage`, (data) =>
+    String(data?.id ?? '') === ref && typeof data?.title === 'string' && data?.status === 'current'];
+  const page = await getAtlassianCloud(account, route, options);
+  const storage = page.body?.storage;
+  return {
+    id: String(page.id), title: page.title, status: page.status, spaceId: String(page.spaceId ?? ''),
+    version: Number.isSafeInteger(page.version?.number) ? page.version.number : null,
+    body: typeof storage?.value === 'string' ? { representation: 'storage', value: storage.value } : null,
+  };
 }

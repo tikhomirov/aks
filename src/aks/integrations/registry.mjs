@@ -6,7 +6,7 @@ import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createJiraAdapter } from './providers/jira.mjs';
 import { createGithubAdapter } from './providers/github.mjs';
 import { createConfluenceAdapter } from './providers/confluence.mjs';
-import { isAtlassianCloudGateway, verifyAtlassianCloud } from './providers/atlassian-cloud-verify.mjs';
+import { isAtlassianCloudGateway, readAtlassianCloudObject, verifyAtlassianCloud } from './providers/atlassian-cloud-verify.mjs';
 
 const FACTORIES = new Map([
   ['jira', createJiraAdapter],
@@ -202,4 +202,22 @@ export async function verifyTrackerAccount(account, {
     }
     throw new HttpError(message, { method: 'GET', url: account.base_url });
   }
+}
+
+
+export async function readTrackerCloudObject(account, reference, {
+  secret,
+  p = paths(),
+  env = process.env,
+  fetchImpl,
+  timeoutMs,
+} = {}) {
+  if (!isAtlassianCloudGateway(account)) throw new Error('Reading a Cloud object requires an Atlassian Cloud gateway account');
+  if (String(account.auth_kind ?? '').trim().toLowerCase() !== 'basic') {
+    throw new Error('Atlassian Cloud verification requires Basic email and a scoped API token');
+  }
+  const token = secret ?? resolveSecret(account.secret_ref, { p, env });
+  const { authorization } = authHeaders(account, token);
+  const item = await readAtlassianCloudObject(account, reference, { secret: token, authorization, fetchImpl, timeoutMs });
+  return { ok: true, account: account.id, provider: account.provider, item };
 }

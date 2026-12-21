@@ -112,7 +112,7 @@ import {
   trackerLog,
   trackerStatus,
 } from './integrations/tracker.mjs';
-import { verifyTrackerAccount } from './integrations/registry.mjs';
+import { readTrackerCloudObject, verifyTrackerAccount } from './integrations/registry.mjs';
 import { importFromTracker, runQueuedTrackerSyncJob, runQueuedTrackerSyncJobs, syncProject } from './integrations/sync.mjs';
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
@@ -163,6 +163,7 @@ Main:
   aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]
   aks tracker add --provider github --name <id> [--url <https-url>] --repository owner/repo --auth pat|github-app --secret-env <ENV> [--app-id ID --installation-id ID]
   aks tracker list [--json] | remove <id> [--yes] | test <id>
+  aks tracker read <id> <issue-key|page-id> [--json]  # Atlassian Cloud, read only
   aks tracker doctor [--project CODE] [--json]
   aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--import off|backlog|active] [--json]
   aks tracker status [--project CODE] [--task ID] [--json]
@@ -2152,6 +2153,15 @@ export async function run(argv = process.argv.slice(2)) {
         output(result, { json, text: `Removed tracker account ${result.id}${result.bindings ? ` (${result.bindings} binding(s))` : ''}` });
         return 0;
       }
+      if (action === 'read') {
+        const [id, reference] = positional.slice(2);
+        if (!id || !reference) throw new Error('Usage: aks tracker read <account> <issue-key|page-id>');
+        const account = getTrackerAccount(memoryDb, id);
+        if (!account) throw new Error(`Tracker account not found: ${id}`);
+        const result = await readTrackerCloudObject(account, reference, { p });
+        output(result, { json, text: result.item.summary ?? result.item.title });
+        return 0;
+      }
       if (action === 'test') {
         const id = positional[2] ?? flags.name;
         if (!id || id === true) throw new Error('Need a tracker account: aks tracker test <id>');
@@ -2409,7 +2419,7 @@ export async function run(argv = process.argv.slice(2)) {
         output(result, { json, text });
         return 0;
       }
-      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, bind, doctor, sync, import, conflicts, resolve, status, log, retry`);
+      throw new Error(`Unknown tracker command: ${action}. Available: add, list, remove, test, read, bind, doctor, sync, import, conflicts, resolve, status, log, retry`);
     } finally {
       memoryDb.close();
     }
