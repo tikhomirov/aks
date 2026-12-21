@@ -82,13 +82,19 @@ import {
   verifyTask,
 } from './tasks.mjs';
 import {
+  applySkillsRouter,
   auditSkill,
   learnSkill,
   linkSkillsToAgents,
   listSkills,
+  listSkillsWithCategory,
   moveSkill,
   officialSkillsSearch,
   searchSkills,
+  setSkillCategory,
+  skillCategoriesView,
+  skillsRouterEnabled,
+  withSkillCategory,
 } from './skills.mjs';
 import { listSkillSources, syncSkills } from './sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './timers.mjs';
@@ -107,7 +113,7 @@ import {
   trackerStatus,
 } from './integrations/tracker.mjs';
 import { verifyTrackerAccount } from './integrations/registry.mjs';
-import { importFromTracker, syncProject } from './integrations/sync.mjs';
+import { importFromTracker, runQueuedTrackerSyncJob, runQueuedTrackerSyncJobs, syncProject } from './integrations/sync.mjs';
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
@@ -143,7 +149,7 @@ Main:
   aks import markdown [files...] [--project id] [--dry-run]
   aks import claude-mem [--dry-run] [--apply] [--json]
   aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum] [--archive-auto-proposed] [--proposed-older-days N]
-  aks skills list|search <topic>|sync [--update] [--force] [--dry-run] [--agent bb]|sources|learn|promote <name> [--agent bb]|archive <name>|audit [path]|curate
+  aks skills list [--category ID]|categories|category <name> <ID>|router [status|on|off] [--agent bb]|search <topic>|sync [--update] [--force] [--dry-run] [--agent bb]|sources|learn|promote <name> [--agent bb]|archive <name>|audit [path]|curate
   aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]
   aks project skills list [--all] [--json] | draft --name N --description D --body B | promote <name> | archive <name> | sync
   aks project prune-legacy [--dry-run] [--apply] [--json]
@@ -217,7 +223,8 @@ function requireProjectId(db, value) {
 
 function formatSkill(row) {
   const usage = row.usage_count ? `used ${row.usage_count}x` : 'not used';
-  return `[${row.status}] ${row.name} (${row.origin}, ${usage}) — ${truncate(row.description ?? '', 100)}`;
+  const category = row.category ? `, ${row.category}` : '';
+  return `[${row.status}] ${row.name} (${row.origin}${category}, ${usage}) — ${truncate(row.description ?? '', 100)}`;
 }
 
 function formatProject(row) {
@@ -1212,8 +1219,52 @@ export async function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     try {
       if (action === 'list' || action === 'active' || action === 'draft') {
-        const rows = action === 'list' ? listSkills(memoryDb) : memoryDb.prepare('SELECT * FROM skills WHERE status = ? ORDER BY name').all(action === 'draft' ? 'draft' : 'active');
+        const rows = action === 'list'
+          ? listSkillsWithCategory(memoryDb, { category: flags.category ?? null })
+          : listSkillsWithCategory(memoryDb, { status: action === 'draft' ? 'draft' : 'active' }).filter(() => true);
         output(rows, { json, text: rows.length ? rows.map(formatSkill).join('\n') : 'No skills.' });
+        return 0;
+      }
+      if (action === 'categories') {
+        const result = skillCategoriesView(memoryDb, { p });
+        output(result, {
+          json,
+          text: [
+            `Skills router: ${result.enabled ? 'on' : 'off'} (${result.router})`,
+            ...result.categories.map((category) => `${category.id}: ${category.count} — ${category.description}`),
+          ].join('\n'),
+        });
+        return 0;
+      }
+      if (action === 'category') {
+        const name = positional[2] ?? flags.name;
+        const category = positional[3] ?? flags.category;
+        if (!name || !category) throw new Error('Usage: aks skills category <name> <category-id>');
+        const result = setSkillCategory(memoryDb, name, category);
+        output(result, { json, text: `${result.name}: ${result.category}` });
+        return 0;
+      }
+      if (action === 'router') {
+        const sub = positional[2] ?? 'status';
+        if (!['status', 'on', 'off'].includes(sub)) throw new Error('Usage: aks skills router [status|on|off] [--agent bb]');
+        if (sub === 'status') {
+          const result = skillCategoriesView(memoryDb, { p });
+          output(result, {
+            json,
+            text: `Skills router: ${result.enabled ? 'on' : 'off'} (${result.router})\n` + result.categories.filter((c) => c.count).map((c) => `${c.id}: ${c.count}`).join(', '),
+          });
+          return 0;
+        }
+        const config = loadConfig(p);
+        const defs = agentDefinitions();
+        const extra = String(flags.agent ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+        const names = [...new Set([...(config.agents ?? []), ...extra])];
+        const targets = names.map((agent) => defs[agent]).filter(Boolean).flatMap((agent) => agent.skills);
+        const report = applySkillsRouter(memoryDb, p, targets, { enabled: sub === 'on', dryRun: flags['dry-run'] === true });
+        output(report, {
+          json,
+          text: `Skills router: ${report.enabled ? 'on' : 'off'} (${report.router}); linked changes: ${report.linked.length}`,
+        });
         return 0;
       }
       if (action === 'search') {
@@ -2231,6 +2282,24 @@ export async function run(argv = process.argv.slice(2)) {
         const offline = flags.offline === true || process.env.AKS_OFFLINE === '1' || process.env.AKS_OFFLINE === 'true';
         const dryRun = flags['dry-run'] === true;
         const wait = flags.wait === true;
+        let drainedJobs = null;
+        if (!dryRun && (flags.job !== undefined || flags['drain-jobs'] === true)) {
+          if (flags.job !== undefined) {
+            if (flags.job === true) throw new Error('Need --job <id>');
+            const jobId = Number(flags.job);
+            if (!Number.isInteger(jobId) || jobId < 1) throw new Error('--job must be a positive integer');
+            const job = await runQueuedTrackerSyncJob(memoryDb, jobId, { p });
+            output(job, { json, text: `Tracker sync job ${job.jobId}: ${job.status}` });
+            return job.status === 'error' ? 1 : 0;
+          }
+          const drained = await runQueuedTrackerSyncJobs(memoryDb, { p });
+          drainedJobs = drained.jobs;
+          if (drained.jobs.some((job) => job.status === 'error') && flags.quiet !== true && !json) {
+            for (const job of drained.jobs.filter((entry) => entry.status === 'error')) {
+              process.stderr.write(`Tracker sync job ${job.jobId} failed: ${job.error}\n`);
+            }
+          }
+        }
         let result;
         try {
           result = await syncProject(memoryDb, {
@@ -2250,6 +2319,7 @@ export async function run(argv = process.argv.slice(2)) {
           }
           throw error;
         }
+        if (drainedJobs) result = { ...result, drainedJobs };
         if (!dryRun) {
           try { recordJob(memoryDb, 'aks-tracker-sync', 'ok', result); } catch { /* ignore */ }
         }

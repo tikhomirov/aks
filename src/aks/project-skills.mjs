@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { now, sha1, slugify, writeFileAtomic } from './util.mjs';
-import { parseSkillFile, renderSkill, validateSkillContent } from './skills.mjs';
+import { parseSkillFile, renderSkill, skillsRouterEnabled, validateSkillContent, withSkillCategory } from './skills.mjs';
+import { inferSkillCategory, normalizeSkillCategory } from './skill-categories.mjs';
 
 export const PROJECT_SKILL_STATUSES = ['draft', 'active', 'archived'];
 
@@ -16,12 +17,16 @@ function skillFile(project, name) {
   return path.join(projectDir(project), name, 'SKILL.md');
 }
 
-function syncBbProjectSkillLinks(db, project, { dryRun = false } = {}) {
+function routerHidden(db, project, { p = null } = {}) {
+  return Boolean(p) && skillsRouterEnabled(p);
+}
+
+function syncBbProjectSkillLinks(db, project, { dryRun = false, p = null } = {}) {
   const report = { linked: [], removed: [] };
   if (!project?.path) return report;
   const sourceRoot = path.resolve(projectDir(project));
   const targetDir = path.join(project.path, '.bb', 'skills');
-  const rows = db.prepare('SELECT * FROM project_skills WHERE project_id = ?').all(project.id);
+  const rows = routerHidden(db, project, { p }) ? [] : db.prepare('SELECT * FROM project_skills WHERE project_id = ?').all(project.id);
   const active = new Map(rows
     .filter((row) => row.status === 'active' && fs.existsSync(row.path))
     .map((row) => [row.name, row]));
@@ -90,7 +95,7 @@ function projectRow(db, project, name) {
 }
 
 function withScope(row, scope) {
-  return row ? { ...row, scope } : null;
+  return row ? { ...withSkillCategory(row), scope } : null;
 }
 
 function readContent(file) {
@@ -126,8 +131,8 @@ export function projectSkillsList(db, project, { all = false, p = null } = {}) {
   }
 
   const effective = [
-    ...global.filter((row) => row.status === 'active'),
-    ...projectScoped.filter((row) => row.status === 'active'),
+    ...global.filter((row) => row.status === 'active').map(withSkillCategory),
+    ...projectScoped.filter((row) => row.status === 'active').map(withSkillCategory),
   ].sort((a, b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
 
   return { global, project: projectScoped, effective, conflicts };
@@ -157,7 +162,7 @@ export function projectSkillGet(db, project, { name, p = null } = {}) {
   throw new Error(`Skill not found: ${slug}`);
 }
 
-export function projectSkillDraft(db, project, { name, description, body, source = 'agent', p = null } = {}) {
+export function projectSkillDraft(db, project, { name, description, body, category = null, source = 'agent', p = null } = {}) {
   const rawName = String(name ?? '').trim();
   if (!rawName) throw new Error('name: required');
   const slug = normalizeName(rawName);
@@ -175,12 +180,15 @@ export function projectSkillDraft(db, project, { name, description, body, source
   const timestamp = now();
   const hash = sha1(content);
   const existing = projectRow(db, project, slug);
+  const skillCategory = normalizeSkillCategory(category)
+    ?? normalizeSkillCategory(existing?.category)
+    ?? inferSkillCategory({ name: slug, description: cleanDescription, path: file });
   if (existing) {
-    db.prepare(`UPDATE project_skills SET description = ?, status = 'draft', origin = 'agent', path = ?, hash = ?, updated_at = ?
-      WHERE id = ?`).run(cleanDescription, file, hash, timestamp, existing.id);
+    db.prepare(`UPDATE project_skills SET description = ?, category = ?, status = 'draft', origin = 'agent', path = ?, hash = ?, updated_at = ?
+      WHERE id = ?`).run(cleanDescription, skillCategory, file, hash, timestamp, existing.id);
   } else {
-    db.prepare(`INSERT INTO project_skills(project_id, name, description, status, origin, path, hash, created_at, updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(project.id, slug, cleanDescription, 'draft', 'agent', file, hash, timestamp, timestamp);
+    db.prepare(`INSERT INTO project_skills(project_id, name, description, category, status, origin, path, hash, created_at, updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(project.id, slug, cleanDescription, skillCategory, 'draft', 'agent', file, hash, timestamp, timestamp);
   }
   const skill = projectRow(db, project, slug);
   return { skill: withScope(skill, 'project'), existed, source };
@@ -201,8 +209,8 @@ export function projectSkillTransition(db, project, { name, action, p = null } =
   } else {
     db.prepare("UPDATE project_skills SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), row.id);
   }
-  syncBbProjectSkillLinks(db, project);
-  return withScope(projectRow(db, project, slug), 'project');
+  syncBbProjectSkillLinks(db, project, { p });
+  return withScope(withSkillCategory(projectRow(db, project, slug)), 'project');
 }
 
 export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}) {
@@ -212,7 +220,7 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
     const rows = db.prepare('SELECT * FROM project_skills WHERE project_id = ?').all(project.id);
     if (!dryRun && rows.length) db.prepare('DELETE FROM project_skills WHERE project_id = ?').run(project.id);
     report.removed = rows.map((row) => row.name);
-    report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun });
+    report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun, p });
     return report;
   }
   const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
@@ -242,19 +250,22 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
     const description = String(parsed.meta?.description ?? '').trim();
     const hash = sha1(parsed.raw);
     const existing = projectRow(db, project, name);
+    const skillCategory = normalizeSkillCategory(existing?.category)
+      ?? normalizeSkillCategory(parsed.meta?.category)
+      ?? inferSkillCategory({ name, description, path: file, meta: parsed.meta });
     if (existing) {
-      if (existing.path !== file || existing.description !== description || existing.hash !== hash) {
+      if (existing.path !== file || existing.description !== description || existing.hash !== hash || existing.category !== skillCategory) {
         if (!dryRun) {
-          db.prepare('UPDATE project_skills SET path = ?, description = ?, hash = ?, updated_at = ? WHERE id = ?')
-            .run(file, description, hash, now(), existing.id);
+          db.prepare('UPDATE project_skills SET path = ?, description = ?, category = ?, hash = ?, updated_at = ? WHERE id = ?')
+            .run(file, description, skillCategory, hash, now(), existing.id);
         }
         report.updated.push(name);
       }
     } else {
       if (!dryRun) {
         const timestamp = now();
-        db.prepare(`INSERT INTO project_skills(project_id, name, description, status, origin, path, hash, created_at, updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`).run(project.id, name, description, 'active', 'user', file, hash, timestamp, timestamp);
+        db.prepare(`INSERT INTO project_skills(project_id, name, description, category, status, origin, path, hash, created_at, updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(project.id, name, description, skillCategory, 'active', 'user', file, hash, timestamp, timestamp);
       }
       report.registered.push(name);
     }
@@ -266,7 +277,7 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
       report.removed.push(row.name);
     }
   }
-  report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun });
+  report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun, p });
   return report;
 }
 

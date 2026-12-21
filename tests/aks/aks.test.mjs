@@ -610,6 +610,7 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
       'memory_get',
       'history_search',
       'memory_remember',
+      'skills_categories',
       'skills_list',
       'skills_search',
       'skills_get',

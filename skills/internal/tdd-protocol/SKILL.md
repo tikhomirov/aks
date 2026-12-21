@@ -1,5 +1,6 @@
 ---
 name: tdd-protocol
+category: testing
 description: "Use when starting, implementing or closing a code task: executable RED → GREEN → REFACTOR cycle, DoR gate, TDD hooks and Definition of Done"
 source: aks
 version: 1.0.0

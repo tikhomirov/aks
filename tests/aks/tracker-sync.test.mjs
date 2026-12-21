@@ -550,6 +550,109 @@ test('transition update and comment operations succeed', async () => {
   }
 });
 
+test('later operation does not overtake an earlier operation waiting for retry', async () => {
+  const s = syncSandbox();
+  try {
+    const linkId = insertLink(s);
+    const earlyId = insertOp(s, {
+      operation: 'transition',
+      dedupeKey: 'transition:TRK-1:event:1',
+      linkId,
+      payload: { taskId: 'TRK-1', from: 'in_progress', to: 'blocked', status: 'blocked' },
+      availableAt: T0 + 60_000,
+    });
+    const lateId = insertOp(s, {
+      operation: 'transition',
+      dedupeKey: 'transition:TRK-1:event:2',
+      linkId,
+      payload: { taskId: 'TRK-1', from: 'blocked', to: 'in_progress', status: 'in_progress' },
+      availableAt: T0,
+    });
+    const applied = [];
+    const fetchImpl = fakeFetch((call) => {
+      if (call.path === '/rest/api/2/issue/EXT-7/transitions') {
+        if (call.method === 'GET') {
+          return json({
+            transitions: [
+              { id: '31', name: 'Blocked', to: { id: '4', name: 'Blocked' } },
+              { id: '32', name: 'In Progress', to: { id: '3', name: 'In Progress' } },
+            ],
+          });
+        }
+        applied.push(call.body.transition.id === '31' ? 'blocked' : 'in_progress');
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`);
+    });
+    const deps = { ...s.deps, fetchImpl };
+    const first = await syncProject(s.db, { project: s.project, now: T0, limit: 10, deps });
+    assert.equal(first.done, 0, 'later transition must wait behind the retrying earlier transition');
+    assert.deepEqual(applied, []);
+    assert.equal(outboxRow(s.db, lateId).status, 'pending');
+    s.db.prepare('UPDATE tracker_outbox SET available_at = ? WHERE id = ?').run(T0, earlyId);
+    const second = await syncProject(s.db, { project: s.project, now: T0, limit: 10, deps });
+    assert.equal(second.done, 2);
+    assert.deepEqual(applied, ['blocked', 'in_progress'], 'final Jira status must match AKS order');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('temporary Jira failure on early transition does not let later transition overtake in same batch', async () => {
+  const s = syncSandbox();
+  try {
+    const linkId = insertLink(s);
+    insertOp(s, {
+      operation: 'transition',
+      dedupeKey: 'transition:TRK-1:event:1',
+      linkId,
+      payload: { taskId: 'TRK-1', from: 'in_progress', to: 'blocked', status: 'blocked' },
+    });
+    insertOp(s, {
+      operation: 'transition',
+      dedupeKey: 'transition:TRK-1:event:2',
+      linkId,
+      payload: { taskId: 'TRK-1', from: 'blocked', to: 'in_progress', status: 'in_progress' },
+    });
+    const applied = [];
+    let failFirstPost = true;
+    const fetchImpl = fakeFetch((call) => {
+      if (call.path === '/rest/api/2/issue/EXT-7/transitions') {
+        if (call.method === 'GET') {
+          return json({
+            transitions: [
+              { id: '31', name: 'Blocked', to: { id: '4', name: 'Blocked' } },
+              { id: '32', name: 'In Progress', to: { id: '3', name: 'In Progress' } },
+            ],
+          });
+        }
+        if (failFirstPost) {
+          failFirstPost = false;
+          return new Response('down', { status: 503 });
+        }
+        applied.push(call.body.transition.id === '31' ? 'blocked' : 'in_progress');
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${call.method} ${call.path}`);
+    });
+    const deps = { ...s.deps, fetchImpl, random: () => 0.5 };
+    const first = await syncProject(s.db, { project: s.project, now: T0, limit: 10, deps });
+    assert.equal(first.done, 0);
+    assert.deepEqual(applied, [], 'later transition must not be delivered while earlier waits for retry');
+    const rows = s.db.prepare('SELECT * FROM tracker_outbox ORDER BY id').all();
+    assert.equal(rows[0].status, 'pending');
+    assert.equal(rows[1].status, 'pending');
+    assert.equal(rows[1].attempts, 0, 'later transition was not attempted out of order');
+    const retryAt = rows[0].available_at;
+    assert.ok(retryAt > T0);
+    const second = await syncProject(s.db, { project: s.project, now: retryAt, limit: 10, deps });
+    assert.equal(second.done, 2);
+    assert.deepEqual(applied, ['blocked', 'in_progress'], 'final Jira status matches AKS after recovery');
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('missing link marks operation dead', async () => {
   const s = syncSandbox();
   try {
@@ -734,7 +837,7 @@ test('timer registers aks-tracker-sync every 15 minutes', () => {
   const timer = files.find((entry) => entry.job === 'aks-tracker-sync' && entry.file.endsWith('.timer'));
   assert.ok(service);
   assert.ok(timer);
-  assert.match(service.content, /tracker sync --limit/);
+  assert.match(service.content, /tracker sync --direction both --drain-jobs --limit/);
   assert.match(timer.content, /OnCalendar=/);
 });
 

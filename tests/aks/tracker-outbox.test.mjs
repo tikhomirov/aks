@@ -207,14 +207,52 @@ test('status transition enqueues transition with stable dedupe key', () => {
       setTaskStatus(db, { project, taskId: 'TRK-1', status: 'in_progress' });
       const transitions = db.prepare("SELECT * FROM tracker_outbox WHERE operation = 'transition' ORDER BY id").all();
       assert.equal(transitions.length, 2);
-      assert.equal(transitions[0].dedupe_key, 'transition:TRK-1:in_progress:blocked');
+      assert.match(transitions[0].dedupe_key, /^transition:TRK-1:event:\d+$/);
       assert.deepEqual(JSON.parse(transitions[0].payload).from, 'in_progress');
       assert.equal(JSON.parse(transitions[0].payload).to, 'blocked');
-      assert.equal(transitions[1].dedupe_key, 'transition:TRK-1:blocked:in_progress');
+      assert.match(transitions[1].dedupe_key, /^transition:TRK-1:event:\d+$/);
+      assert.notEqual(transitions[1].dedupe_key, transitions[0].dedupe_key);
       const comments = db.prepare("SELECT * FROM tracker_outbox WHERE operation = 'comment'").all();
       assert.equal(comments.length, 1);
       assert.match(JSON.parse(comments[0].payload).note, /waiting for answer/);
       assert.match(comments[0].dedupe_key, /^comment:TRK-1:\d+$/);
+    } finally {
+      db.close();
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('repeated transition cycle creates one operation per event, replay of same event dedupes', () => {
+  const s = sandbox();
+  try {
+    s.init();
+    s.addTracker();
+    s.bind();
+    assert.equal(s.run(['task', 'start', 'cycle task', '--tag', 'docs']).status, 0);
+    const db = s.openAksDb();
+    try {
+      const project = currentProject(db, { cwd: s.project });
+      setTaskStatus(db, { project, taskId: 'TRK-1', status: 'blocked', note: 'wait' });
+      setTaskStatus(db, { project, taskId: 'TRK-1', status: 'in_progress' });
+      setTaskStatus(db, { project, taskId: 'TRK-1', status: 'blocked', note: 'wait again' });
+      const transitions = db.prepare("SELECT * FROM tracker_outbox WHERE operation = 'transition' ORDER BY id").all();
+      assert.equal(transitions.length, 3, 'blocked cycle must produce three transition operations');
+      assert.deepEqual(
+        transitions.map((row) => JSON.parse(row.payload).to),
+        ['blocked', 'in_progress', 'blocked'],
+      );
+      for (const row of transitions) assert.match(row.dedupe_key, /^transition:TRK-1:event:\d+$/);
+      assert.equal(new Set(transitions.map((row) => row.dedupe_key)).size, 3);
+      // Replay processing of the first blocked event (same eventId) must not add a fourth.
+      const firstEvent = db.prepare("SELECT * FROM task_events WHERE action = 'status:blocked' ORDER BY id ASC LIMIT 1").get();
+      const task = taskRow(db);
+      const replay = enqueueTrackerEvent(db, task, 'status:blocked', {
+        from: 'in_progress', to: 'blocked', eventId: firstEvent.id,
+      });
+      assert.equal(replay.length, 0);
+      assert.equal(db.prepare("SELECT * FROM tracker_outbox WHERE operation = 'transition'").all().length, 3);
     } finally {
       db.close();
     }

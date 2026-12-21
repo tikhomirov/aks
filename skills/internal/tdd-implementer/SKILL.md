@@ -1,5 +1,6 @@
 ---
 name: tdd-implementer
+category: testing
 description: "Use when making a recorded failing test pass with minimal code (GREEN) and refactoring safely without changing behavior"
 source: aks
 version: 1.0.0

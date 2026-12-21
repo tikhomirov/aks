@@ -303,17 +303,26 @@ export function enqueueTrackerEvent(db, task, action, options = {}) {
     }
 
     if (transition) {
+      // Deduplicate by the stable task-event id, not by from/to: the same
+      // transition legitimately recurs (in_progress -> blocked -> in_progress
+      // -> blocked) and each occurrence is a distinct operation. Replaying
+      // the same event reuses its id and still dedupes. Direct callers without
+      // an event id keep the legacy from/to key.
+      const eventPart = meta.eventId !== null && meta.eventId !== undefined && String(meta.eventId) !== ''
+        ? `event:${meta.eventId}`
+        : `${transition.from}:${transition.to}`;
       const entry = insertOutbox(db, binding.id, {
         taskId,
         linkId,
         operation: 'transition',
-        dedupeKey: `transition:${taskId}:${transition.from}:${transition.to}`,
+        dedupeKey: `transition:${taskId}:${eventPart}`,
         payload: {
           taskId,
           from: transition.from,
           to: transition.to,
           status: transition.to,
           score: meta.score ?? null,
+          eventId: meta.eventId ?? null,
         },
         timestamp,
         availableAt,

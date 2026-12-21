@@ -1,5 +1,6 @@
 ---
 name: memory-protocol
+category: workflow
 description: "Use when working with agent memory: what to recall before a task, where to write a fact, decision or feedback, how not to duplicate and not bloat the context"
 source: aks
 version: 2.1.0

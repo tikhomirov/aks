@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureDirs, repoRoot } from './paths.mjs';
 import { transaction } from './db.mjs';
 import { parseSkillFile, SKILL_LIMITS, validateSkillContent } from './skills.mjs';
+import { inferSkillCategory, normalizeSkillCategory } from './skill-categories.mjs';
 import { now, readJson, sha1, writeFileAtomic, writeJson } from './util.mjs';
 
 const DEFAULT_MANIFEST = path.join(repoRoot, 'skills', 'sources.json');
@@ -303,7 +304,13 @@ function discoverSkills(root) {
       const parsed = parseSkillFile(file);
       const name = String(parsed?.meta?.name ?? '').trim();
       if (parsed && /^[a-z0-9][a-z0-9-]{1,60}$/.test(name)) {
-        found.push({ name, dir, description: String(parsed.meta.description ?? '').trim() });
+        const description = String(parsed.meta.description ?? '').trim();
+        found.push({
+          name,
+          dir,
+          description,
+          category: inferSkillCategory({ name, description, path: dir, meta: parsed.meta }),
+        });
       }
       return;
     }
@@ -358,16 +365,17 @@ function upsertManagedSkill(db, p, skill, { origin, locked, sourceUrl, version, 
   const file = path.join(p.activeSkillsDir, skill.name, 'SKILL.md');
   const timestamp = now();
   const existing = db.prepare('SELECT * FROM skills WHERE name = ?').get(skill.name);
+  const category = normalizeSkillCategory(existing?.category) ?? normalizeSkillCategory(skill.category) ?? inferSkillCategory({ name: skill.name, description: skill.description, path: skill.dir });
   if (existing) {
-    db.prepare(`UPDATE skills SET path = ?, origin = ?, status = 'active', scope = 'global', description = ?, hash = ?, version = ?, source_url = ?, locked = ?, updated_at = ? WHERE id = ?`)
-      .run(file, origin, skill.description, hash, version, sourceUrl, locked ? 1 : 0, timestamp, existing.id);
+    db.prepare(`UPDATE skills SET path = ?, origin = ?, status = 'active', scope = 'global', description = ?, category = ?, hash = ?, version = ?, source_url = ?, locked = ?, updated_at = ? WHERE id = ?`)
+      .run(file, origin, skill.description, category, hash, version, sourceUrl, locked ? 1 : 0, timestamp, existing.id);
     db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)')
       .run(existing.id, 'synced', sourceUrl, timestamp);
     return existing.id;
   }
-  const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, scope, description, hash, version, source_url, locked, created_at, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(skill.name, file, origin, 'active', 'global', skill.description, hash, version, sourceUrl, locked ? 1 : 0, timestamp, timestamp);
+  const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, scope, description, category, hash, version, source_url, locked, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(skill.name, file, origin, 'active', 'global', skill.description, category, hash, version, sourceUrl, locked ? 1 : 0, timestamp, timestamp);
   const id = Number(inserted.lastInsertRowid);
   db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)')
     .run(id, 'synced', sourceUrl, timestamp);

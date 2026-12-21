@@ -1,5 +1,6 @@
 ---
 name: verifier
+category: testing
 description: "Use when independently verifying a completed code task (role tdd-verifier): rerun tests, check RED/GREEN, report, TDD and quality gates"
 source: aks
 version: 1.0.0

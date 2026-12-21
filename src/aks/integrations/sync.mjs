@@ -199,11 +199,29 @@ export function claimOps(db, {
       WHERE status = 'pending' AND available_at <= ?${scope.sql}
       ORDER BY id LIMIT ?`)
       .all(timestamp, ...scope.params, max);
+    // Per-task ordering: an operation must not overtake an earlier operation
+    // for the same task and binding that is waiting for retry (pending with
+    // a future available_at) or running elsewhere. Earlier operations inside
+    // this same candidate batch do not block: they are processed first, in
+    // id order. Terminal failed/dead rows do not block.
+    const candidateIds = rows.map((row) => Number(row.id));
+    const blockerStatement = candidateIds.length
+      ? db.prepare(`SELECT 1 FROM tracker_outbox earlier
+          WHERE earlier.tracker_project_id = ? AND earlier.task_id = ?
+            AND earlier.id < ? AND earlier.status IN ('pending', 'running')
+            AND earlier.id NOT IN (${candidateIds.map(() => '?').join(',')})
+          LIMIT 1`)
+      : null;
+    const eligible = blockerStatement
+      ? rows.filter((row) => !row.task_id || !blockerStatement.get(
+        row.tracker_project_id, row.task_id, row.id, ...candidateIds,
+      ))
+      : rows;
     const claimed = [];
     const claim = db.prepare(`UPDATE tracker_outbox
       SET status = 'running', locked_at = ?, updated_at = ?
       WHERE id = ? AND status = 'pending'`);
-    for (const row of rows) {
+    for (const row of eligible) {
       const info = claim.run(timestamp, timestamp, row.id);
       if (!info.changes) continue;
       claimed.push({
@@ -868,7 +886,22 @@ async function pushProject(db, {
         counts.budgetExhausted = true;
         return true;
       }
-      const result = await processOp(db, ordered[index], childDeps);
+      const current = ordered[index];
+      if (current.task_id) {
+        // An earlier operation for this task may have just failed back to
+        // pending/retry inside this batch; never deliver a later one first.
+        const blocker = db.prepare(`SELECT id FROM tracker_outbox
+          WHERE tracker_project_id = ? AND task_id = ? AND id < ?
+            AND status IN ('pending', 'running') LIMIT 1`)
+          .get(current.tracker_project_id, current.task_id, current.id);
+        if (blocker) {
+          releaseOps(db, [current.id], clock());
+          remaining -= 1;
+          if (remaining <= 0) return false;
+          continue;
+        }
+      }
+      const result = await processOp(db, current, childDeps);
       counts.claimed += 1;
       if (result.outcome === 'done') counts.done += 1;
       else if (result.outcome === 'dead') counts.dead += 1;
@@ -934,6 +967,136 @@ function pullSyncResult(pull, { direction = 'pull', offline = false, dryRun = fa
     ...base,
     human: `Tracker sync (${label}): ${stats}`,
   };
+}
+
+function parseJobStats(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(String(value ?? '{}'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function trackerSyncJobSummary(result, direction) {
+  const errors = Array.isArray(result?.errors)
+    ? result.errors.map((entry) => truncate(redact(String(entry?.message ?? entry ?? '')), 300)).slice(0, 20)
+    : [];
+  return {
+    direction,
+    claimed: Number(result?.claimed ?? 0),
+    done: Number(result?.done ?? 0),
+    failed: Number(result?.failed ?? 0),
+    dead: Number(result?.dead ?? 0),
+    conflicts: Number(result?.conflicts ?? 0),
+    pending: Number(result?.pending ?? 0),
+    offline: Boolean(result?.offline),
+    dryRun: Boolean(result?.dryRun),
+    budgetExhausted: Boolean(result?.budgetExhausted),
+    fetched: Number(result?.fetched ?? 0),
+    imported: Number(result?.imported ?? 0),
+    planned: Number(result?.planned ?? 0),
+    skipped: Number(result?.skipped ?? 0),
+    comments_saved: Number(result?.comments_saved ?? 0),
+    comments_skipped: Number(result?.comments_skipped ?? 0),
+    pullErrors: Number(result?.pullErrors ?? 0),
+    errors,
+    human: truncate(redact(String(result?.human ?? '')), 500),
+  };
+}
+
+function claimTrackerSyncJob(db, jobId, timestamp, excludeIds = []) {
+  const staleBefore = timestamp - STALE_RUNNING_MS;
+  return transaction(db, () => {
+    const candidates = db.prepare(`SELECT id FROM jobs
+      WHERE kind = 'aks-tracker-sync'
+        AND (status = 'queued' OR (status = 'running' AND (started_at IS NULL OR started_at <= ?)))
+        ${jobId === null || jobId === undefined ? '' : 'AND id = ?'}
+      ORDER BY id`).all(...(jobId === null || jobId === undefined ? [staleBefore] : [staleBefore, Number(jobId)]));
+    for (const candidate of candidates) {
+      if (excludeIds.includes(Number(candidate.id))) continue;
+      const info = db.prepare(`UPDATE jobs SET status = 'running', started_at = ?, error = NULL
+        WHERE id = ? AND kind = 'aks-tracker-sync'
+          AND (status = 'queued' OR (status = 'running' AND (started_at IS NULL OR started_at <= ?)))`)
+        .run(timestamp, candidate.id, staleBefore);
+      if (!info.changes) continue;
+      return db.prepare('SELECT * FROM jobs WHERE id = ?').get(candidate.id);
+    }
+    return null;
+  });
+}
+
+function finishTrackerSyncJob(db, jobId, { status, requestStats, summary = null, error = null, timestamp }) {
+  const stats = { ...requestStats };
+  if (summary) stats.result = summary;
+  delete stats.queued;
+  transaction(db, () => {
+    db.prepare(`UPDATE jobs SET status = ?, finished_at = ?, stats = ?, error = ?
+      WHERE id = ? AND status = 'running'`)
+      .run(status, timestamp, JSON.stringify(stats), error ? truncate(redact(String(error)), 500) : null, jobId);
+  });
+}
+
+async function executeClaimedTrackerSyncJob(db, claimed, deps, clock) {
+  const requestStats = parseJobStats(claimed.stats);
+  try {
+    const direction = String(requestStats.direction ?? 'push').trim().toLowerCase();
+    if (!['push', 'pull', 'both'].includes(direction)) throw new Error(`Invalid queued tracker sync direction: ${direction}`);
+    const rawLimit = Number(requestStats.limit ?? DEFAULT_SYNC_LIMIT);
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? rawLimit : DEFAULT_SYNC_LIMIT;
+    const projectRef = requestStats.projectId ?? requestStats.project ?? null;
+    const project = projectRef ? resolveProjectRow(db, projectRef) : null;
+    const result = await syncProject(db, {
+      project,
+      direction,
+      jql: requestStats.jql ?? null,
+      limit,
+      offline: Boolean(requestStats.offline),
+      dryRun: Boolean(requestStats.dryRun),
+      wait: true,
+      budgetMs: requestStats.budgetMs,
+      now: clock(),
+      deps: {
+        p: deps.p ?? paths(),
+        env: deps.env ?? process.env,
+        ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+        ...(deps.adapterFactory !== undefined ? { adapterFactory: deps.adapterFactory } : {}),
+        ...(deps.random !== undefined ? { random: deps.random } : {}),
+        ...(deps.sleep !== undefined ? { sleep: deps.sleep } : {}),
+        ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
+        now: clock,
+      },
+    });
+    const summary = trackerSyncJobSummary(result, direction);
+    finishTrackerSyncJob(db, claimed.id, { status: 'ok', requestStats, summary, error: null, timestamp: clock() });
+    return { jobId: Number(claimed.id), status: 'ok', result: summary };
+  } catch (error) {
+    const message = errorMessage(error, null);
+    finishTrackerSyncJob(db, claimed.id, { status: 'error', requestStats, summary: null, error: message, timestamp: clock() });
+    return { jobId: Number(claimed.id), status: 'error', error: message };
+  }
+}
+
+export async function runQueuedTrackerSyncJob(db, jobId, deps = {}) {
+  const clock = makeClock(deps.now);
+  const claimed = claimTrackerSyncJob(db, jobId, clock());
+  if (!claimed) return { jobId: jobId === undefined || jobId === null ? null : Number(jobId), status: 'skipped' };
+  return executeClaimedTrackerSyncJob(db, claimed, deps, clock);
+}
+
+export async function runQueuedTrackerSyncJobs(db, deps = {}) {
+  const clock = makeClock(deps.now);
+  const maxJobs = Number.isInteger(Number(deps.maxJobs)) && Number(deps.maxJobs) >= 1 ? Number(deps.maxJobs) : 10;
+  const seen = new Set();
+  const processed = [];
+  while (processed.length < maxJobs) {
+    const next = claimTrackerSyncJob(db, null, clock(), [...seen]);
+    if (!next) break;
+    seen.add(Number(next.id));
+    processed.push(await executeClaimedTrackerSyncJob(db, next, deps, clock));
+  }
+  return { processed: processed.length, jobs: processed };
 }
 
 export async function syncProject(db, {

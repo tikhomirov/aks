@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
 import { paths, repoRoot } from './paths.mjs';
 import { redact, sha1, slugify, writeFileAtomic } from './util.mjs';
+import { loadConfig, saveConfig } from './db.mjs';
+import { categorySummary, inferSkillCategory, isSkillCategory, normalizeSkillCategory, renderRouterSkill, SKILL_CATEGORIES, skillCategoryInfo } from './skill-categories.mjs';
 
 export const SKILL_LIMITS = {
   active: 60,
@@ -155,14 +157,15 @@ export function learnSkill(db, p, input = {}) {
     const hash = sha1(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : body);
     const status = draft ? 'draft' : 'active';
     const row = db.prepare('SELECT * FROM skills WHERE name = ?').get(name);
+    const category = normalizeSkillCategory(row?.category) ?? inferSkillCategory({ name, description, path: file });
     if (row) {
-      db.prepare('UPDATE skills SET path = ?, description = ?, hash = ?, status = ?, updated_at = ? WHERE id = ?')
-        .run(file, description, hash, draft ? row.status : 'active', now, row.id);
+      db.prepare('UPDATE skills SET path = ?, description = ?, category = ?, hash = ?, status = ?, updated_at = ? WHERE id = ?')
+        .run(file, description, category, hash, draft ? row.status : 'active', now, row.id);
       db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(row.id, draft ? 'updated-draft' : 'learned', input.source ?? 'agent', now);
       result.id = row.id;
     } else {
-      const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, description, hash, created_at, updated_at)
-        VALUES(?,?,?,?,?,?,?,?)`).run(name, file, 'agent', status, description, hash, now, now);
+      const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, description, category, hash, created_at, updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`).run(name, file, 'agent', status, description, category, hash, now, now);
       result.id = Number(inserted.lastInsertRowid);
       db.prepare('INSERT INTO skill_events(skill_id, action, note, created_at) VALUES(?,?,?,?)').run(result.id, 'created', input.source ?? 'agent', now);
     }
@@ -206,14 +209,15 @@ export function registerExternalSkill(db, p, input = {}) {
   const hash = sha1(parsed.raw);
   const existing = db.prepare('SELECT * FROM skills WHERE name = ?').get(name);
   if (existing) return existing;
-  const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, scope, description, hash, source_url, version, created_at, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+  const inserted = db.prepare(`INSERT INTO skills(name, path, origin, status, scope, description, category, hash, source_url, version, created_at, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     name,
     file,
     input.origin ?? 'external',
     input.status ?? 'draft',
     input.scope ?? 'global',
     parsed.meta.description ?? '',
+    inferSkillCategory({ name, description: parsed.meta.description ?? '', path: file, meta: parsed.meta }),
     hash,
     input.sourceUrl ?? null,
     input.version ?? null,
@@ -381,21 +385,240 @@ export function auditSkill(file) {
   };
 }
 
+export const SKILL_ROUTER_NAME = 'skill-router';
+
+export function routerSkillRoot(p) {
+  return path.join(p.skillsDir, 'router');
+}
+
+export function routerSkillDir(p) {
+  return path.join(routerSkillRoot(p), SKILL_ROUTER_NAME);
+}
+
+export function skillsRouterEnabled(p) {
+  return loadConfig(p).skillsRouter?.enabled === true;
+}
+
+export function skillRowCategory(row) {
+  const explicit = normalizeSkillCategory(row?.category);
+  if (explicit) return explicit;
+  const parsed = row?.path && fs.existsSync(row.path) ? parseSkillFile(row.path) : null;
+  return inferSkillCategory({
+    name: row?.name ?? '',
+    description: row?.description ?? '',
+    path: row?.path ?? null,
+    meta: parsed?.meta ?? null,
+  });
+}
+
+export function withSkillCategory(row) {
+  return row ? { ...row, category: skillRowCategory(row) } : row;
+}
+
+export function listSkillsWithCategory(db, { category = null, status = null, query = '' } = {}) {
+  const wanted = category === null || category === undefined || category === ''
+    ? null
+    : normalizeSkillCategory(category);
+  if (category !== null && category !== undefined && category !== '' && !wanted) {
+    throw new Error(`Unknown category: ${category}. Categories are fixed; a person must add new ones to the registry.`);
+  }
+  const needle = String(query ?? '').trim().toLowerCase();
+  const rows = db.prepare('SELECT * FROM skills ORDER BY status, name').all()
+    .filter((row) => !status || row.status === status)
+    .map(withSkillCategory)
+    .filter((row) => !wanted || row.category === wanted)
+    .filter((row) => !needle || `${row.name} ${row.description ?? ''} ${row.category}`.toLowerCase().includes(needle));
+  return rows;
+}
+
+export function skillCategoriesView(db, { p = null, projectRows = [] } = {}) {
+  const rows = db.prepare("SELECT * FROM skills WHERE status = 'active'").all().map(withSkillCategory);
+  const projectActive = projectRows.filter((row) => !row.status || row.status === 'active').map(withSkillCategory);
+  return {
+    enabled: p ? skillsRouterEnabled(p) : false,
+    router: SKILL_ROUTER_NAME,
+    categories: categorySummary([...rows, ...projectActive]),
+    registry: SKILL_CATEGORIES,
+  };
+}
+
+export function setSkillCategory(db, name, category) {
+  const slug = slugify(name);
+  if (!slug) throw new Error('Skill name is required');
+  if (!isSkillCategory(category)) {
+    throw new Error(`Unknown category: ${category}. Categories are fixed; a person must add new ones to the registry.`);
+  }
+  const row = db.prepare('SELECT * FROM skills WHERE name = ?').get(slug);
+  if (!row) throw new Error(`Skill not found: ${slug}`);
+  db.prepare('UPDATE skills SET category = ?, updated_at = ? WHERE id = ?').run(category, Date.now(), row.id);
+  return { name: slug, category, skill: withSkillCategory(db.prepare('SELECT * FROM skills WHERE id = ?').get(row.id)) };
+}
+
+export function writeRouterSkill(p, rows = [], { dryRun = false } = {}) {
+  const dir = routerSkillDir(p);
+  const file = path.join(dir, 'SKILL.md');
+  const content = renderRouterSkill({ categories: categorySummary(rows) });
+  if (!dryRun) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileAtomic(file, content);
+  }
+  return file;
+}
+
+export function removeRouterSkill(p, { dryRun = false } = {}) {
+  if (!dryRun) fs.rmSync(routerSkillRoot(p), { recursive: true, force: true });
+  return routerSkillDir(p);
+}
+
+function withinPath(value, root) {
+  return Boolean(value && root && (value === root || value.startsWith(`${root}${path.sep}`)));
+}
+
+function syncProjectBbLinksForRouter(db, p, { enabled, dryRun = false } = {}) {
+  const report = { linked: [], removed: [] };
+  let projects = [];
+  try {
+    projects = db.prepare('SELECT id, path FROM projects WHERE path IS NOT NULL').all();
+  } catch {
+    return report;
+  }
+  let hasTable = false;
+  try {
+    hasTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_skills'").get());
+  } catch { hasTable = false; }
+  for (const project of projects) {
+    if (!project.path) continue;
+    const sourceRoot = path.resolve(project.path, '.agents', 'skills');
+    const targetDir = path.join(project.path, '.bb', 'skills');
+    if (enabled) {
+      if (!fs.existsSync(targetDir)) continue;
+      for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
+        if (!entry.isSymbolicLink()) continue;
+        const link = path.join(targetDir, entry.name);
+        const resolved = (() => { try { return path.resolve(targetDir, fs.readlinkSync(link)); } catch { return null; } })();
+        if (!withinPath(resolved, sourceRoot)) continue;
+        if (!dryRun) fs.unlinkSync(link);
+        report.removed.push(link);
+      }
+      continue;
+    }
+    if (!hasTable) continue;
+    const rows = db.prepare("SELECT * FROM project_skills WHERE project_id = ? AND status = 'active'").all(project.id);
+    for (const row of rows) {
+      const desired = path.resolve(path.dirname(row.path));
+      if (!fs.existsSync(desired)) continue;
+      const link = path.join(targetDir, row.name);
+      const existing = fs.lstatSync(link, { throwIfNoEntry: false });
+      if (existing) {
+        const resolved = existing.isSymbolicLink()
+          ? (() => { try { return path.resolve(targetDir, fs.readlinkSync(link)); } catch { return null; } })()
+          : null;
+        if (resolved === desired) continue;
+        if (!existing.isSymbolicLink() || !withinPath(resolved, sourceRoot)) continue;
+        if (!dryRun) fs.unlinkSync(link);
+      }
+      if (!dryRun) {
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.symlinkSync(path.relative(targetDir, desired), link, 'dir');
+      }
+      report.linked.push(link);
+    }
+  }
+  return report;
+}
+
+export function applySkillsRouter(db, p, targets, { enabled, dryRun = false } = {}) {
+  const config = loadConfig(p);
+  const next = { ...config, skillsRouter: { ...(config.skillsRouter ?? {}), enabled: Boolean(enabled) } };
+  if (!dryRun) saveConfig(next, p);
+  const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
+  if (enabled) writeRouterSkill(p, rows, { dryRun });
+  else removeRouterSkill(p, { dryRun });
+  const linked = linkSkillsToAgents(db, p, targets, { dryRun });
+  const projectLinks = syncProjectBbLinksForRouter(db, p, { enabled, dryRun });
+  return {
+    enabled: Boolean(enabled),
+    router: SKILL_ROUTER_NAME,
+    linked,
+    projectLinks,
+    categories: categorySummary(rows),
+    dryRun,
+  };
+}
+
 export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = null } = {}) {
   const report = [];
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
   const selected = names ? rows.filter((row) => names.includes(row.name)) : rows;
   const activeNames = new Set(rows.map((row) => row.name));
   const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
-  for (const target of targets) {
-    const dir = typeof target === 'string' ? target : target.path;
+  const routerRootPath = p?.skillsDir ? path.resolve(routerSkillRoot(p)) : null;
+  const routerEnabled = Boolean(p) && skillsRouterEnabled(p);
+  const targetDirs = targets.map((target) => (typeof target === 'string' ? target : target.path));
+  const resolvedTarget = (link, dir) => {
+    try {
+      return path.resolve(dir, fs.readlinkSync(link));
+    } catch {
+      return null;
+    }
+  };
+  const within = (value, root) => Boolean(value && root && (value === root || value.startsWith(`${root}${path.sep}`)));
+  if (routerEnabled) {
+    const routerFile = writeRouterSkill(p, rows, { dryRun });
+    const routerDir = path.dirname(routerFile);
+    for (const dir of targetDirs) {
+      if (fs.existsSync(dir)) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isSymbolicLink() || entry.name === SKILL_ROUTER_NAME) continue;
+          const link = path.join(dir, entry.name);
+          const resolved = resolvedTarget(link, dir);
+          if (within(resolved, activeRoot)) {
+            if (!dryRun) fs.unlinkSync(link);
+            report.push({ target: link, action: 'removed' });
+          }
+        }
+      }
+      const link = path.join(dir, SKILL_ROUTER_NAME);
+      const existing = fs.lstatSync(link, { throwIfNoEntry: false });
+      if (existing) {
+        const resolved = existing.isSymbolicLink() ? resolvedTarget(link, dir) : null;
+        if (resolved && path.resolve(resolved) === path.resolve(routerDir)) {
+          report.push({ target: link, action: 'kept' });
+          continue;
+        }
+        if (existing.isSymbolicLink() && within(resolved, routerRootPath)) {
+          if (!dryRun) fs.unlinkSync(link);
+        } else {
+          report.push({ target: link, action: 'conflict-skipped' });
+          continue;
+        }
+      }
+      if (!dryRun) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        fs.symlinkSync(path.resolve(routerDir), link, 'dir');
+      }
+      report.push({ target: link, action: 'linked' });
+    }
+    return report;
+  }
+  for (const dir of targetDirs) {
+    // Turning the router off restores the direct catalog and removes the router link.
+    const routerLink = path.join(dir, SKILL_ROUTER_NAME);
+    const routerExisting = fs.lstatSync(routerLink, { throwIfNoEntry: false });
+    if (routerExisting?.isSymbolicLink()) {
+      const resolved = resolvedTarget(routerLink, dir);
+      if (within(resolved, routerRootPath)) {
+        if (!dryRun) fs.unlinkSync(routerLink);
+        report.push({ target: routerLink, action: 'removed' });
+      }
+    }
     for (const row of selected) {
       const link = path.join(dir, row.name);
       const src = path.dirname(row.path);
       if (!fs.existsSync(src)) continue;
       const existing = fs.lstatSync(link, { throwIfNoEntry: false });
       if (existing) {
-        const isOurs = existing.isSymbolicLink() && path.resolve(path.dirname(link), fs.readlinkSync(link)) === path.resolve(src);
+        const isOurs = existing.isSymbolicLink() && path.resolve(dir, fs.readlinkSync(link)) === path.resolve(src);
         if (isOurs) continue;
         report.push({ target: link, action: 'conflict-skipped' });
         continue;
@@ -410,12 +633,8 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isSymbolicLink() || activeNames.has(entry.name)) continue;
         const link = path.join(dir, entry.name);
-        let resolved = null;
-        try {
-          // readlink works for broken links too: the skill directory is already archived.
-          resolved = path.resolve(path.dirname(link), fs.readlinkSync(link));
-        } catch { resolved = null; }
-        if (!resolved || (resolved !== activeRoot && !resolved.startsWith(`${activeRoot}${path.sep}`))) continue;
+        const resolved = resolvedTarget(link, dir);
+        if (!within(resolved, activeRoot)) continue;
         if (!dryRun) fs.unlinkSync(link);
         report.push({ target: link, action: 'removed' });
       }

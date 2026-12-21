@@ -18,10 +18,10 @@ export const JOBS = [
   { name: 'aks-doctor', command: 'doctor --quiet', calendar: 'Mon *-*-* 06:10:00', cron: '10 6 * * 1', description: 'AKS: state check' },
   {
     name: 'aks-tracker-sync',
-    command: 'tracker sync --limit 20 --budget-ms 5000 --quiet',
+    command: 'tracker sync --direction both --drain-jobs --limit 20 --budget-ms 5000 --quiet',
     calendar: `*-*-* *:00/${TRACKER_SYNC_INTERVAL_MINUTES}:00`,
     cron: `*/${TRACKER_SYNC_INTERVAL_MINUTES} * * * *`,
-    description: 'AKS: push pending tracker operations',
+    description: 'AKS: drain queued tracker sync jobs, push pending operations and pull',
   },
 ];
 
