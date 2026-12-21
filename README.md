@@ -2,6 +2,8 @@
 
 # AKS — Agent Knowledge System
 
+[Standalone MCP profiles and compatibility](docs/architecture/BASELINE.md) · `aks modules`
+
 > [!NOTE]
 > **Beta · Active development.** Features and interfaces may change.
 

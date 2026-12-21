@@ -1,3 +1,4 @@
+import { moduleStatus } from './modules.mjs';
 import readline from 'node:readline';
 import fs from 'node:fs';
 import { loadConfig, openHistory, openMemory } from './db.mjs';
@@ -577,6 +578,7 @@ function respondError(id, code, message) {
 }
 
 export function startMcp() {
+  const allowed = new Set(MCP_DISABLED ? [] : moduleStatus(paths(), process.env.AKS_PROJECT_ID).tools);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     if (!line.trim()) return;
@@ -601,9 +603,16 @@ export function startMcp() {
       } else if (method === 'ping') {
         respond(id, {});
       } else if (method === 'tools/list') {
-        respond(id, { tools: MCP_DISABLED ? [] : TOOLS });
+        respond(id, { tools: TOOLS.filter(tool => allowed.has(tool.name)) });
       } else if (method === 'tools/call') {
         try {
+          const name = params?.name;
+          if (!MCP_DISABLED && TOOLS.some(tool => tool.name === name)) {
+            const project = params?.arguments?.project;
+            if (!allowed.has(name) || (project && !moduleStatus(paths(), project).tools.includes(name))) {
+              throw new Error('Tool disabled by module configuration: ' + name);
+            }
+          }
           const text = callTool(params?.name, params?.arguments ?? {});
           respond(id, { content: [{ type: 'text', text }] });
         } catch (error) {

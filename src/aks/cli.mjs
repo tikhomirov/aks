@@ -11,6 +11,7 @@ import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateCl
 import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
+import { configureModules } from './modules.mjs';
 import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
 import { handoff as createHandoff, taskBoard } from './board.mjs';
@@ -423,6 +424,10 @@ export async function run(argv = process.argv.slice(2)) {
     return 0;
   }
 
+  if (command === 'modules') {
+    output(configureModules(p, positional.slice(1), flags), { json: true });
+    return 0;
+  }
   if (command === 'mcp') {
     startMcp();
     return 0;

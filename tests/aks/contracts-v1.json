@@ -1,0 +1,664 @@
+{
+  "version": 1,
+  "api": [
+    "bindProject",
+    "board",
+    "claim",
+    "close",
+    "conflicts",
+    "cycleClose",
+    "cycleGet",
+    "cycleList",
+    "cycleStart",
+    "cycleStatus",
+    "decisionCreate",
+    "decisionList",
+    "decisionReopen",
+    "decisionResolve",
+    "forget",
+    "get",
+    "graph",
+    "handoff",
+    "history",
+    "memoryMetrics",
+    "planCreate",
+    "planGet",
+    "planList",
+    "projectSkillDraft",
+    "projectSkillGet",
+    "projectSkillTransition",
+    "projectSkillsList",
+    "projectSkillsSync",
+    "projectStatus",
+    "rebindProject",
+    "recall",
+    "release",
+    "remember",
+    "resolveProject",
+    "resolveProjectContext",
+    "retro",
+    "semanticReindex",
+    "semanticStatus",
+    "semanticUpdate",
+    "strategyCreate",
+    "strategyGet",
+    "strategyList",
+    "taskArtifactAdd",
+    "taskArtifactDelete",
+    "taskArtifactUpdate",
+    "taskArtifacts",
+    "taskAssign",
+    "taskCheck",
+    "taskCommentAdd",
+    "taskCommentDelete",
+    "taskCommentUpdate",
+    "taskComments",
+    "taskCoverage",
+    "taskDone",
+    "taskGet",
+    "taskList",
+    "taskMutation",
+    "taskRecordTest",
+    "taskReopen",
+    "taskRepair",
+    "taskReport",
+    "taskRun",
+    "taskSetDor",
+    "taskStart",
+    "taskUnblock",
+    "taskVerify",
+    "tddStatus",
+    "version"
+  ],
+  "tools": [
+    {
+      "name": "memory_recall",
+      "description": "Find saved facts, decisions, rules and preferences. On request only; returns short cards within budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Question or keywords"
+          },
+          "brief": {
+            "type": "boolean",
+            "description": "Card titles only"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "scope": {
+            "type": "string",
+            "description": "global, domain, project, task, agent or comma-separated list"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID; do not specify for the current one"
+          },
+          "taskId": {
+            "type": "string",
+            "description": "Task identity for task-scoped recall"
+          },
+          "agentId": {
+            "type": "string",
+            "description": "Agent identity for agent-scoped recall"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "memory_get",
+      "description": "Read one memory record fully by ID (e.g. m_12).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "history_search",
+      "description": "Search through past dialogs and tasks (raw history). Only when you need to recall a discussion.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "days": {
+            "type": "number"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "memory_remember",
+      "description": "Save a fact, decision, rule or user feedback. Do not save secrets. The project must be registered or passed explicitly (or via AKS_PROJECT_ID).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "global, domain, project, task or agent"
+          },
+          "type": {
+            "type": "string",
+            "description": "preference, decision, fact, rule, feedback, lesson, negative, reference or state"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string",
+            "description": "shared, private or handoff"
+          },
+          "pin": {
+            "type": "boolean"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "skills_categories",
+      "description": "List fixed AKS skill categories with active skill counts. Use first when the skills router hides the full catalog.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "skills_list",
+      "description": "List active AKS skills available across agents and projects. Use before creating a new skill to avoid duplicates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional filter by name or description"
+          },
+          "category": {
+            "type": "string",
+            "description": "Optional fixed category id (see skills_categories)"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "skills_search",
+      "description": "Search active AKS skills and optionally online skills.sh suggestions. Online results are only suggestions; ask the person before installing anything.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Also query skills.sh (may use network)"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "skills_get",
+      "description": "Read one active AKS skill by name (procedure text).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "task_board",
+      "description": "Read the shared board of a task: pinned context and handoffs between roles. Use before starting or verifying work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "Task ID such as ABC-1"
+          },
+          "since": {
+            "type": "number",
+            "description": "Only items updated at or after this memory event ID"
+          },
+          "maxTokens": {
+            "type": "number"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID; do not specify for the current one"
+          },
+          "agentId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      }
+    },
+    {
+      "name": "skills_learn",
+      "description": "Create a global draft skill (not active until a person promotes it) after a repeatable multi-step procedure. Use a name, a \"Use when …\" description, and the procedure body. Project procedures belong in project skills (`aks project skills draft`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "strategy",
+      "description": "Work with AKS strategies for the current project: create, list or get a strategy (vision, value, differentiation, goals, metrics, guardrails).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "list",
+              "get"
+            ]
+          },
+          "id": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "vision": {
+            "type": "string"
+          },
+          "valueProposition": {
+            "type": "string"
+          },
+          "differentiation": {
+            "type": "string"
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guardrails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "horizon": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "plan",
+      "description": "Work with AKS plans for the current project: create, list or get a plan linked to a strategy with scope, assumptions, risks and rollback.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "list",
+              "get"
+            ]
+          },
+          "id": {
+            "type": "number"
+          },
+          "strategyId": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "assumptions": {
+            "type": "string"
+          },
+          "risks": {
+            "type": "string"
+          },
+          "rollbackPlan": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "cycle",
+      "description": "Run AKS development cycles: start, close, list, get or check stop-rule status with hypothesis, baseline, evaluation, verdict, metrics delta and guardrail violations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "close",
+              "list",
+              "get",
+              "status"
+            ]
+          },
+          "id": {
+            "type": "number"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "strategy",
+              "planning",
+              "implementation"
+            ]
+          },
+          "strategyId": {
+            "type": "number"
+          },
+          "planId": {
+            "type": "number"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "baseline": {
+            "type": "string"
+          },
+          "guardrails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parentCycleId": {
+            "type": "number"
+          },
+          "evaluation": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "iterate",
+              "revert",
+              "stop"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "patience": {
+            "type": "number"
+          },
+          "minDelta": {
+            "type": "number"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "decision",
+      "description": "Work with AKS decisions: create a decision with options, list open/resolved decisions, resolve or reopen it. Blocking decisions block task start and unblock until resolved.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "list",
+              "resolve",
+              "reopen"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "project",
+              "global"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "choice": {
+            "type": "number"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  ],
+  "help": [
+    "  aks init [--dry-run] [--yes] [--agents opencode,claude] [--no-import] [--no-skills] [--update-skills] [--no-timers] [--keep-claude-mem] [--offline]",
+    "  aks remember \"text\" [--scope global|domain|project|task|agent] [--type ...] [--channel shared|private|handoff] [--agent-id A] [--pin] [--key k] [--replace] [--project id]",
+    "  aks recall \"question\" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]",
+    "  aks handoff --task <ID> --from R --to R --summary \"text\" [--artifact P] [--question Q] [--next S]",
+    "  aks board --task <ID> [--since EVENT] [--max-tokens N] [--json]",
+    "  aks conflicts [--all] [--json]",
+    "  aks claim <id> --agent-id A [--ttl-minutes N] [--json]",
+    "  aks release <id> --agent-id A [--force] [--json]",
+    "  aks agent list|register <id> --role R [--name N]|grant <id> --namespace NS [--project P] [--read] [--write] [--admin]|revoke <id> --namespace NS [--project P]",
+    "  aks decision create --key K --title T --context C --options \"A|B\" [--scope project|global] [--blocking] | list [--status S] | resolve <id> --choice N --rationale R | reopen <id>",
+    "  aks drift flag --memory <id> --observation \"code vs rule\" [--evidence E] [--task ID] | list [--all] | resolve <id> --accept|--reject --role human [--rule \"new rule\"] [--note N]",
+    "  aks strategy create --title T --vision V --value V --differentiation D --goals \"A|B\" --metrics \"m=1\" --guardrails \"coverage>=80\" | list | show <id>",
+    "  aks plan create [--strategy ID] --title T --goal G [--scope S] [--risks R] [--rollback B] | list | show <id>",
+    "  aks cycle start --kind strategy|planning|implementation --hypothesis H [--plan ID] [--strategy ID] [--task ID] --baseline \"score=7;coverage=88\" --guardrails \"coverage>=80\" | close <id> --evaluation \"score=8;coverage=90\" --verdict keep|iterate|revert|stop | list | status [--plan ID] [--patience 2]",
+    "  aks semantic status | semantic reindex [--force] [--limit N]",
+    "  aks memory metrics [--json]",
+    "  aks graph [--project ID|CODE] [--projects A,B] [--scope S] [--type T] [--status S] [--channel C] [--agent ID] [--days N] [--pinned] [--conflicts] [--search Q] [--limit N] [--json]",
+    "  aks get <id> [--full] [--json]",
+    "  aks forget <id> | aks resolve <id> [--reject] | aks feedback <id> --helpful|--wrong",
+    "  aks history \"question\" [--brief] [--agent opencode] [--days N] [--limit N] [--json]",
+    "  aks session <id>",
+    "  aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]",
+    "  aks import markdown [files...] [--project id] [--dry-run]",
+    "  aks import claude-mem [--dry-run] [--apply] [--json]",
+    "  aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum] [--archive-auto-proposed] [--proposed-older-days N]",
+    "  aks skills list [--category ID]|categories|category <name> <ID>|router [status|on|off] [--agent bb]|search <topic>|sync [--update] [--force] [--dry-run] [--agent bb]|sources|learn|promote <name> [--agent bb]|archive <name>|audit [path]|curate",
+    "  aks project init --code ABC [--name N] [--skills a,b|none] [--upgrade] [--force] [--dry-run] [--migrate-docs full|partial|none]",
+    "  aks project skills list [--all] [--json] | draft --name N --description D --body B | promote <name> | archive <name> | sync",
+    "  aks project prune-legacy [--dry-run] [--apply] [--json]",
+    "  aks project prune-noise [--dry-run] [--apply] [--json]",
+    "  aks project merge --from <id|code|path> --to <id|code|path> [--apply] [--json]",
+    "  aks project quality [--upgrade] [--dry-run]   # show or safely add missing quality.yml sections",
+    "  aks project rebind --server <id> --external <id> --to <id|code|path> [--from <id>] [--dry-run]",
+    "  aks project list|info|status|current [--json]",
+    "  aks project numbering [--project ID] [--json] | numbering set --start N [--project ID]",
+    "  aks project unarchive <id|code>",
+    "  aks tracker add --provider jira --name <id> --url <https-url> --auth pat --secret-env <ENV> [--email E]",
+    "  aks tracker add --provider github --name <id> [--url <https-url>] --repository owner/repo --auth pat|github-app --secret-env <ENV> [--app-id ID --installation-id ID]",
+    "  aks tracker list [--json] | remove <id> [--yes] | test <id>",
+    "  aks tracker doctor [--project CODE] [--json]",
+    "  aks tracker bind --tracker <id> --external <KEY> --project <CODE> [--external-id ID] [--direction push|pull|both|off] [--import off|backlog|active] [--json]",
+    "  aks tracker status [--project CODE] [--task ID] [--json]",
+    "  aks tracker log [--limit N] [--json]",
+    "  aks tracker retry <outbox-id> [--json]",
+    "  aks tracker sync [--project CODE] [--limit N] [--offline] [--wait] [--dry-run] [--direction push|pull|both] [--jql \"JQL\"] [--json]",
+    "  aks tracker import [--project CODE] [--binding N] [--jql \"JQL\"] [--limit N] [--dry-run] [--preserve-number] [--json]",
+    "  aks tracker conflicts [--project CODE] [--all] [--json]",
+    "  aks tracker resolve <id> --local|--remote|--merge [--note \"...\"] [--json]",
+    "  aks docs bind --tracker <id> --space <KEY> --project <CODE> [--root-page <ID>] [--knowledge manual|off] [--json]",
+    "  aks docs push [--project <CODE>] [--tracker <id>] [--kind report|knowledge|handoff] [--task <ID>] [--dry-run] [--json]",
+    "  aks docs pull [--project <CODE>] [--tracker <id>] [--binding <N>] [--kind knowledge] [--limit N] [--dry-run] [--json]",
+    "  aks docs status [--project <CODE>] [--json]",
+    "  aks task start \"description\" [--tag code|docs|non-code] [--kind code|docs|non-code] [--role R] [--assignee A] [--require-failing-test] | assign <ID> --role R [--assignee A] | list [--status S] | show <ID> | status <ID> <S>",
+    "  aks task done <ID> [--score N --report] [--operation-id ID] [--expected-revision N] | reopen <ID> | unblock <ID> | report <ID> | sync",
+    "  aks task set-dor --task <ID> --field <name> --value <value> | verify --task <ID> [--fail] [--confirm-human --role human] | tdd-status --task <ID>",
+    "  aks task run --task <ID> --name <name> --kind test|check [--type unit|integration|e2e|contract] --command \"CMD\" --expect pass|fail [--reason TEXT] [--actor ID] [--timeout MS] [--operation-id ID] [--expected-revision N]",
+    "  aks task comment add <ID> --body \"...\" [--author A] [--source S] [--external-id ID] [--source-ref REF] [--json]",
+    "  aks task comment list <ID> [--json] | update <comment-id> --body \"...\" [--author A] [--json] | delete <comment-id> --yes [--json]",
+    "  aks task artifact add <ID> --name NAME (--path FILE|--url URL) [--kind K] [--source S] [--external-id ID] [--metadata JSON] [--json]",
+    "  aks task artifact list <ID> [--json] | update <artifact-id> [--name N] [--kind K] [--path P] [--url U] [--metadata JSON] [--json] | delete <artifact-id> --yes [--json]",
+    "  aks test record --task <ID> --status failing|passing --name <name> [--type unit|integration|e2e|contract] | repair --task <ID> [--error text]",
+    "  aks test coverage --task <ID> --percent N | mutation --task <ID> --score N | status --task <ID>",
+    "  aks check record --task <ID> --name <name> --status passed|failed [--command CMD] [--output TEXT] | status --task <ID>",
+    "  aks policy print [bootstrap|routing] | aks policy sync",
+    "  aks doctor [--project] [--quiet] [--json]",
+    "  aks backup [--dry-run] [--keep N] | aks backup restore <stamp> [--dry-run] | aks timers install|remove|status | aks stats",
+    "  aks eval list | aks eval run --cmd \"...\" [--runs 3] [--only id]",
+    "  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version"
+  ],
+  "schemas": [
+    "0d50bc34e1932fc0257422b224ce6fc46cd3db0c2c3d49d904e8f1d11c9c6af9",
+    "a22dc87cd02e2221d818575e868571cd1abcbe9175a48ef93a216a9d4cf72151"
+  ]
+}
