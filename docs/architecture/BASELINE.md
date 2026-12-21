@@ -32,8 +32,9 @@ Custom начинает с пустого списка. Для истории и
 Поле source указывает источник, blockedBy перечисляет отключённые зависимости.
 Сброс всего раздела проекта восстанавливает наследование. Сброс глобального раздела сохраняет проекты.
 
-На этом этапе фильтрация действует в standalone MCP и для CLI-команд всех модулей каталога
-(см. раздел «CLI-модульная фильтрация» ниже); API, встроенный runtime BB и фоновые процессы
+На этом этапе фильтрация действует в standalone MCP, для CLI-команд всех модулей каталога
+(см. раздел «CLI-модульная фильтрация» ниже) и при установке фоновых заданий по
+глобальной конфигурации (см. раздел «Timers и модули» ниже); API и встроенный runtime BB
 пока работают по прежним правилам.
 
 ## Изменения после исходного снимка
@@ -172,6 +173,39 @@ git diff --check
 
 ```sh
 node --test tests/aks/modules.test.mjs tests/aks/cli-module-gating.test.mjs tests/aks/architecture.test.mjs
+npm test
+npm run check
+git diff --check
+```
+
+## Timers и модули
+
+`src/aks/timers.mjs` связывает каждое фоновое задание с владельцем-модулем:
+`aks-capture` → `history`, `aks-reflect` и `aks-maintain` → `memory`,
+`aks-curator` → `skills`, `aks-tracker-sync` → `integrations`;
+`aks-backup` и `aks-doctor` закреплены за Core Operations и ставятся всегда.
+
+При `aks init` и `aks timers install` учитывается только глобальная конфигурация
+(`resolveModules(readStoredConfig(p).modules)` без проектного контекста):
+
+- задания активных модулей (включая Core Operations) создаются и обновляются как раньше;
+- задания отключённых или приостановленных модулей не создаются, а их ранее созданные
+  unit-файлы удаляются с записью `action: 'removed'` в отчёте; при `--dry-run`
+  отчёт содержит `would-remove`, а файлы не изменяются;
+- `systemctl --user enable --now` получает только активные timer-ы, cron fallback
+  содержит только строки активных заданий; для отключённых timer-ы отключаются;
+- повторный `installTimers` идемпотентен (`kept`), после `aks modules enable <id> --global`
+  файлы задания возвращаются; проектные overrides на установку не влияют;
+- `removeTimers` по-прежнему удаляет unit-файлы всех известных заданий;
+- профиль Legacy сохраняет 14 файлов для 7 заданий; Minimal ставит 4 задания
+  (`aks-reflect`, `aks-maintain`, `aks-backup`, `aks-doctor`), без Skills, History и
+  Integrations; `init --no-timers` установку не выполняет; `tests/aks/contracts-v1.json`
+  не менялся.
+
+Проверки:
+
+```sh
+node --test tests/aks/timers-modules.test.mjs tests/aks/modules.test.mjs
 npm test
 npm run check
 git diff --check
