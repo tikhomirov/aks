@@ -12,6 +12,7 @@ import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
 import { assertModuleAvailable, configureModules, moduleStatus } from './modules.mjs';
+import { applySkillsModuleState } from './module-lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
 import { handoff as createHandoff, taskBoard } from './board.mjs';
@@ -439,7 +440,14 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'modules') {
-    output(configureModules(p, positional.slice(1), flags), { json: true });
+    const actionArgs = positional.slice(1);
+    const skillsActiveBefore = moduleStatus(p, undefined).modules.skills?.active === true;
+    const result = configureModules(p, actionArgs, flags);
+    if (actionArgs.length > 0 && flags['dry-run'] !== true) {
+      const skillsActiveAfter = moduleStatus(p, undefined).modules.skills?.active === true;
+      if (skillsActiveBefore !== skillsActiveAfter) applySkillsModuleState(p);
+    }
+    output(result, { json: true });
     return 0;
   }
   if (command === 'mcp') {

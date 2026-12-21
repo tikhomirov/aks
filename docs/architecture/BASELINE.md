@@ -72,10 +72,22 @@ CLI-командами `skills` и `project skills` через поверхно�
 инструменты MCP возвращаются, данные остаются на месте. Профиль и `--dry-run`
 не меняют состояние до фактической записи конфигурации.
 
+Глобальное отключение Skills (`--global`, профиль или сброс глобальной
+секции, меняющий активность Skills) применяет состояние через
+`applySkillsModuleState` из `src/aks/module-lifecycle.mjs` (композиционный
+слой Operations, Core не импортирует доменные модули). Управляемые
+symlink-ссылки в каталогах агентов, ведущие в `activeSkillsDir` или
+`routerSkillRoot(p)` (включая `skill-router`), и ссылки `.bb/skills` проектов
+на `.agents/skills` снимаются. Файлы навыков, источники, router-файлы и записи
+таблиц `skills`/`project_skills` сохраняются. При повторном глобальном
+включении ссылки восстанавливаются идемпотентно, существующие конфликты не
+перезаписываются, значение `skillsRouter.enabled` не меняется. Отключение
+только для проекта (`--project`) и `--dry-run` ссылки не трогают.
+
 Проверки:
 
 ```sh
-node --test tests/aks/modules.test.mjs
+node --test tests/aks/modules.test.mjs tests/aks/skills-module-lifecycle.test.mjs
 npm test
 npm run check
 git diff --check

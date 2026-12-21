@@ -546,6 +546,54 @@ export function applySkillsRouter(db, p, targets, { enabled, dryRun = false } = 
   };
 }
 
+export function detachManagedSkillLinks(p, targets, { dryRun = false } = {}) {
+  const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
+  const routerRoot = p?.skillsDir ? path.resolve(routerSkillRoot(p)) : null;
+  const dirs = [...new Set(targets.map((target) => (typeof target === 'string' ? target : target?.path)).filter(Boolean))];
+  const report = [];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const link = path.join(dir, entry.name);
+      let resolved = null;
+      try {
+        resolved = path.resolve(dir, fs.readlinkSync(link));
+      } catch {
+        continue;
+      }
+      if (!withinPath(resolved, activeRoot) && !withinPath(resolved, routerRoot)) continue;
+      if (!dryRun) fs.unlinkSync(link);
+      report.push({ target: link, source: resolved, action: dryRun ? 'would-remove' : 'removed' });
+    }
+  }
+  return report;
+}
+
+export function detachProjectBbSkillLinks(projects, { dryRun = false } = {}) {
+  const report = [];
+  for (const project of projects ?? []) {
+    if (!project?.path) continue;
+    const sourceRoot = path.resolve(project.path, '.agents', 'skills');
+    const targetDir = path.join(project.path, '.bb', 'skills');
+    if (!fs.existsSync(targetDir)) continue;
+    for (const entry of fs.readdirSync(targetDir, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) continue;
+      const link = path.join(targetDir, entry.name);
+      let resolved = null;
+      try {
+        resolved = path.resolve(targetDir, fs.readlinkSync(link));
+      } catch {
+        continue;
+      }
+      if (!withinPath(resolved, sourceRoot)) continue;
+      if (!dryRun) fs.unlinkSync(link);
+      report.push({ target: link, source: resolved, action: dryRun ? 'would-remove' : 'removed' });
+    }
+  }
+  return report;
+}
+
 export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = null } = {}) {
   const report = [];
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();

@@ -21,7 +21,7 @@ function routerHidden(db, project, { p = null } = {}) {
   return Boolean(p) && skillsRouterEnabled(p);
 }
 
-function syncBbProjectSkillLinks(db, project, { dryRun = false, p = null } = {}) {
+export function syncBbProjectSkillLinks(db, project, { dryRun = false, p = null } = {}) {
   const report = { linked: [], removed: [] };
   if (!project?.path) return report;
   const sourceRoot = path.resolve(projectDir(project));
