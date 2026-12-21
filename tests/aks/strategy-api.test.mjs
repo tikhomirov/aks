@@ -19,6 +19,7 @@ function fixture(t) {
   const b = store.bindProject({ serverId: 'server', externalProjectId: 'b', name: 'Beta', code: 'BET' });
   return {
     store,
+    home,
     a,
     b,
     contextA: { projectId: a.id, agentId: 'agent-a', role: 'strategist' },
@@ -228,4 +229,36 @@ test('a configured upper guardrail supports cost metrics and equality at the lim
   const over = store.cycleClose(contextA, { id: b.id, evaluation: { cost: 101 } }).cycle;
   assert.equal(over.guardrail_violation, 1);
   assert.equal(store.cycleStatus(contextA, { kind: scope.kind }).recommended, 'stop');
+});
+
+test('task cycle budget is human-owned, persistent and cannot be avoided by changing kind or plan', (t) => {
+  const { store, home, contextA, contextB } = fixture(t);
+  const human = { projectId: contextA.projectId, role: 'human' };
+  const makeTask = (context, description) => {
+    const created = store.taskStart(context, { description, kind: 'docs' });
+    return (created.task ?? created).id;
+  };
+  const taskId = makeTask(contextA, 'Task with cycle budget');
+  const sibling = makeTask(contextA, 'Independent task');
+  assert.ok(taskId && sibling && taskId !== sibling);
+  const limit = { taskId, maxCycles: 2 };
+  assert.throws(() => store.cycleBudgetSet(contextA, limit), /human/i);
+  assert.throws(() => store.cycleBudgetSet({projectId: contextB.projectId, role:'human'}, limit), /Task not found/);
+  assert.throws(() => store.cycleBudgetSet(human, {taskId,maxCycles:0}), /between 1 and/);
+  assert.deepEqual(store.cycleBudgetSet(human, limit), { taskId, maxCycles:2, used:0, remaining:2 });
+  for (const [i,kind] of ['implementation','planning'].entries()) {
+    const a=store.cycleStart(contextA, { taskId,kind,hypothesis:'Advance '+i,baseline:{score:i} });
+    store.cycleClose(contextA,{ id:a.cycle.id,evaluation:{score:i+1},verdict:'keep' });
+  }
+  const plan=store.planCreate(contextA,{title:'Different plan',goal:'Retain the task cap'}).plan;
+  assert.throws(() => store.cycleStart(contextA, { taskId,kind:'strategy',planId:plan.id,hypothesis:'Third start' }), /budget exhausted/i);
+  const reopened=createKnowledgeStore({home});
+  try {
+    assert.deepEqual(reopened.cycleStatus(contextA,{taskId,kind:'strategy',planId:plan.id}).budget,
+      {taskId,maxCycles:2,used:2,remaining:0});
+    assert.equal(reopened.cycleStatus(contextA,{taskId}).recommended,'stop');
+    assert.equal(reopened.cycleStart(contextA,{taskId:sibling,hypothesis:'Independent work'}).cycle.iteration,1);
+  } finally {reopened.close();}
+  assert.deepEqual(store.cycleBudgetSet(human, {taskId,maxCycles:3}), { taskId,maxCycles:3,used:2,remaining:1 });
+  assert.equal(store.cycleStart(contextA,{taskId,kind:'strategy',hypothesis:'Human raised the budget'}).cycle.iteration,1);
 });

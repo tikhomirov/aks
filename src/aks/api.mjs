@@ -27,6 +27,7 @@ import {
   listCycles,
   listPlans,
   listStrategies,
+  setCycleBudget,
   startCycle,
 } from './strategy.mjs';
 import {
@@ -486,6 +487,12 @@ export function createKnowledgeStore({ home } = {}) {
       const row = getPlan(db, requiredPositiveInt(input.id, 'Plan ID'));
       if (!row || row.project_id !== own.id) throw new Error(`Plan not found: ${input.id}`);
       return row;
+    },
+    cycleBudgetSet(context, input = {}) {
+      allowKeys(input, ['taskId', 'maxCycles']);
+      if (context?.role !== 'human' || context.agentId) throw new Error('Only a human can change the cycle budget');
+      const own = project(context);
+      return setCycleBudget(db, { project: own, taskId: input.taskId, maxCycles: input.maxCycles });
     },
     cycleStart(context, input = {}) {
       allowKeys(input, ['kind', 'strategyId', 'planId', 'taskId', 'hypothesis', 'baseline', 'guardrails',

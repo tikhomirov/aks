@@ -16,7 +16,7 @@ import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, m
 import { handoff as createHandoff, taskBoard } from './board.mjs';
 import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './access.mjs';
 import { createDecision, flagDrift, listDecisions, listDrift, reopenDecision, resolveDecision, resolveDrift } from './governance.mjs';
-import { closeCycle, createPlan, createStrategy, cycleStatus, getCycle, getStrategy, listCycles, listPlans, listStrategies, startCycle } from './strategy.mjs';
+import { closeCycle, createPlan, createStrategy, cycleStatus, getCycle, getStrategy, listCycles, listPlans, listStrategies, setCycleBudget, startCycle } from './strategy.mjs';
 import { memoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
 import { buildGraph } from './graph.mjs';
 import { paths } from './paths.mjs';
@@ -137,6 +137,7 @@ Main:
   aks drift flag --memory <id> --observation "code vs rule" [--evidence E] [--task ID] | list [--all] | resolve <id> --accept|--reject --role human [--rule "new rule"] [--note N]
   aks strategy create --title T --vision V --value V --differentiation D --goals "A|B" --metrics "m=1" --guardrails "coverage>=80" | list | show <id>
   aks plan create [--strategy ID] --title T --goal G [--scope S] [--risks R] [--rollback B] | list | show <id>
+  aks cycle budget --task ID --max N [--project CODE]
   aks cycle start --kind strategy|planning|implementation --hypothesis H [--plan ID] [--strategy ID] [--task ID] --baseline "score=7;coverage=88" --guardrails "coverage>=80" | close <id> --evaluation "score=8;coverage=90" --verdict keep|iterate|revert|stop | list | status [--plan ID] [--patience 2]
   aks semantic status | semantic reindex [--force] [--limit N]
   aks memory metrics [--json]
@@ -764,6 +765,14 @@ export async function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     try {
       const project = taskProject(memoryDb, { cwd, project: flags.project });
+      if (action === 'budget') {
+        if (typeof flags.task !== 'string' || typeof flags.max !== 'string' || !/^\d+$/.test(flags.max)) {
+          throw new Error('Usage: aks cycle budget --task ID --max N');
+        }
+        const budget = setCycleBudget(memoryDb, { project, taskId: flags.task, maxCycles: Number(flags.max) });
+        output(budget, { json, text: `Cycle budget for ${budget.taskId}: ${budget.used}/${budget.maxCycles}` });
+        return 0;
+      }
       if (action === 'start') {
         const result = startCycle(memoryDb, {
           project,
