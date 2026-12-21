@@ -1,5 +1,6 @@
 ---
 name: ai-docs-setup
+category: docs
 description: "Use when setting up a new project from scratch (goals, modules, rules) or checking project memory and rules (AGENTS.md, .ai/), migrating previous AI Docs or resolving conflicts of truth sources"
 source: aks
 version: 2.1.0
@@ -93,12 +94,14 @@ The person sets basic settings; the agent does the rest.
 2. Read the result: stack, versions, tools, problems, concepts, skill candidates.
 3. Verify detection against live configs and README; add to `AGENTS.md` and `knowledge/stack.md`, remove incorrect items.
 4. Fill in `glossary.md`, `knowledge/`, run and check commands.
-5. Skills: global and project scopes are separate; one candidate — ask the person one question with a recommendation and create a project-local skill with `aks project skills draft --name <name> ...` (never link global skills as symlinks).
-6. Check `aks doctor --project`.
+5. Quality gate: `aks project init` creates `.ai/quality.yml` from the generic template — configure it for the project instead of keeping placeholders. Fill `checks` with the real commands from project scripts, Makefile and CI; keep only checks the project can run and mark optional ones `required: false`. Align `tdd`, `test`, `dor`, `dod`, `quality_gates`, `human_review_required_for` and `security_checks` with the project: keep TDD/DoR/DoD gates on for code tasks, remove threshold gates the project does not measure (for example coverage or mutation score without tooling), and list the project's sensitive tags. Run `aks project quality` to verify; add missing sections with `aks project quality --upgrade`. Never leave placeholder commands or unmeasured gates.
+6. Skills: global and project scopes are separate; one candidate — ask the person one question with a recommendation and create a project-local skill with `aks project skills draft --name <name> ...` (never link global skills as symlinks).
+7. Check `aks doctor --project`.
+8. Commit the setup result in one commit (`AGENTS.md`, `.ai/`, `Reports/`, project skills) after checks pass; do not include secrets or unrelated changes.
 
 Don't ask the person to run `aks ...`. The agent calls the CLI itself; the person answers only what cannot be determined from the project: code, goal and boundaries, choice between equivalent skills, access.
 
-**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `handoff/`, `knowledge/`, `reports/` exist; skill links live; project facts in project scope, not global.
+**Done when:** code set; `AGENTS.md` within budget; `TASKS.md`, `quality.yml`, `handoff/`, `knowledge/`, `reports/` exist; `quality.yml` matches real project commands and gates (`aks project quality` reports no missing sections); skill links live; project facts in project scope, not global; setup committed.
 
 ## Source priority
 
