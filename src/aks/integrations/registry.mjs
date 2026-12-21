@@ -6,6 +6,7 @@ import { KNOWN_PROVIDERS } from './adapter.mjs';
 import { createJiraAdapter } from './providers/jira.mjs';
 import { createGithubAdapter } from './providers/github.mjs';
 import { createConfluenceAdapter } from './providers/confluence.mjs';
+import { isAtlassianCloudGateway, verifyAtlassianCloud } from './providers/atlassian-cloud-verify.mjs';
 
 const FACTORIES = new Map([
   ['jira', createJiraAdapter],
@@ -77,6 +78,9 @@ export function createTrackerAdapter({
   sleep,
   random,
 } = {}) {
+  if (isAtlassianCloudGateway(account)) {
+    throw new Error('Atlassian Cloud accounts are verify-only; sync is not supported yet');
+  }
   const provider = String(account?.provider ?? '').toLowerCase();
   const factory = FACTORIES.get(provider);
   if (!factory) {
@@ -112,6 +116,9 @@ export function createDocAdapter({
   sleep,
   random,
 } = {}) {
+  if (isAtlassianCloudGateway(account)) {
+    throw new Error('Atlassian Cloud accounts are verify-only; sync is not supported yet');
+  }
   const provider = String(account?.provider ?? '').toLowerCase();
   const factory = DOC_FACTORIES.get(provider);
   if (!factory) {
@@ -158,6 +165,14 @@ export async function verifyTrackerAccount(account, {
   if (!account) throw new Error('Tracker account is required');
   const token = secret ?? resolveSecret(account.secret_ref, { p, env });
   const provider = String(account.provider ?? '').toLowerCase();
+  if (isAtlassianCloudGateway(account)) {
+    if (String(account.auth_kind ?? '').trim().toLowerCase() !== 'basic') {
+      throw new Error('Atlassian Cloud verification requires Basic email and a scoped API token');
+    }
+    const { authorization } = authHeaders(account, token);
+    const details = await verifyAtlassianCloud(account, { secret: token, authorization, fetchImpl, timeoutMs });
+    return { ok: true, account: account.id, provider: account.provider, baseUrl: account.base_url, ...details };
+  }
   const createAdapter = DOC_FACTORIES.has(provider) ? createDocAdapter : createTrackerAdapter;
   const adapter = createAdapter({
     account,
