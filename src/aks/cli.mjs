@@ -12,6 +12,7 @@ import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
 import { assertModuleAvailable, configureModules, moduleStatus } from './modules.mjs';
+import { registry } from './registry.mjs';
 import { applySkillsModuleState } from './module-lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
@@ -201,12 +202,47 @@ Memory is not loaded by default: short bootstrap first, the rest on demand.
 Data: ~/.local/share/aks/aks.db and history.db. Config: ~/.config/aks/config.json.
 `;
 
+function helpCommandKey(clause) {
+  const match = /^aks\s+(\S+)(?:\s+(\S+))?/.exec(clause.trimStart());
+  if (!match) return null;
+  if (match[1] === 'project' && match[2] === 'skills') return 'project skills';
+  return match[1];
+}
+
+function filterHelp(text, status) {
+  let changed = false;
+  const lines = [];
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('  aks ')) {
+      lines.push(line);
+      continue;
+    }
+    const groups = [];
+    for (const part of line.slice(2).split(' | ')) {
+      if (part.startsWith('aks ') || !groups.length) groups.push([part]);
+      else groups[groups.length - 1].push(part);
+    }
+    const kept = groups.filter((parts) => {
+      const key = helpCommandKey(parts[0]);
+      const owner = key ? registry.owner('commands', key) : null;
+      return !owner || status.modules[owner]?.active;
+    });
+    if (kept.length === groups.length) {
+      lines.push(line);
+      continue;
+    }
+    changed = true;
+    if (kept.length) lines.push(`  ${kept.map((parts) => parts.join(' | ')).join(' | ')}`);
+  }
+  return changed ? lines.join('\n') : text;
+}
+
 function helpText(p, flags) {
   try {
     const project = flags.project ?? process.env.AKS_PROJECT_ID;
-    if (!moduleStatus(p, project).modules.skills?.active) {
-      return HELP.split('\n').filter((line) => !/^  aks (?:project )?skills(?:\s|$)/.test(line)).join('\n');
-    }
+    const status = moduleStatus(p, project);
+    if (registry.order.every((id) => status.modules[id]?.active)) return HELP;
+    return filterHelp(HELP, status);
   } catch {
     // Help must stay available even if module configuration is unreadable.
   }
@@ -463,8 +499,10 @@ export async function run(argv = process.argv.slice(2)) {
 
   ensureConfig(p);
 
-  if (command === 'skills' || (command === 'project' && positional[1] === 'skills')) {
-    assertModuleAvailable(p, 'skills', flags.project ?? process.env.AKS_PROJECT_ID);
+  const commandKey = command === 'project' && positional[1] === 'skills' ? 'project skills' : command;
+  const commandOwner = registry.owner('commands', commandKey);
+  if (commandOwner) {
+    assertModuleAvailable(p, commandOwner, flags.project ?? process.env.AKS_PROJECT_ID);
   }
 
   if (command === 'remember') {

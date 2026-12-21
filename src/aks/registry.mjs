@@ -49,6 +49,10 @@ export function createRegistry(manifests) {
 export const coreOwnership = Object.freeze({
   tables: Object.freeze(['meta', 'jobs']),
   operations: Object.freeze(['status', 'module_catalog', 'modules']),
+  commands: Object.freeze([
+    'help', 'version', 'modules', 'mcp', 'init', 'project', 'agent', 'doctor',
+    'backup', 'timers', 'export', 'eval', 'selftest', 'uninstall', 'maintain',
+  ]),
 });
 
 // Tables from docs/architecture/DEPENDENCIES.md §3 whose owning modules (Access,
@@ -62,6 +66,8 @@ export const plannedTableOwners = Object.freeze({
 export const registry = createRegistry([
   {
     id: 'memory', name: 'Память', description: 'Запись и поиск знаний',
+    commands: ['remember', 'recall', 'get', 'forget', 'resolve', 'feedback', 'claim', 'release',
+      'conflicts', 'handoff', 'board', 'reflect', 'import', 'memory'],
     tools: ['memory_recall', 'memory_get', 'memory_remember'],
     operations: ['remember', 'get', 'recall', 'forget'],
     tables: ['memories', 'memory_conflicts', 'memory_claims', 'memory_operations', 'memory_versions',
@@ -76,9 +82,10 @@ export const registry = createRegistry([
       'project_skills_list', 'project_skill_get', 'project_skill_draft', 'project_skill_transition', 'project_skills_sync'],
     tables: ['skills', 'project_skills', 'skill_events'],
   },
-  { id: 'context', name: 'Контекст', description: 'Лимиты контекста' },
+  { id: 'context', name: 'Контекст', description: 'Лимиты контекста', commands: ['policy'] },
   {
     id: 'tasks', name: 'Задачи', description: 'Доска и статусы', dependencies: ['memory'],
+    commands: ['task', 'retro'],
     tools: ['task_board'], operations: ['task_get', 'task_list', 'task_start', 'task_set_dor',
       'task_done', 'task_unblock', 'task_reopen', 'task_report', 'task_assign', 'retro',
       'project_status', 'project_bind', 'project_rebind', 'project_reconcile', 'project_resolve',
@@ -87,37 +94,45 @@ export const registry = createRegistry([
   },
   {
     id: 'quality', name: 'Проверки', description: 'Тесты и приёмка', dependencies: ['tasks'],
+    commands: ['test', 'check'],
     operations: ['task_run', 'task_record_test', 'task_repair', 'task_verify', 'task_coverage',
       'task_mutation', 'task_check', 'tdd_status'],
     tables: ['task_tests', 'task_checks', 'test_repairs', 'task_verifications', 'task_runs'],
   },
   {
     id: 'models', name: 'Модели', description: 'Выбор провайдера',
+    commands: ['semantic'],
     operations: ['semantic_status', 'semantic_update', 'semantic_reindex'],
   },
   { id: 'orchestrator', name: 'Оркестратор', description: 'Распределение работы', dependencies: ['models', 'tasks'] },
   {
     id: 'strategy', name: 'Стратегия', description: 'Планы и решения', dependencies: ['tasks'],
+    commands: ['strategy', 'plan', 'decision', 'drift'],
     tools: ['strategy', 'plan', 'decision'], operations: ['strategy_create', 'strategy_list', 'strategy_get',
       'plan_create', 'plan_list', 'plan_get', 'decision_create', 'decision_list', 'decision_resolve', 'decision_reopen'],
     tables: ['strategies', 'plans', 'decisions', 'decision_options', 'drift_reports'],
   },
   {
     id: 'cycles', name: 'Циклы', description: 'Повторные запуски', dependencies: ['strategy', 'orchestrator'],
+    commands: ['cycle'],
     tools: ['cycle'], operations: ['cycle_start', 'cycle_close', 'cycle_list', 'cycle_get', 'cycle_status',
       'cycle_budget_set'],
     tables: ['cycles', 'cycle_budgets'],
   },
   {
     id: 'analytics', name: 'Статистика', description: 'Расходы и метрики',
+    commands: ['graph', 'stats'],
     operations: ['graph', 'dashboard'],
   },
   {
-    id: 'history', name: 'История', description: 'Поиск по диалогам', tools: ['history_search'], operations: ['history'],
+    id: 'history', name: 'История', description: 'Поиск по диалогам',
+    commands: ['history', 'session', 'ingest'],
+    tools: ['history_search'], operations: ['history'],
     tables: ['sessions', 'turns', 'history_fts'],
   },
   {
     id: 'integrations', name: 'Интеграции', description: 'Связь с трекерами',
+    commands: ['tracker', 'docs'],
     operations: ['tracker_status', 'tracker_conflicts', 'tracker_sync', 'tracker_resolve', 'tracker_bind',
       'tracker_account_add', 'tracker_test', 'tracker_sync_worker', 'tracker_cloud_read'],
     tables: ['tracker_accounts', 'tracker_projects', 'task_tracker_links', 'tracker_outbox',

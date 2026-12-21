@@ -32,8 +32,9 @@ Custom начинает с пустого списка. Для истории и
 Поле source указывает источник, blockedBy перечисляет отключённые зависимости.
 Сброс всего раздела проекта восстанавливает наследование. Сброс глобального раздела сохраняет проекты.
 
-На этом этапе фильтрация действует в standalone MCP и для CLI-команд Skills; остальные CLI-команды,
-API, встроенный runtime BB и фоновые процессы пока работают по прежним правилам.
+На этом этапе фильтрация действует в standalone MCP и для CLI-команд всех модулей каталога
+(см. раздел «CLI-модульная фильтрация» ниже); API, встроенный runtime BB и фоновые процессы
+пока работают по прежним правилам.
 
 ## Изменения после исходного снимка
 
@@ -129,6 +130,48 @@ Legacy не менялись.
 ```sh
 node --test tests/aks/architecture.test.mjs tests/aks/modules.test.mjs
 node --test tests/aks/modules.test.mjs tests/aks/skills-module-lifecycle.test.mjs
+npm test
+npm run check
+git diff --check
+```
+
+## CLI-модульная фильтрация
+
+`src/aks/registry.mjs` объявляет поверхность `commands` для модулей каталога:
+
+- `memory`: `remember`, `recall`, `get`, `forget`, `resolve`, `feedback`, `claim`, `release`,
+  `conflicts`, `handoff`, `board`, `reflect`, `import`, `memory`;
+- `skills`: `skills`, `project skills`;
+- `tasks`: `task`, `retro`;
+- `quality`: `test`, `check`;
+- `strategy`: `strategy`, `plan`, `decision`, `drift`;
+- `cycles`: `cycle`;
+- `models`: `semantic`;
+- `analytics`: `graph`, `stats`;
+- `history`: `history`, `session`, `ingest`;
+- `integrations`: `tracker`, `docs`;
+- `context`: `policy`.
+
+Команда `import` (варианты `markdown` и `claude-mem`) закреплена за `memory`, потому что
+`import markdown` пишет только в память, а `import claude-mem` переносит наблюдения и сводки
+в память и историю. `stats` закреплена за `analytics` вместе с `graph`. Системные команды
+`help`, `version`, `modules`, `mcp`, `init`, `project` (кроме `project skills`), `agent`,
+`doctor`, `backup` (включая `backup restore`), `timers`, `export`, `eval`, `selftest`,
+`uninstall`, `maintain` перечислены в `coreOwnership.commands` и модулями не блокируются.
+
+`src/aks/cli.mjs` определяет владельца команды через `registry.owner('commands', key)` и
+проверяет доступность через `assertModuleAvailable` с контекстом
+`flags.project ?? process.env.AKS_PROJECT_ID`. При отключённом или приостановленном модуле
+команда завершается ошибкой `Module disabled: <id>` или `Module suspended: <id>`.
+`--dry-run` у `aks modules` не записывает конфигурацию и не меняет поведение команд.
+При всех активных модулях вывод `aks help` байт-в-байт прежний; при отключённых модулях
+строки справки фильтруются по владельцам команд, включая смешанные строки с несколькими
+командами (`reflect`/`retro`/`maintain`, `backup`/`timers`/`stats`).
+
+Проверки:
+
+```sh
+node --test tests/aks/modules.test.mjs tests/aks/cli-module-gating.test.mjs tests/aks/architecture.test.mjs
 npm test
 npm run check
 git diff --check

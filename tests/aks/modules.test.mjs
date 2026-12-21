@@ -233,4 +233,15 @@ test('module availability reports suspended modules and registry owns skills com
   assert.throws(() => assertModuleAvailable(p, 'tasks'), /Module disabled: tasks/);
   assert.equal(registry.owner('commands', 'skills'), 'skills');
   assert.equal(registry.owner('commands', 'project skills'), 'skills');
+  assert.equal(registry.owner('commands', 'task'), 'tasks');
+  assert.equal(registry.owner('commands', 'test'), 'quality');
+  assert.equal(registry.owner('commands', 'tracker'), 'integrations');
+  assert.equal(registry.owner('commands', 'history'), 'history');
+  assert.equal(registry.owner('commands', 'policy'), 'context');
+  assert.equal(registry.owner('commands', 'import'), 'memory');
+  assert.equal(registry.owner('commands', 'stats'), 'analytics');
+  assert.equal(registry.owner('commands', 'semantic'), 'models');
+  assert.equal(registry.owner('commands', 'cycle'), 'cycles');
+  assert.equal(registry.owner('commands', 'strategy'), 'strategy');
+  assert.equal(registry.owner('commands', 'project'), undefined);
 });

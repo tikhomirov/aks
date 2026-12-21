@@ -82,7 +82,7 @@ test('host operations are owned by modules or the explicit core list', () => {
   }
 });
 
-test('registry rejects duplicate table and operation owners', () => {
+test('registry rejects duplicate table, operation and command owners', () => {
   const base = {
     id: 'a', version: '1.0.0', coreApi: 1, name: 'A', description: 'First',
   };
@@ -98,6 +98,60 @@ test('registry rejects duplicate table and operation owners', () => {
     ]),
     /Duplicate operations: shared_operation/,
   );
+  assert.throws(
+    () => createRegistry([
+      { ...base, commands: ['shared_command'] },
+      { ...other, commands: ['shared_command'] },
+    ]),
+    /Duplicate commands: shared_command/,
+  );
+});
+
+test('every CLI command is owned uniquely by a module or the explicit core list', () => {
+  const expected = {
+    memory: [
+      'board', 'claim', 'conflicts', 'feedback', 'forget', 'get', 'handoff', 'import',
+      'memory', 'recall', 'reflect', 'release', 'remember', 'resolve',
+    ],
+    skills: ['project skills', 'skills'],
+    context: ['policy'],
+    tasks: ['retro', 'task'],
+    quality: ['check', 'test'],
+    models: ['semantic'],
+    strategy: ['decision', 'drift', 'plan', 'strategy'],
+    cycles: ['cycle'],
+    analytics: ['graph', 'stats'],
+    history: ['history', 'ingest', 'session'],
+    integrations: ['docs', 'tracker'],
+  };
+  const declared = new Map();
+  for (const id of registry.order) {
+    const commands = [...registry.get(id).commands].sort();
+    assert.deepEqual(commands, expected[id] ?? [], `commands for ${id}`);
+    for (const command of commands) {
+      assert.equal(declared.has(command), false, `duplicate CLI command owner: ${command}`);
+      declared.set(command, id);
+      assert.equal(registry.owner('commands', command), id, `owner of ${command}`);
+    }
+  }
+  assert.deepEqual([...declared.keys()].sort(), Object.values(expected).flat().sort());
+  assert.deepEqual([...coreOwnership.commands].sort(), [
+    'agent', 'backup', 'doctor', 'eval', 'export', 'help', 'init', 'maintain',
+    'mcp', 'modules', 'project', 'selftest', 'timers', 'uninstall', 'version',
+  ]);
+  for (const command of coreOwnership.commands) {
+    assert.equal(registry.owner('commands', command), undefined, `core command ${command} has module owner`);
+    assert.equal(declared.has(command), false, `command ${command} is both core and module owned`);
+  }
+  const cli = readSource('cli.mjs');
+  const branchCommands = [...cli.matchAll(/if \(command === '([a-z][a-z0-9-]*)'/g)].map(match => match[1]);
+  assert.ok(branchCommands.length > 0, 'no CLI command branches found');
+  for (const command of new Set(branchCommands)) {
+    assert.ok(
+      registry.owner('commands', command) || coreOwnership.commands.includes(command),
+      `CLI command ${command} has no registry or core owner`,
+    );
+  }
 });
 
 test('all schema tables are covered by module, core or explicit planned owners', () => {
