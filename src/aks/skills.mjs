@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
 import { paths, repoRoot } from './paths.mjs';
 import { redact, sha1, slugify, writeFileAtomic } from './util.mjs';
-import { loadConfig, saveConfig } from './db.mjs';
+import { loadConfig, updateConfig } from './db.mjs';
 import { categorySummary, inferSkillCategory, isSkillCategory, normalizeSkillCategory, renderRouterSkill, SKILL_CATEGORIES, skillCategoryInfo } from './skill-categories.mjs';
 
 export const SKILL_LIMITS = {
@@ -528,9 +528,9 @@ function syncProjectBbLinksForRouter(db, p, { enabled, dryRun = false } = {}) {
 }
 
 export function applySkillsRouter(db, p, targets, { enabled, dryRun = false } = {}) {
-  const config = loadConfig(p);
-  const next = { ...config, skillsRouter: { ...(config.skillsRouter ?? {}), enabled: Boolean(enabled) } };
-  if (!dryRun) saveConfig(next, p);
+  if (!dryRun) updateConfig(p, config => ({
+    ...config, skillsRouter: { ...(config.skillsRouter ?? {}), enabled: Boolean(enabled) },
+  }));
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
   if (enabled) writeRouterSkill(p, rows, { dryRun });
   else removeRouterSkill(p, { dryRun });

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { agentDefinitions, applyAgent, detectAgents } from './agents.mjs';
 import { backupDatabases } from './backup.mjs';
 import { doctor } from './doctor.mjs';
-import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, saveConfig } from './db.mjs';
+import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, updateConfig } from './db.mjs';
 import { ingestClaudeMem, ingestOpencode } from './history.mjs';
 import { importMarkdown } from './importers.mjs';
 import { ensureDirs, paths } from './paths.mjs';
@@ -127,17 +127,18 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
   }
   const selected = agentNames.map((name) => defs[name]);
 
-  const config = {
-    ...current,
-    language: flags.lang || current.language || 'ru',
-    projectsRoot: flags['projects-root'] || current.projectsRoot,
-    retentionDays: flags.retention ? Number(flags.retention) : current.retentionDays,
-    semantic: current.semantic ?? DEFAULT_CONFIG.semantic,
+  const initialize = previous => ({
+    ...DEFAULT_CONFIG,
+    ...previous,
+    language: flags.lang || previous.language || 'ru',
+    projectsRoot: flags['projects-root'] || previous.projectsRoot || DEFAULT_CONFIG.projectsRoot,
+    retentionDays: flags.retention ? Number(flags.retention) : previous.retentionDays ?? DEFAULT_CONFIG.retentionDays,
+    semantic: previous.semantic ?? DEFAULT_CONFIG.semantic,
     agents: agentNames,
-  };
-  if (flags['mcp'] === 'false' || flags['no-mcp'] === true) config.mcp = false;
-  else config.mcp = true;
-  if (offline) config.offline = true;
+    mcp: flags.mcp !== 'false' && flags['no-mcp'] !== true,
+    ...(offline ? { offline: true } : {}),
+  });
+  let config = initialize(current);
 
   const plan = [];
   plan.push({ step: 'config', file: p.configFile, action: dryRun ? 'would-write' : 'written' });
@@ -145,7 +146,7 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
     ensureDirs(p);
     openMemory({ p }).close();
     openHistory({ p }).close();
-    saveConfig(config, p);
+    config = updateConfig(p, initialize);
     writePolicy(p, { dryRun });
     backupDatabases(p, { dryRun });
   }
@@ -214,8 +215,10 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
   if (importedClaudeMem || existingDisable) {
     claudeMemRuntime = disableClaudeMemRuntime(p, { dryRun, keep: keepClaudeMem });
     if (claudeMemRuntime) {
-      config.claudeMem = { ...(config.claudeMem ?? {}), imported: true, disabled: !keepClaudeMem, runtime: claudeMemRuntime };
-      if (!dryRun) saveConfig(config, p);
+      if (!dryRun) updateConfig(p, latest => ({
+        ...latest,
+        claudeMem: { ...latest.claudeMem, imported: true, disabled: !keepClaudeMem, runtime: claudeMemRuntime },
+      }));
     }
   }
 

@@ -41,13 +41,37 @@ export function loadConfig(p = paths()) {
   return merge(DEFAULT_CONFIG, stored);
 }
 
-export function saveConfig(config, p = paths()) {
-  writeJson(p.configFile, config);
+export function readStoredConfig(p) {
+  try {
+    const value = JSON.parse(fs.readFileSync(p.configFile, 'utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid AKS config');
+    return value;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return {};
+  }
+}
+
+// A separate SQLite file coordinates CLI and host processes even while the
+// memory database is in a transaction. Process exit releases the OS lock.
+export function updateConfig(p, transform) {
+  fs.mkdirSync(p.configDir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(p.configFile + '.lock.sqlite');
+  try {
+    lock.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
+    const next = transform(readStoredConfig(p));
+    if (next !== undefined) writeJson(p.configFile, next);
+    return next;
+  } finally {
+    lock.close();
+  }
 }
 
 export function ensureConfig(p = paths()) {
   ensureDirs(p);
-  if (!fs.existsSync(p.configFile)) saveConfig(DEFAULT_CONFIG, p);
+  if (!fs.existsSync(p.configFile)) {
+    updateConfig(p, () => fs.existsSync(p.configFile) ? undefined : DEFAULT_CONFIG);
+  }
   return loadConfig(p);
 }
 

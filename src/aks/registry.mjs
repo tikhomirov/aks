@@ -1,0 +1,90 @@
+// Static manifests only. Registering a module must not start its services.
+const surfaces = ['tools', 'operations', 'commands', 'capabilities'];
+
+export function createRegistry(manifests) {
+  const modules = new Map();
+  const owners = new Map(surfaces.map(surface => [surface, new Map()]));
+  for (const manifest of manifests) {
+    const { id, version, coreApi, name, description } = manifest;
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]*$/.test(id) || !name || !description ||
+        typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid manifest: ' + id);
+    if (coreApi !== 1) throw new Error('Incompatible Core API: ' + id);
+    if (modules.has(id)) throw new Error('Duplicate module: ' + id);
+    const entry = { ...manifest };
+    for (const key of ['dependencies', 'optionalDependencies', ...surfaces]) {
+      const values = manifest[key] ?? [];
+      if (!Array.isArray(values) || values.some(value => typeof value !== 'string' || !value.trim())) {
+        throw new Error('Invalid ' + key + ' for ' + id);
+      }
+      entry[key] = Object.freeze([...values]);
+      const index = owners.get(key);
+      if (!index) continue;
+      for (const value of values) {
+        if (index.has(value)) throw new Error('Duplicate ' + key + ': ' + value);
+        index.set(value, id);
+      }
+    }
+    modules.set(id, Object.freeze(entry));
+  }
+  const visiting = new Set();
+  const ordered = new Set();
+  function visit(id) {
+    if (ordered.has(id)) return;
+    if (visiting.has(id)) throw new Error('Circular dependency: ' + id);
+    if (!modules.has(id)) throw new Error('Missing dependency: ' + id);
+    visiting.add(id);
+    for (const dependency of modules.get(id).dependencies) visit(dependency);
+    visiting.delete(id);
+    ordered.add(id);
+  }
+  for (const id of modules.keys()) visit(id);
+  return Object.freeze({
+    order: Object.freeze([...ordered]),
+    get: id => modules.get(id),
+    owner: (surface, key) => owners.get(surface)?.get(key),
+  });
+}
+
+export const registry = createRegistry([
+  {
+    id: 'memory', name: 'Память', description: 'Запись и поиск знаний',
+    tools: ['memory_recall', 'memory_get', 'memory_remember'],
+    operations: ['remember', 'get', 'recall', 'forget'],
+  },
+  {
+    id: 'skills', name: 'Навыки', description: 'Каталог и инструкции',
+    tools: ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_learn'],
+    operations: ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_draft',
+      'skills_sync', 'skills_transition', 'skills_router_status', 'skills_router_update',
+      'project_skills_list', 'project_skill_get', 'project_skill_draft', 'project_skill_transition', 'project_skills_sync'],
+  },
+  { id: 'context', name: 'Контекст', description: 'Лимиты контекста' },
+  {
+    id: 'tasks', name: 'Задачи', description: 'Доска и статусы', dependencies: ['memory'],
+    tools: ['task_board'], operations: ['task_get', 'task_list', 'task_start', 'task_set_dor',
+      'task_done', 'task_unblock', 'task_reopen', 'task_report', 'task_assign', 'retro'],
+  },
+  {
+    id: 'quality', name: 'Проверки', description: 'Тесты и приёмка', dependencies: ['tasks'],
+    operations: ['task_run', 'task_record_test', 'task_repair', 'task_verify', 'task_coverage',
+      'task_mutation', 'task_check', 'tdd_status'],
+  },
+  { id: 'models', name: 'Модели', description: 'Выбор провайдера' },
+  { id: 'orchestrator', name: 'Оркестратор', description: 'Распределение работы', dependencies: ['models', 'tasks'] },
+  {
+    id: 'strategy', name: 'Стратегия', description: 'Планы и решения', dependencies: ['tasks'],
+    tools: ['strategy', 'plan', 'decision'], operations: ['strategy_create', 'strategy_list', 'strategy_get',
+      'plan_create', 'plan_list', 'plan_get', 'decision_create', 'decision_list', 'decision_resolve', 'decision_reopen'],
+  },
+  {
+    id: 'cycles', name: 'Циклы', description: 'Повторные запуски', dependencies: ['strategy', 'orchestrator'],
+    tools: ['cycle'], operations: ['cycle_start', 'cycle_close', 'cycle_list', 'cycle_get', 'cycle_status'],
+  },
+  { id: 'analytics', name: 'Статистика', description: 'Расходы и метрики' },
+  { id: 'history', name: 'История', description: 'Поиск по диалогам', tools: ['history_search'], operations: ['history'] },
+  {
+    id: 'integrations', name: 'Интеграции', description: 'Связь с трекерами',
+    operations: ['tracker_status', 'tracker_conflicts', 'tracker_sync', 'tracker_resolve', 'tracker_bind',
+      'tracker_account_add', 'tracker_test', 'tracker_sync_worker'],
+  },
+].map(entry => ({ version: '1.0.0', coreApi: 1, ...entry })));

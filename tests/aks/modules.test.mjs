@@ -75,3 +75,65 @@ test('profile previews and invalid changes leave the stored config intact', t =>
   assert.equal(call.isError, true);
   assert.match(call.content[0].text, /disabled/);
 });
+
+test('concurrent adapter and CLI writes both survive', async t => {
+  const { home, cli } = session(t);
+  const file = paths({ home }).configFile;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{"other":42}');
+  const { spawn } = await import('node:child_process');
+  const { once } = await import('node:events');
+  const worker = spawn(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs';
+    import { paths } from './src/aks/paths.mjs';
+    import { configureModules } from './src/aks/modules.mjs';
+    const p = paths();
+    const read = fs.readFileSync;
+    fs.readFileSync = function(file, ...args) {
+      const result = read(file, ...args);
+      if (file === p.configFile) {
+        process.stdout.write('read');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+      }
+      return result;
+    };
+    configureModules(p, ['disable', 'history'], { global: true });
+  `], { env: { ...process.env, AKS_HOME: home }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const done = once(worker, 'exit');
+  await Promise.race([once(worker.stdout, 'data'), done.then(() => { throw Error('worker exited before read'); })]);
+  cli(['modules', 'disable', 'skills', '--project', 'demo']);
+  assert.equal((await done)[0], 0);
+  const config = JSON.parse(fs.readFileSync(file));
+  assert.equal(config.other, 42);
+  assert.equal(config.modules.overrides.history, false);
+  assert.equal(config.modules.projects.demo.overrides.skills, false);
+});
+
+test('module registry validates ownership and orders dependencies', async () => {
+  const { createRegistry, registry } = await import('../../src/aks/registry.mjs');
+  assert.equal(registry.owner('operations', 'project_skill_get'), 'skills');
+  assert.equal(registry.owner('operations', 'task_verify'), 'quality');
+  assert.equal(registry.owner('tools', 'cycle'), 'cycles');
+  const a = { id: 'a', version: '1.0.0', coreApi: 1, name: 'A', description: 'First', tools: ['one'] };
+  const b = { ...a, id: 'b', dependencies: ['a'], tools: [] };
+  assert.deepEqual(createRegistry([b, a]).order, ['a', 'b']);
+  assert.throws(() => createRegistry([a, a]), /Duplicate/);
+  assert.throws(() => createRegistry([a, { ...b, tools: ['one'] }]), /Duplicate/);
+  assert.throws(() => createRegistry([b, { ...a, dependencies: ['b'] }]), /Circular/);
+  assert.throws(() => createRegistry([b]), /Missing/);
+  assert.throws(() => createRegistry([{ ...a, coreApi: 2 }]), /Incompatible/);
+});
+
+test('enabling cycles previews transitive dependencies without pinning inherited modules', async t => {
+  const { configureModules } = await import('../../src/aks/modules.mjs');
+  const p = paths({ home: session(t).home });
+  configureModules(p, ['profile', 'Minimal'], { global: true });
+  const enable = preview => configureModules(p, ['enable', 'cycles'], { project: 'demo', 'dry-run': preview });
+  const plan = enable(true);
+  assert.equal(plan.modules.cycles.active, true);
+  assert.equal(plan.modules.memory.source, 'global');
+  assert.equal(plan.modules.tasks.source, 'project');
+  assert.equal(plan.modules.skills.active, false);
+  assert.equal(configureModules(p, [], { project: 'demo' }).modules.cycles.active, false);
+  assert.deepEqual(enable(false), plan);
+});

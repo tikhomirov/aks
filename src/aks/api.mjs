@@ -1,4 +1,4 @@
-import { loadConfig, openMemory, openHistory, saveConfig } from './db.mjs';
+import { loadConfig, openMemory, openHistory, updateConfig } from './db.mjs';
 import { canMemory } from './access.mjs';
 import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
 import { paths } from './paths.mjs';
@@ -375,9 +375,10 @@ export function createKnowledgeStore({ home } = {}) {
     },
     semanticUpdate(input = {}) {
       allowKeys(input, ['enabled', 'provider', 'cmd', 'model', 'dimensions', 'minScore']);
-      const current = loadConfig(p);
-      const conf = semanticConfig({ semantic: { ...semanticConfig(current), ...input } });
-      saveConfig({ ...current, semantic: conf }, p);
+      updateConfig(p, current => ({
+        ...current,
+        semantic: semanticConfig({ semantic: { ...semanticConfig(current), ...input } }),
+      }));
       return semanticStatusView();
     },
     semanticReindex(input = {}) {

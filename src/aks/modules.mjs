@@ -1,5 +1,5 @@
-import { writeJson } from "./util.mjs";
-import fs from 'node:fs';
+import { registry } from './registry.mjs';
+import { readStoredConfig, updateConfig } from './db.mjs';
 
 const tiers = {
   Minimal: ['memory'],
@@ -8,16 +8,7 @@ const tiers = {
   Team: ['models', 'orchestrator'],
   Autonomous: ['strategy', 'cycles', 'analytics'],
 };
-const dependencies = {
-  tasks: ['memory'], quality: ['tasks'], orchestrator: ['models', 'tasks'],
-  cycles: ['strategy', 'orchestrator'], strategy: ['tasks'],
-};
-const ids = [...Object.values(tiers).flat(), 'history', 'integrations'];
-const tools = {
-  memory: ['memory_recall', 'memory_get', 'memory_remember'],
-  skills: ['skills_categories', 'skills_list', 'skills_search', 'skills_get', 'skills_learn'],
-  history: ['history_search'], tasks: ['task_board'], strategy: ['strategy', 'plan', 'decision'], cycles: ['cycle'],
-};
+const ids = registry.order;
 
 function object(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected module configuration object');
@@ -45,44 +36,36 @@ export function resolveModules(config = {}, project) {
   apply(config, 'global');
   const projects = object(config.projects ?? {});
   if (project && Object.hasOwn(projects, project)) apply(projects[project], 'project');
-  const visiting = new Set();
-  function active(id) {
-    if (visiting.has(id)) throw new Error('Circular dependency: ' + id);
-    visiting.add(id);
+  for (const id of ids) {
     const state = states.get(id);
-    const blockedBy = state.enabled ? (dependencies[id] ?? []).filter(dep => !active(dep)) : [];
-    visiting.delete(id);
-    state.blockedBy = blockedBy;
-    state.active = state.enabled && !blockedBy.length;
-    return state.active;
+    const { dependencies, name, description } = registry.get(id);
+    const blockedBy = state.enabled ? dependencies.filter(dep => !states.get(dep).active) : [];
+    Object.assign(state, { name, description, dependencies, blockedBy, active: state.enabled && !blockedBy.length });
   }
-  const enabled = ids.filter(active);
-  return { profile, modules: Object.fromEntries(states), tools: enabled.flatMap(id => tools[id] ?? []) };
-}
-
-function readConfig(p) {
-  let config;
-  try {
-    config = object(JSON.parse(fs.readFileSync(p.configFile, 'utf8')));
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  return config ?? {};
+  const enabled = ids.filter(id => states.get(id).active);
+  return { profile, modules: Object.fromEntries(states), tools: enabled.flatMap(id => registry.get(id).tools) };
 }
 
 export function moduleStatus(p, project) {
-  return resolveModules(readConfig(p).modules, project);
+  return resolveModules(readStoredConfig(p).modules, project);
 }
 
 export function configureModules(p, args, flags) {
-  const [action, value] = args;
+  const [action] = args;
   const global = flags.global === true;
   if (flags.global !== undefined && !global || global && flags.project !== undefined) throw new Error('Choose --global or --project ID');
   const project = global ? undefined : flags.project ?? process.env.AKS_PROJECT_ID;
   if (project !== undefined && (typeof project !== 'string' || !project.trim())) throw new Error('Invalid project');
   if (!action) return moduleStatus(p, project);
   if (!global && !flags.project) throw new Error('Specify --global or --project ID for changes');
-  const config = readConfig(p);
+  const transform = config => applyChange(config, project, args);
+  const next = flags['dry-run'] ? transform(readStoredConfig(p)) : updateConfig(p, transform);
+  return resolveModules(next.modules, project);
+}
+
+function applyChange(config, project, args) {
+  const [action, value] = args;
+  const global = project === undefined;
   const modules = object(config.modules ?? {});
   const projects = object(modules.projects ?? {});
   const section = global ? modules : Object.hasOwn(projects, project) ? object(projects[project]) : {};
@@ -95,12 +78,22 @@ export function configureModules(p, args, flags) {
     delete section.overrides;
   } else if (ids.includes(value) && ['enable', 'disable', 'reset'].includes(action)) {
     const overrides = object(section.overrides ?? {});
+    if (action === 'enable') {
+      const current = resolveModules(modules, project);
+      const required = new Set([value]);
+      for (const id of [...ids].reverse()) {
+        if (!required.has(id)) continue;
+        for (const dep of registry.get(id).dependencies) {
+          required.add(dep);
+          if (!current.modules[dep].enabled) overrides[dep] = true;
+        }
+      }
+    }
     if (action === 'reset') delete overrides[value];
     else overrides[value] = action === 'enable';
     section.overrides = overrides;
   } else throw new Error('Expected profile NAME, enable ID, disable ID or reset [ID]');
   if (!global) modules.projects = { ...projects, [project]: section };
-  const result = resolveModules(modules, project);
-  if (!flags['dry-run']) writeJson(p.configFile, { ...config, modules });
-  return result;
+  resolveModules(modules, project);
+  return { ...config, modules };
 }
