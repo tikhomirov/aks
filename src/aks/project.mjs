@@ -837,28 +837,70 @@ function backupProjectPath(p, root, source, { dryRun = false } = {}) {
   return { from: source, to: target, action: 'backed-up' };
 }
 
-function upgradeProjectFiles(root, p, { dryRun = false } = {}) {
+function upgradeProjectFiles(root, p, { dryRun = false, db = null } = {}) {
   const report = [];
   const aiDirPath = aiDir(root);
-  const memoryDir = path.join(aiDirPath, 'Memory');
-  const handoffDir = path.join(aiDirPath, 'HANDOFF');
 
-  if (fs.existsSync(memoryDir)) {
-    if (fs.existsSync(handoffDir)) {
-      report.push({ file: memoryDir, action: 'conflict-skipped', note: 'HANDOFF already exists; Memory untouched' });
+  const renameDir = (from, to, note) => {
+    if (!fs.existsSync(from)) return;
+    if (fs.existsSync(to)) {
+      report.push({ file: from, action: 'conflict-skipped', note: `${path.basename(to)} already exists; source untouched` });
+      return;
+    }
+    const backup = backupProjectPath(p, root, from, { dryRun });
+    if (backup) report.push(backup);
+    if (!dryRun) {
+      fs.mkdirSync(aiDirPath, { recursive: true });
+      fs.renameSync(from, to);
+    }
+    report.push({ file: to, action: dryRun ? 'would-rename' : 'renamed-from', note });
+  };
+
+  const handoffDir = path.join(aiDirPath, 'handoff');
+  renameDir(path.join(aiDirPath, 'Memory'), handoffDir, 'Memory → handoff');
+  renameDir(path.join(aiDirPath, 'HANDOFF'), handoffDir, 'HANDOFF → handoff');
+  renameDir(path.join(aiDirPath, 'Knowledge'), path.join(aiDirPath, 'knowledge'), 'Knowledge → knowledge');
+
+  // Legacy root Reports/ → .ai/reports/ (file names are preserved as-is).
+  const legacyReports = path.join(root, 'Reports');
+  const canonicalReports = path.join(aiDirPath, 'reports');
+  if (fs.existsSync(legacyReports)) {
+    const entries = fs.readdirSync(legacyReports);
+    if (entries.length === 0) {
+      if (!dryRun) fs.rmdirSync(legacyReports);
+      report.push({ file: legacyReports, action: dryRun ? 'would-remove-empty' : 'removed-empty' });
     } else {
-      const backup = backupProjectPath(p, root, memoryDir, { dryRun });
+      const backup = backupProjectPath(p, root, legacyReports, { dryRun });
       if (backup) report.push(backup);
       if (!dryRun) {
-        fs.mkdirSync(aiDirPath, { recursive: true });
-        fs.renameSync(memoryDir, handoffDir);
+        fs.mkdirSync(canonicalReports, { recursive: true });
+        for (const name of entries) {
+          const target = path.join(canonicalReports, name);
+          if (fs.existsSync(target)) continue; // conflict: legacy copy stays in the backup
+          fs.renameSync(path.join(legacyReports, name), target);
+        }
+        if (fs.readdirSync(legacyReports).length === 0) fs.rmdirSync(legacyReports);
       }
-      report.push({ file: handoffDir, action: dryRun ? 'would-rename' : 'renamed-from', note: 'Memory → HANDOFF' });
+      report.push({ file: canonicalReports, action: dryRun ? 'would-migrate-reports' : 'migrated-reports', note: 'Reports/ → .ai/reports/' });
     }
   }
 
-  const proposals = path.join(aiDirPath, 'Knowledge', 'Proposals');
-  if (fs.existsSync(proposals)) {
+  // Tasks closed before the change: point report_path at the new location.
+  if (db && !dryRun) {
+    const rows = db.prepare('SELECT id, report_path FROM tasks WHERE report_path IS NOT NULL').all();
+    for (const row of rows) {
+      const match = /^(?:\.\/)?Reports\/([^/]+\.md)$/i.exec(String(row.report_path));
+      if (!match) continue;
+      const canonical = path.posix.join('.ai', 'reports', match[1]);
+      if (!fs.existsSync(path.join(root, canonical))) continue;
+      db.prepare('UPDATE tasks SET report_path = ? WHERE id = ?').run(canonical, row.id);
+      report.push({ file: row.report_path, action: 'report-path-updated', note: canonical });
+    }
+  }
+
+  for (const knowledgeDir of ['knowledge', 'Knowledge']) {
+    const proposals = path.join(aiDirPath, knowledgeDir, 'Proposals');
+    if (!fs.existsSync(proposals)) continue;
     const entries = fs.readdirSync(proposals);
     if (entries.length === 0) {
       if (!dryRun) fs.rmdirSync(proposals);
@@ -958,9 +1000,13 @@ function detectExistingDocs(root) {
   check('.ai/glossary.md');
   check('.ai/quality.yml');
   check('.ai/TASKS.md');
+  check('.ai/handoff');
   check('.ai/HANDOFF');
+  check('.ai/knowledge');
   check('.ai/Knowledge');
+  check('.ai/reports');
   check('.ai/Reports');
+  check('Reports');
   check('Knowledge');
   check('docs');
   return docs;
@@ -1058,7 +1104,7 @@ export function projectInit(db, {
   else project = { ...project, code: finalCode };
 
   if (!existing) report.push({ file: 'project', action: dryRun ? 'would-register' : 'registered', note: project.id });
-  if (upgrade) report.push(...upgradeProjectFiles(root, paths(), { dryRun }));
+  if (upgrade) report.push(...upgradeProjectFiles(root, paths(), { dryRun, db: dryRun ? null : db }));
   if (docs.length) {
     if (migrateDocs === 'full') {
       report.push({ file: 'docs', action: 'migrate-full', note: docs.join(', ') });
@@ -1070,10 +1116,9 @@ export function projectInit(db, {
   }
 
   if (!dryRun) {
-    for (const dir of ['HANDOFF', 'Knowledge']) {
+    for (const dir of ['handoff', 'knowledge', 'reports']) {
       fs.mkdirSync(path.join(root, '.ai', dir), { recursive: true });
     }
-    fs.mkdirSync(path.join(root, 'Reports'), { recursive: true });
   }
 
   const profile = detectProfile(root);
@@ -1093,7 +1138,7 @@ export function projectInit(db, {
   report.push(writeIfMissing(path.join(root, '.ai', CASED.GLOSSARY), readTemplate(GLOSSARY_TEMPLATE), { dryRun }));
   report.push(writeIfMissing(path.join(root, '.ai', CASED.QUALITY), readTemplate(QUALITY_TEMPLATE), { dryRun }));
   report.push(writeIfMissing(path.join(root, '.ai', CASED.TASKS), emptyTasks(project), { dryRun }));
-  report.push(writeIfMissing(path.join(root, '.ai', 'Knowledge', 'stack.md'), stackMarkdown(profile), { force, dryRun }));
+  report.push(writeIfMissing(path.join(root, '.ai', 'knowledge', 'stack.md'), stackMarkdown(profile), { force, dryRun }));
 
   const active = activeSkillNames(db);
   const selection = selectSkills({ skills, profile, active });

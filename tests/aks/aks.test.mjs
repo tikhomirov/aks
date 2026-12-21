@@ -157,15 +157,15 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     const init = s.json(['project', 'init', '--code', 'abc']);
     assert.equal(init.code, 'ABC');
     assert.equal(init.project.code, 'ABC');
-    for (const dir of ['HANDOFF', 'Knowledge']) {
+    for (const dir of ['handoff', 'knowledge', 'reports']) {
       assert.ok(fs.existsSync(path.join(s.project, '.ai', dir)), `missing .ai/${dir}`);
     }
-    assert.ok(fs.existsSync(path.join(s.project, 'Reports')), 'missing Reports/');
-    for (const file of ['TASKS.md', 'quality.yml', 'INDEX.md', 'glossary.md', 'Knowledge/stack.md']) {
+    assert.equal(fs.existsSync(path.join(s.project, 'Reports')), false, 'root Reports/ must not be created');
+    for (const file of ['TASKS.md', 'quality.yml', 'INDEX.md', 'glossary.md', 'knowledge/stack.md']) {
       assert.ok(fs.existsSync(path.join(s.project, '.ai', file)), `missing .ai/${file}`);
     }
     assert.equal(fs.existsSync(path.join(s.project, '.project-id')), false);
-    assert.equal(fs.existsSync(path.join(s.project, '.ai', 'Knowledge', 'Proposals')), false);
+    assert.equal(fs.existsSync(path.join(s.project, '.ai', 'knowledge', 'Proposals')), false);
     const agents = fs.readFileSync(path.join(s.project, 'AGENTS.md'), 'utf8');
     assert.match(agents, /Project code: `ABC`/);
     const changedCode = s.run(['project', 'init', '--code', 'XYZ']);
@@ -211,8 +211,8 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     assert.match(scoreWithoutReport.stderr, /report/i);
 
     assert.equal(s.json(['task', 'report', 'ABC-1']).action, 'created');
-    assert.ok(fs.existsSync(path.join(s.project, 'Reports', 'ABC-1.md')));
-    assert.equal(fs.existsSync(path.join(s.project, '.ai', 'Reports')), false);
+    assert.ok(fs.existsSync(path.join(s.project, '.ai', 'reports', 'ABC-1.md')));
+    assert.equal(fs.existsSync(path.join(s.project, 'Reports')), false);
     const low = s.json(['task', 'done', 'ABC-1', '--score', '4', '--report']);
     assert.equal(low.task.status, 'not_done');
     assert.equal(low.task.score, 4);
@@ -222,14 +222,14 @@ test('project init requires code and manages tasks, TASKS.md and reports', () =>
     assert.equal(reportWithoutScore.status, 1);
     assert.match(reportWithoutScore.stderr, /score/i);
 
-    const wrongName = s.run(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/other.md']);
+    const wrongName = s.run(['task', 'done', 'ABC-3', '--score', '8', '--report', '.ai/reports/other.md']);
     assert.equal(wrongName.status, 1);
     assert.match(wrongName.stderr, /Report name is fixed/);
 
-    const high = s.json(['task', 'done', 'ABC-3', '--score', '8', '--report', 'Reports/ABC-3.md']);
+    const high = s.json(['task', 'done', 'ABC-3', '--score', '8', '--report', '.ai/reports/ABC-3.md']);
     assert.equal(high.task.status, 'done');
     assert.equal(high.task.score, 8);
-    assert.equal(high.task.report_path, 'Reports/ABC-3.md');
+    assert.equal(high.task.report_path, '.ai/reports/ABC-3.md');
     const shown = s.json(['task', 'show', 'ABC-3']);
     assert.equal(shown.quality_level, 1);
     assert.ok(shown.events.some((event) => event.to_status === 'done'));
@@ -275,14 +275,14 @@ test('project init derives code from project name', () => {
   }
 });
 
-test('project upgrade migrates Memory to HANDOFF and preserves proposals in backup', () => {
+test('project upgrade migrates Memory to handoff and preserves proposals in backup', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
     const init = s.json(['project', 'init', '--code', 'DEM']);
     assert.equal(init.code, 'DEM');
 
-    fs.writeFileSync(path.join(s.project, '.ai', 'HANDOFF', 'NOW.md'), '# Now\n\nhandoffword\n');
+    fs.writeFileSync(path.join(s.project, '.ai', 'handoff', 'NOW.md'), '# Now\n\nhandoffword\n');
     fs.mkdirSync(path.join(s.project, 'Reports'), { recursive: true });
     fs.writeFileSync(path.join(s.project, 'Reports', 'DEM-1.md'), '# Report\n\nreportword\n');
     const imported = s.json(['import', 'markdown']);
@@ -300,9 +300,11 @@ test('project upgrade migrates Memory to HANDOFF and preserves proposals in back
     fs.writeFileSync(path.join(other, '.project-id'), 'p_legacy\n');
 
     const upgraded = s.json(['project', 'init', '--code', 'UPG', '--upgrade', '--migrate-docs', 'none'], { cwd: other });
-    assert.ok(fs.existsSync(path.join(other, '.ai', 'HANDOFF', 'NOW.md')));
+    assert.ok(fs.existsSync(path.join(other, '.ai', 'handoff', 'NOW.md')));
     assert.equal(fs.existsSync(path.join(other, '.ai', 'Memory')), false);
+    assert.equal(fs.existsSync(path.join(other, '.ai', 'HANDOFF')), false);
     assert.equal(fs.existsSync(path.join(other, '.ai', 'Knowledge', 'Proposals')), false);
+    assert.equal(fs.existsSync(path.join(other, '.ai', 'knowledge', 'Proposals')), false);
     assert.equal(fs.existsSync(path.join(other, '.project-id')), false);
     assert.ok(upgraded.report.some((entry) => entry.action === 'renamed-from'));
     assert.ok(upgraded.report.some((entry) => entry.action === 'preserved-in-backup'));

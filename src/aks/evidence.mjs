@@ -7,9 +7,13 @@ import { hashText } from './util.mjs';
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.bb', '.cache']);
 const SKIP_PATHS = new Set([
   '.ai/TASKS.md',
+  '.ai/handoff',
   '.ai/HANDOFF',
+  '.ai/knowledge',
   '.ai/Knowledge',
   '.ai/Memory',
+  '.ai/reports',
+  '.ai/Reports',
   '.ai/runs',
   'Reports',
 ]);

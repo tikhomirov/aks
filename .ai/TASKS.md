@@ -45,3 +45,5 @@ Generated from AKS. Do not edit manually.
 | AKS-39 | T-16: task_comments/task_artifacts — аддитивная модель и CRUD | done |
 | AKS-40 | T-17: Confluence Server/DC push — DocAdapter, doc_links, отчёты, CLI | done |
 | AKS-41 | T-18: Confluence pull — knowledge manual, версии/хэши, конфликты | done |
+| AKS-42 | AKS 2.0 — контракты, модули Core и интерфейс BB | in progress |
+| AKS-43 | Привести пути HANDOFF/Knowledge/Reports к конвенции skill: .ai/handoff, .ai/knowledge, .ai/reports | done |

@@ -84,9 +84,8 @@ export function defaultMarkdownFiles({ cwd = process.cwd() } = {}) {
       if (name.endsWith('.md') && name !== 'MEMORY.md') files.push(path.join(globalDir, name));
     }
   }
-  const handoffDir = path.join(cwd, '.ai', 'HANDOFF');
-  const legacyDir = path.join(cwd, '.ai', 'Memory');
-  const projectDir = fs.existsSync(handoffDir) ? handoffDir : legacyDir;
+  const projectDir = [path.join(cwd, '.ai', 'handoff'), path.join(cwd, '.ai', 'HANDOFF'), path.join(cwd, '.ai', 'Memory')]
+    .find((dir) => fs.existsSync(dir));
   if (fs.existsSync(projectDir)) {
     for (const name of fs.readdirSync(projectDir).sort()) {
       if (name.endsWith('.md') && !RESERVED.has(name)) files.push(path.join(projectDir, name));

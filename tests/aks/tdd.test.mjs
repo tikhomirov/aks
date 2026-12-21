@@ -153,7 +153,7 @@ function startCodeTask(s, description = 'Add code feature', extraTags = []) {
 
 function writeReport(s, taskId, text = '# Report\n\n## Self-check\nRED: feature.test failed before implementation.\nGREEN: feature.test passed after implementation.\n') {
   s.json(['task', 'report', taskId]);
-  fs.writeFileSync(path.join(s.project, 'Reports', `${taskId}.md`), `# ${taskId}. Report\n\n${text}`);
+  fs.writeFileSync(path.join(s.project, '.ai', 'reports', `${taskId}.md`), `# ${taskId}. Report\n\n${text}`);
 }
 
 function recordRunTest(s, taskId, status, name = 'feature.test', { type = 'unit', actor = 'agent-impl', operationId = null } = {}) {
@@ -231,7 +231,7 @@ test('bounded repair loop blocks after 3 attempts, writes report and unblock res
     assert.equal(blocked.status, 'blocked');
     assert.equal(blocked.repair_attempts, 3);
     assert.equal(blocked.tdd.repair_attempts, 3);
-    const report = fs.readFileSync(path.join(s.project, 'Reports', `${id}.md`), 'utf8');
+    const report = fs.readFileSync(path.join(s.project, '.ai', 'reports', `${id}.md`), 'utf8');
     assert.match(report, /Repair escalation/);
     assert.match(report, /Attempt 1/);
     assert.match(report, /assertion C failed/);

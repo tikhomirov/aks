@@ -15,7 +15,7 @@ import { bindDocProject, docsPush, docsStatus } from '../../src/aks/integrations
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const bin = fileURLToPath(new URL('../../bin/aks', import.meta.url));
-const AKS22_REPORT = path.join(REPO_ROOT, 'Reports', 'AKS-22.md');
+const AKS22_REPORT = path.join(REPO_ROOT, '.ai', 'reports', 'AKS-22.md');
 const TOKEN = 'confluence-pat-secret-1234567890';
 const BASIC_SECRET = 'confluence-basic-secret-0987654321';
 const BASE = 'http://127.0.0.1:4010';

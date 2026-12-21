@@ -254,7 +254,7 @@ function makeSandbox({ accountBase = BASE } = {}) {
     db,
     project,
     accountRow,
-    knowledgeDir: path.join(projectDir, '.ai', 'Knowledge'),
+    knowledgeDir: path.join(projectDir, '.ai', 'knowledge'),
     cleanup() {
       try { db.close(); } catch { /* closed */ }
       fs.rmSync(root, { recursive: true, force: true });
@@ -802,7 +802,7 @@ test('integration docs pull creates knowledge file link hashes and event', async
     });
     assert.equal(result.created.length, 1);
     const item = result.results[0];
-    const relPath = '.ai/Knowledge/knowledge-page.md';
+    const relPath = '.ai/knowledge/knowledge-page.md';
     assert.equal(item.action, 'created');
     assert.equal(item.status, 'created');
     assert.equal(item.pageId, '1001');
@@ -891,7 +891,7 @@ test('integration docs pull repeat unchanged noop and remote change updates file
       retries: 0,
     });
     assert.equal(first.counts.created, 1);
-    const relPath = '.ai/Knowledge/sync-page.md';
+    const relPath = '.ai/knowledge/sync-page.md';
     const file = path.join(s.projectDir, relPath);
     const linkBefore = s.db.prepare('SELECT * FROM doc_links ORDER BY id').get();
     const bindingBefore = s.db.prepare('SELECT * FROM tracker_projects WHERE id = ?').get(binding.id);
@@ -1003,7 +1003,7 @@ test('integration docs pull preserves local edit and reports conflict when both 
       retries: 0,
     });
     assert.equal(first.counts.created, 1);
-    const relPath = '.ai/Knowledge/conflict-page.md';
+    const relPath = '.ai/knowledge/conflict-page.md';
     const file = path.join(s.projectDir, relPath);
     const linkBefore = s.db.prepare('SELECT * FROM doc_links ORDER BY id').get();
     const localContent = `${fs.readFileSync(file, 'utf8')}\n\nLocal edit.\n`;
@@ -1206,8 +1206,8 @@ test('integration docs pull handles path safety collisions symlink and unmanaged
       const links = s.db.prepare('SELECT * FROM doc_links ORDER BY id').all();
       assert.equal(links.length, 2);
       assert.notEqual(links[0].source_path, links[1].source_path);
-      assert.equal(links[0].source_path, '.ai/Knowledge/shared-title.md');
-      assert.equal(links[1].source_path, '.ai/Knowledge/shared-title-1002.md');
+      assert.equal(links[0].source_path, '.ai/knowledge/shared-title.md');
+      assert.equal(links[1].source_path, '.ai/knowledge/shared-title-1002.md');
       assert.match(fs.readFileSync(path.join(s.projectDir, links[0].source_path), 'utf8'), /One/);
       assert.match(fs.readFileSync(path.join(s.projectDir, links[1].source_path), 'utf8'), /Two/);
     } finally {
@@ -1236,7 +1236,7 @@ test('integration docs pull handles path safety collisions symlink and unmanaged
       assert.equal(result.counts.created, 1);
       assert.equal(fs.readFileSync(unmanaged, 'utf8'), 'keep me', 'unmanaged file must not be overwritten');
       const link = s.db.prepare('SELECT * FROM doc_links ORDER BY id').get();
-      assert.equal(link.source_path, '.ai/Knowledge/manual-page-2001.md');
+      assert.equal(link.source_path, '.ai/knowledge/manual-page-2001.md');
       assert.match(fs.readFileSync(path.join(s.projectDir, link.source_path), 'utf8'), /Remote/);
     } finally {
       s.cleanup();
@@ -1312,7 +1312,7 @@ test('integration docs pull handles path safety collisions symlink and unmanaged
       assert.equal(malicious.source_path, '../outside.md');
       assert.equal(malicious.external_version, 1);
       const created = s.db.prepare('SELECT * FROM doc_links WHERE external_id = ?').get('4002');
-      assert.equal(created.source_path, '.ai/Knowledge/normal-page.md');
+      assert.equal(created.source_path, '.ai/knowledge/normal-page.md');
       assert.equal(fs.existsSync(path.join(s.projectDir, created.source_path)), true);
     } finally {
       s.cleanup();
@@ -1389,10 +1389,10 @@ test('integration docs pull paginates limit and isolates page errors', async () 
     assert.equal(state.requests[0].query.start, '0');
     assert.equal(state.requests[1].query.start, '2');
     assert.equal(state.requests[0].query.limit, '3');
-    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/Knowledge/page-1.md')), true);
-    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/Knowledge/page-3.md')), true);
-    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/Knowledge/page-4.md')), false);
-    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/Knowledge/page-5.md')), false);
+    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/knowledge/page-1.md')), true);
+    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/knowledge/page-3.md')), true);
+    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/knowledge/page-4.md')), false);
+    assert.equal(fs.existsSync(path.join(s.projectDir, '.ai/knowledge/page-5.md')), false);
     const bad = s.db.prepare('SELECT * FROM doc_links WHERE external_id = ?').get('1002');
     assert.equal(bad.source_path, '../bad.md');
     assert.equal(bad.content_hash, 'old-hash');
@@ -1495,7 +1495,7 @@ test('integration cli loopback docs bind knowledge pull conflict status end to e
     assert.equal(added.provider, 'confluence');
     assert.ok(!JSON.stringify(added).includes(loopbackSecret));
 
-    const knowledgeDir = path.join(s.project, '.ai', 'Knowledge');
+    const knowledgeDir = path.join(s.project, '.ai', 'knowledge');
     const knowledgeSnapshot = () => (fs.existsSync(knowledgeDir)
       ? fs.readdirSync(knowledgeDir).sort().map((name) => [name, fs.readFileSync(path.join(knowledgeDir, name), 'utf8')])
       : []);
@@ -1551,7 +1551,7 @@ test('integration cli loopback docs bind knowledge pull conflict status end to e
     assert.equal(item.action, 'created');
     assert.equal(item.pageId, '5001');
     assert.equal(item.version, 1);
-    const relPath = '.ai/Knowledge/cli-knowledge-page.md';
+    const relPath = '.ai/knowledge/cli-knowledge-page.md';
     assert.equal(item.localPath, relPath);
     const file = path.join(s.project, relPath);
     assert.equal(fs.existsSync(file), true);
