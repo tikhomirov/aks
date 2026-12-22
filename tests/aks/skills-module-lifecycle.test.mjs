@@ -189,3 +189,54 @@ test('managed link restore skips conflicts and repeated state application is ide
   assert.equal(fs.readlinkSync(opencodeLink), targetBefore);
   assert.equal(linkTarget(agentsLink), skillSource);
 });
+
+test('failed global lifecycle application leaves config saved and later disable or enable repairs managed links', t => {
+  const s = sandbox(t);
+  s.cli(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+  const learned = s.json([
+    'skills', 'learn', '--name', 'retry-skill',
+    '--description', 'Use when checking failed lifecycle application retries',
+    '--body', '1. Save the global module config even when managed link cleanup fails.\n2. Reapply lifecycle on a repeated global module command.',
+    '--active',
+  ]);
+  const skillSource = path.dirname(learned.path);
+  s.json(['skills', 'router', 'off', '--agent', 'opencode']);
+  const opencodeDir = path.join(s.home, '.config', 'opencode', 'skills');
+  const opencodeLink = path.join(opencodeDir, 'retry-skill');
+  const agentsLink = path.join(s.home, '.agents', 'skills', 'retry-skill');
+  assert.equal(fs.lstatSync(opencodeLink).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(agentsLink).isSymbolicLink(), true);
+
+  fs.rmSync(opencodeDir, { recursive: true, force: true });
+  fs.writeFileSync(opencodeDir, 'not a directory\n');
+  const disableFailure = s.run(['modules', 'disable', 'skills', '--global', '--json']);
+  assert.equal(disableFailure.status, 1);
+  assert.match(disableFailure.stderr, /ENOTDIR|not a directory/);
+  assert.equal(JSON.parse(fs.readFileSync(s.p.configFile, 'utf8')).modules.overrides.skills, false);
+  assert.equal(fs.lstatSync(agentsLink).isSymbolicLink(), true);
+  assert.equal(linkTarget(agentsLink), skillSource);
+
+  fs.rmSync(opencodeDir, { force: true });
+  fs.mkdirSync(opencodeDir, { recursive: true });
+  const retriedDisable = s.json(['modules', 'disable', 'skills', '--global']);
+  assert.equal(retriedDisable.modules.skills.active, false);
+  assert.equal(fs.lstatSync(opencodeLink, { throwIfNoEntry: false }), undefined);
+  assert.equal(fs.lstatSync(agentsLink, { throwIfNoEntry: false }), undefined);
+
+  fs.rmSync(opencodeDir, { recursive: true, force: true });
+  fs.writeFileSync(opencodeDir, 'not a directory\n');
+  const enableFailure = s.run(['modules', 'enable', 'skills', '--global', '--json']);
+  assert.equal(enableFailure.status, 1);
+  assert.match(enableFailure.stderr, /ENOTDIR|not a directory/);
+  assert.equal(JSON.parse(fs.readFileSync(s.p.configFile, 'utf8')).modules.overrides.skills, true);
+  assert.equal(fs.lstatSync(agentsLink, { throwIfNoEntry: false }), undefined);
+
+  fs.rmSync(opencodeDir, { force: true });
+  fs.mkdirSync(opencodeDir, { recursive: true });
+  const retriedEnable = s.json(['modules', 'enable', 'skills', '--global']);
+  assert.equal(retriedEnable.modules.skills.active, true);
+  assert.equal(fs.lstatSync(opencodeLink).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(agentsLink).isSymbolicLink(), true);
+  assert.equal(linkTarget(opencodeLink), skillSource);
+  assert.equal(linkTarget(agentsLink), skillSource);
+});

@@ -477,11 +477,9 @@ export async function run(argv = process.argv.slice(2)) {
 
   if (command === 'modules') {
     const actionArgs = positional.slice(1);
-    const skillsActiveBefore = moduleStatus(p, undefined).modules.skills?.active === true;
     const result = configureModules(p, actionArgs, flags);
-    if (actionArgs.length > 0 && flags['dry-run'] !== true) {
-      const skillsActiveAfter = moduleStatus(p, undefined).modules.skills?.active === true;
-      if (skillsActiveBefore !== skillsActiveAfter) applySkillsModuleState(p);
+    if (actionArgs.length > 0 && flags.global === true && flags['dry-run'] !== true) {
+      applySkillsModuleState(p);
     }
     output(result, { json: true });
     return 0;
