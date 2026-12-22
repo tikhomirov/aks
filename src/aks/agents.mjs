@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { paths } from './paths.mjs';
-import { BOOTSTRAP } from './policy.mjs';
+import { BOOTSTRAP } from './modules/context/policy.mjs';
 import { backupFile, readJson, upsertManagedBlock, writeJson } from './util.mjs';
 
 const MANAGED_END = '<!-- aks:managed:end -->';

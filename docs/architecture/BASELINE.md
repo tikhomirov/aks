@@ -216,3 +216,32 @@ npm test
 npm run check
 git diff --check
 ```
+
+## Physical module extraction (Phases 5–8 slice)
+
+Module implementations for the domain catalog now live under
+`src/aks/modules/<id>/`:
+
+- `memory/` — `index.mjs`, `reflect.mjs`, `importers.mjs`;
+- `models/` — `semantic.mjs`;
+- `skills/` — `index.mjs`, `project-skills.mjs`, `sources.mjs`,
+  `categories.mjs`, `lifecycle.mjs`;
+- `context/` — `policy.mjs`;
+- `tasks/` — `index.mjs`;
+- `quality/` — `evidence.mjs`;
+- `orchestrator/` — `board.mjs`;
+- `governance/` — `index.mjs`;
+- `strategy/` — `index.mjs` (strategies and plans);
+- `cycles/` — `index.mjs` (cycle lifecycle, budget and stop rule);
+- `analytics/` — `graph.mjs`;
+- `history/` — `index.mjs`.
+
+`src/aks/strategy.mjs` remains as a compatibility facade re-exporting both
+Strategy and Cycles. Other old top-level module paths are thin re-export
+facades so existing imports and tests continue to work.
+
+Static module manifests moved to `src/aks/modules/manifests/<id>.mjs`;
+`registry.mjs` only imports those data-only files. The architecture test
+verifies that manifests contain no imports and match the registry catalog.
+Integration providers remain under `src/aks/integrations/` (`providers/`
+already separates Jira, GitHub and Confluence).

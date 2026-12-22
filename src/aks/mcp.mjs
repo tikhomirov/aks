@@ -2,26 +2,28 @@ import { moduleStatus } from './modules.mjs';
 import readline from 'node:readline';
 import fs from 'node:fs';
 import { loadConfig, openHistory, openMemory } from './db.mjs';
-import { historySearch } from './history.mjs';
-import { formatMemory, getMemory, recall, remember } from './memory.mjs';
-import { taskBoard } from './board.mjs';
-import { createDecision, listDecisions, reopenDecision, resolveDecision } from './governance.mjs';
+import { historySearch } from './modules/history/index.mjs';
+import { formatMemory, getMemory, recall, remember } from './modules/memory/index.mjs';
+import { taskBoard } from './modules/orchestrator/board.mjs';
+import { createDecision, listDecisions, reopenDecision, resolveDecision } from './modules/governance/index.mjs';
 import { currentProject, projectById } from './project.mjs';
 import { paths } from './paths.mjs';
-import { learnSkill, listSkills, listSkillsWithCategory, officialSkillsSearch, parseSkillFile, skillCategoriesView } from './skills.mjs';
+import { learnSkill, listSkills, listSkillsWithCategory, officialSkillsSearch, parseSkillFile, skillCategoriesView } from './modules/skills/index.mjs';
 import {
-  closeCycle,
   createPlan,
   createStrategy,
-  cycleStatus,
-  getCycle,
   getPlan,
   getStrategy,
-  listCycles,
   listPlans,
   listStrategies,
+} from './modules/strategy/index.mjs';
+import {
+  closeCycle,
+  cycleStatus,
+  getCycle,
+  listCycles,
   startCycle,
-} from './strategy.mjs';
+} from './modules/cycles/index.mjs';
 import { parseId } from './util.mjs';
 
 const MCP_DISABLED = process.env.AKS_MCP_DISABLE === '1' || process.env.AKS_MCP_DISABLE === 'true';

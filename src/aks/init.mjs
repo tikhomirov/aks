@@ -8,12 +8,12 @@ import { backupDatabases } from './backup.mjs';
 import { doctor } from './doctor.mjs';
 import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, readStoredConfig, updateConfig } from './db.mjs';
 import { resolveModules } from './modules.mjs';
-import { ingestClaudeMem, ingestOpencode } from './history.mjs';
-import { importMarkdown } from './importers.mjs';
+import { ingestClaudeMem, ingestOpencode } from './modules/history/index.mjs';
+import { importMarkdown } from './modules/memory/importers.mjs';
 import { ensureDirs, paths } from './paths.mjs';
-import { writePolicy } from './policy.mjs';
-import { linkSkillsToAgents } from './skills.mjs';
-import { syncSkills } from './sources.mjs';
+import { writePolicy } from './modules/context/policy.mjs';
+import { linkSkillsToAgents } from './modules/skills/index.mjs';
+import { syncSkills } from './modules/skills/sources.mjs';
 import { installTimers } from './timers.mjs';
 import { backupFile, readJson, writeJson } from './util.mjs';
 

@@ -8,7 +8,7 @@ import { redact, truncate } from '../util.mjs';
 import { IMPORT_POLICIES, resolveSecret } from './config.mjs';
 import { createTrackerAdapter } from './registry.mjs';
 import { resolvePullStatus } from './mapping.mjs';
-import { remember } from '../memory.mjs';
+import { remember } from '../modules/memory/index.mjs';
 import {
   allowRemoteClose,
   isTaskGated,
@@ -23,7 +23,7 @@ import {
   importConflictError,
   importTask,
   isFinalStatus,
-} from '../tasks.mjs';
+} from '../modules/tasks/index.mjs';
 
 export const DEFAULT_IMPORT_LIMIT = 50;
 export const CURSOR_OVERLAP_MS = 2 * 60_000;

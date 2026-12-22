@@ -38,12 +38,31 @@ function sqlTables(file) {
 test('Core files do not import domain modules', () => {
   const coreFiles = ['paths.mjs', 'util.mjs', 'db.mjs', 'registry.mjs', 'modules.mjs'];
   const allowed = new Set(coreFiles);
+  const isStaticManifest = (file) => /^modules\/manifests\/[a-z][a-z0-9-]*\.mjs$/.test(file);
   for (const file of coreFiles) {
     for (const specifier of relativeImports(readSource(file))) {
       const imported = path.relative(aksDir, path.resolve(aksDir, path.dirname(file), specifier));
-      assert.ok(allowed.has(imported), `${file} imports non-core module ${imported}`);
+      const manifestImport = file === 'registry.mjs' && isStaticManifest(imported);
+      assert.ok(allowed.has(imported) || manifestImport, `${file} imports non-core module ${imported}`);
     }
   }
+});
+
+test('module manifests are static files and match the registry catalog', async () => {
+  const manifestDir = path.join(aksDir, 'modules', 'manifests');
+  const files = fs.readdirSync(manifestDir).filter((file) => file.endsWith('.mjs')).sort();
+  assert.ok(files.length > 0, 'no module manifests found');
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(manifestDir, file), 'utf8');
+    assert.equal(/^\s*import\s/m.test(source), false, `${file} must be static data without imports`);
+    assert.equal(/^\s*export\s+(?:\*|\{[^}]*\})\s+from\b/m.test(source), false, `${file} must not re-export modules`);
+    assert.match(source, /export default\s*\{/, `${file} must default-export a manifest object`);
+    const manifest = (await import(path.join(manifestDir, file))).default;
+    assert.equal(manifest.id, file.slice(0, -'.mjs'.length), `${file} id must match file name`);
+    assert.equal(manifest.id, registry.get(manifest.id)?.id, `${file} must match a registered module`);
+  }
+  const ids = registry.order.map((id) => `${id}.mjs`).sort();
+  assert.deepEqual(files, ids, 'manifest files must match the registered module catalog');
 });
 
 test('every MCP tool has a registry owner', () => {

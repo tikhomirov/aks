@@ -5,7 +5,7 @@ import { execFileSync } from 'child_process';
 import { parse as parseYaml } from 'yaml';
 import { transaction } from './db.mjs';
 import { paths } from './paths.mjs';
-import { syncProjectSkills } from './project-skills.mjs';
+import { syncProjectSkills } from './modules/skills/project-skills.mjs';
 import { detectProfile, stackLine, stackMarkdown } from './detect.mjs';
 import { backupFile, hashText, now, sha1, slugify, writeFileAtomic } from './util.mjs';
 

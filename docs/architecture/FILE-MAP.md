@@ -6,6 +6,14 @@
 распадаются на `src/plugin/**` и `src/app/**` (точные имена могут уточняться
 при реализации; владелец указан однозначно).
 
+> Статус: манифесты всех текущих модулей вынесены в
+> `src/aks/modules/manifests/<id>.mjs`, а реализации доменных модулей —
+> в `src/aks/modules/<id>/`. Старые пути верхнего уровня оставлены тонкими
+> фасадами совместимости; интеграции уже разделены в `src/aks/integrations/`
+> и `src/aks/integrations/providers/`. Оставшиеся строки таблицы — целевая
+> структура для следующих срезов (Access, Projects, Operations, разделение
+> крупных файлов Tasks/Quality и поверхностей CLI/MCP/API).
+
 ## 1. Репозиторий `aks` — исходники
 
 | Существующий файл | Строк | Будущее расположение | Владелец |
@@ -35,7 +43,7 @@
 | `src/aks/maintain.mjs` | 139 | `src/aks/modules/operations/maintain.mjs` + `modules/skills/curate.mjs` | Operations / Skills |
 | `src/aks/memory.mjs` | 603 | `src/aks/modules/memory/index.mjs` (+ `conflicts.mjs`, `claims.mjs`) | Memory |
 | `src/aks/reflect.mjs` | 151 | `src/aks/modules/memory/reflect.mjs` | Memory |
-| `src/aks/semantic.mjs` | 178 | `src/aks/modules/memory/semantic.mjs`; `memoryMetrics` → `analytics/metrics.mjs` | Memory + Analytics |
+| `src/aks/semantic.mjs` | 178 | `src/aks/modules/models/semantic.mjs`; `memoryMetrics` → `analytics/metrics.mjs` | Memory + Analytics |
 | `src/aks/policy.mjs` | 97 | `src/aks/modules/context/policy.mjs` | Context |
 | `src/aks/project.mjs` | 1 355 | `src/aks/modules/projects/{index,bindings,transfer,docs}.mjs`; `upgradeQualityFile` → Quality; `projectLinkSkills` → Skills | Projects (+ Quality/Skills) |
 | `src/aks/project-skills.mjs` | 284 | `src/aks/modules/skills/project-skills.mjs` | Skills |

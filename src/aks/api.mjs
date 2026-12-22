@@ -1,6 +1,6 @@
 import { loadConfig, openMemory, openHistory, updateConfig } from './db.mjs';
 import { canMemory } from './access.mjs';
-import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
+import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './modules/models/semantic.mjs';
 import { paths } from './paths.mjs';
 import {
   bindIntegrationProject,
@@ -11,32 +11,34 @@ import {
   rebindIntegrationProject,
   resolveCanonicalProject,
 } from './project.mjs';
-import { remember, recall, getMemory, forgetMemory, formatMemory, listConflicts, claimMemory, releaseMemory } from './memory.mjs';
-import { handoff as createHandoff, taskBoard } from './board.mjs';
-import { buildGraph } from './graph.mjs';
-import { createDecision, listDecisions, reopenDecision, resolveDecision } from './governance.mjs';
-import { historySearch } from './history.mjs';
+import { remember, recall, getMemory, forgetMemory, formatMemory, listConflicts, claimMemory, releaseMemory } from './modules/memory/index.mjs';
+import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
+import { buildGraph } from './modules/analytics/graph.mjs';
+import { createDecision, listDecisions, reopenDecision, resolveDecision } from './modules/governance/index.mjs';
+import { historySearch } from './modules/history/index.mjs';
 import {
-  closeCycle,
   createPlan,
   createStrategy,
-  cycleStatus as computeCycleStatus,
-  getCycle,
   getPlan,
   getStrategy,
-  listCycles,
   listPlans,
   listStrategies,
+} from './modules/strategy/index.mjs';
+import {
+  closeCycle,
+  cycleStatus as computeCycleStatus,
+  getCycle,
+  listCycles,
   setCycleBudget,
   startCycle,
-} from './strategy.mjs';
+} from './modules/cycles/index.mjs';
 import {
   projectSkillDraft,
   projectSkillGet,
   projectSkillsList,
   projectSkillTransition,
   syncProjectSkills,
-} from './project-skills.mjs';
+} from './modules/skills/project-skills.mjs';
 import {
   addTaskArtifact,
   addTaskComment,
@@ -67,7 +69,7 @@ import {
   updateTaskArtifact,
   updateTaskComment,
   verifyTask,
-} from './tasks.mjs';
+} from './modules/tasks/index.mjs';
 import { hashText, parseId, slugify } from './util.mjs';
 
 export const API_VERSION = 1;

@@ -7,23 +7,24 @@ import { backupDatabases, restoreBackupSet } from './backup.mjs';
 import { doctor } from './doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './eval.mjs';
-import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './history.mjs';
-import { defaultMarkdownFiles, importMarkdown } from './importers.mjs';
+import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './modules/history/index.mjs';
+import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './init.mjs';
 import { curateSkills, maintain } from './maintain.mjs';
 import { assertModuleAvailable, configureModules, moduleStatus } from './modules.mjs';
 import { registry } from './registry.mjs';
-import { applySkillsModuleState } from './module-lifecycle.mjs';
+import { applySkillsModuleState } from './modules/skills/lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
-import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './memory.mjs';
-import { handoff as createHandoff, taskBoard } from './board.mjs';
+import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './modules/memory/index.mjs';
+import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
 import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './access.mjs';
-import { createDecision, flagDrift, listDecisions, listDrift, reopenDecision, resolveDecision, resolveDrift } from './governance.mjs';
-import { closeCycle, createPlan, createStrategy, cycleStatus, getCycle, getStrategy, listCycles, listPlans, listStrategies, setCycleBudget, startCycle } from './strategy.mjs';
-import { memoryMetrics, reindexEmbeddings, semanticConfig } from './semantic.mjs';
-import { buildGraph } from './graph.mjs';
+import { createDecision, flagDrift, listDecisions, listDrift, reopenDecision, resolveDecision, resolveDrift } from './modules/governance/index.mjs';
+import { createPlan, createStrategy, getStrategy, listPlans, listStrategies } from './modules/strategy/index.mjs';
+import { closeCycle, cycleStatus, getCycle, listCycles, setCycleBudget, startCycle } from './modules/cycles/index.mjs';
+import { memoryMetrics, reindexEmbeddings, semanticConfig } from './modules/models/semantic.mjs';
+import { buildGraph } from './modules/analytics/graph.mjs';
 import { paths } from './paths.mjs';
-import { bootstrapTokens, writePolicy } from './policy.mjs';
+import { bootstrapTokens, writePolicy } from './modules/context/policy.mjs';
 import {
   currentProject,
   findProjectByNormalizedPath,
@@ -46,8 +47,8 @@ import {
   projectSkillsList,
   projectSkillTransition,
   syncProjectSkills,
-} from './project-skills.mjs';
-import { reflect, suggestRules } from './reflect.mjs';
+} from './modules/skills/project-skills.mjs';
+import { reflect, suggestRules } from './modules/memory/reflect.mjs';
 import {
   addTaskArtifact,
   addTaskComment,
@@ -83,7 +84,7 @@ import {
   updateTaskArtifact,
   updateTaskComment,
   verifyTask,
-} from './tasks.mjs';
+} from './modules/tasks/index.mjs';
 import {
   applySkillsRouter,
   auditSkill,
@@ -98,8 +99,8 @@ import {
   skillCategoriesView,
   skillsRouterEnabled,
   withSkillCategory,
-} from './skills.mjs';
-import { listSkillSources, syncSkills } from './sources.mjs';
+} from './modules/skills/index.mjs';
+import { listSkillSources, syncSkills } from './modules/skills/sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './timers.mjs';
 import { agentDefinitions, unapplyAgent } from './agents.mjs';
 import { parseArgs, parseId, redact, slugify, truncate } from './util.mjs';

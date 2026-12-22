@@ -14,7 +14,7 @@ import {
   TASK_STATUSES,
   taskDor,
   taskTags,
-} from '../tasks.mjs';
+} from '../modules/tasks/index.mjs';
 
 function parseConfig(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value;
