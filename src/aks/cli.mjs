@@ -3,21 +3,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
-import { backupDatabases, restoreBackupSet } from './backup.mjs';
-import { doctor } from './doctor.mjs';
+import { backupDatabases, restoreBackupSet } from './modules/operations/backup.mjs';
+import { doctor } from './modules/operations/doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
-import { listScenarios, runEval } from './eval.mjs';
+import { listScenarios, runEval } from './modules/operations/eval.mjs';
 import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './modules/history/index.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
-import { init, runInitCli } from './init.mjs';
-import { curateSkills, maintain } from './maintain.mjs';
+import { init, runInitCli } from './modules/operations/init.mjs';
+import { curateSkills, maintain } from './modules/operations/maintain.mjs';
 import { assertModuleAvailable, configureModules, moduleStatus } from './modules.mjs';
 import { registry } from './registry.mjs';
 import { applySkillsModuleState } from './modules/skills/lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './modules/memory/index.mjs';
 import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
-import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './access.mjs';
+import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './modules/access/index.mjs';
 import { createDecision, flagDrift, listDecisions, listDrift, reopenDecision, resolveDecision, resolveDrift } from './modules/governance/index.mjs';
 import { createPlan, createStrategy, getStrategy, listPlans, listStrategies } from './modules/strategy/index.mjs';
 import { closeCycle, cycleStatus, getCycle, listCycles, setCycleBudget, startCycle } from './modules/cycles/index.mjs';
@@ -40,7 +40,7 @@ import {
   rebindIntegrationProject,
   unarchiveProject,
   upgradeQualityFile,
-} from './project.mjs';
+} from './modules/projects/index.mjs';
 import {
   projectSkillDraft,
   projectSkillGet,
@@ -101,8 +101,8 @@ import {
   withSkillCategory,
 } from './modules/skills/index.mjs';
 import { listSkillSources, syncSkills } from './modules/skills/sources.mjs';
-import { installTimers, removeTimers, timerStatus } from './timers.mjs';
-import { agentDefinitions, unapplyAgent } from './agents.mjs';
+import { installTimers, removeTimers, timerStatus } from './modules/operations/timers.mjs';
+import { agentDefinitions, unapplyAgent } from './modules/agent-adapters/index.mjs';
 import { parseArgs, parseId, redact, slugify, truncate } from './util.mjs';
 import {
   addTrackerAccount,

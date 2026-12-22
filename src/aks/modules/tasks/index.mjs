@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { transaction } from '../../db.mjs';
 import { enqueueTrackerEvent } from '../../integrations/outbox.mjs';
-import { currentProject, projectById } from '../../project.mjs';
+import { currentProject, projectById } from '../projects/index.mjs';
 import {
   artifactSnapshot,
   executeCommand,

@@ -1,5 +1,5 @@
 import { loadConfig, openMemory, openHistory, updateConfig } from './db.mjs';
-import { canMemory } from './access.mjs';
+import { canMemory } from './modules/access/index.mjs';
 import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './modules/models/semantic.mjs';
 import { paths } from './paths.mjs';
 import {
@@ -10,7 +10,7 @@ import {
   projectsByRemote,
   rebindIntegrationProject,
   resolveCanonicalProject,
-} from './project.mjs';
+} from './modules/projects/index.mjs';
 import { remember, recall, getMemory, forgetMemory, formatMemory, listConflicts, claimMemory, releaseMemory } from './modules/memory/index.mjs';
 import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
 import { buildGraph } from './modules/analytics/graph.mjs';

@@ -1,6 +1,6 @@
 import { transaction } from '../../db.mjs';
-import { currentProject, projectById } from '../../project.mjs';
-import { canMemory } from '../../access.mjs';
+import { currentProject, projectById } from '../projects/index.mjs';
+import { canMemory } from '../access/index.mjs';
 import { rankSemantic, semanticConfig } from '../models/semantic.mjs';
 import {
   approxTokens,

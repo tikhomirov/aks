@@ -6,7 +6,7 @@ import { historySearch } from './modules/history/index.mjs';
 import { formatMemory, getMemory, recall, remember } from './modules/memory/index.mjs';
 import { taskBoard } from './modules/orchestrator/board.mjs';
 import { createDecision, listDecisions, reopenDecision, resolveDecision } from './modules/governance/index.mjs';
-import { currentProject, projectById } from './project.mjs';
+import { currentProject, projectById } from './modules/projects/index.mjs';
 import { paths } from './paths.mjs';
 import { learnSkill, listSkills, listSkillsWithCategory, officialSkillsSearch, parseSkillFile, skillCategoriesView } from './modules/skills/index.mjs';
 import {

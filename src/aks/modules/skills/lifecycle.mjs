@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentDefinitions } from '../../agents.mjs';
+import { agentDefinitions } from '../agent-adapters/index.mjs';
 import { openMemory, readStoredConfig } from '../../db.mjs';
 import { resolveModules } from '../../modules.mjs';
 import { paths } from '../../paths.mjs';

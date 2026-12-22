@@ -7,7 +7,7 @@ import path from 'node:path';
 import { paths } from '../paths.mjs';
 import { transaction } from '../db.mjs';
 import { hashText, now as currentNow, redact, truncate, slugify, writeFileAtomic } from '../util.mjs';
-import { projectById } from '../project.mjs';
+import { projectById } from '../modules/projects/index.mjs';
 import { DOCUMENT_KNOWLEDGE_POLICIES, resolveSecret } from './config.mjs';
 import { createDocAdapter } from './registry.mjs';
 import { markdownToStorage, storageToMarkdown } from './confluence-format.mjs';

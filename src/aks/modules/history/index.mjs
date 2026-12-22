@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { metaGet, metaSet, transaction } from '../../db.mjs';
-import { detectDomains, findProjectByPath, registerProject } from '../../project.mjs';
+import { detectDomains, findProjectByPath, registerProject } from '../projects/index.mjs';
 import {
   approxTokens,
   compactText,

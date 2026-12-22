@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { remember } from './index.mjs';
-import { currentProject, projectById } from '../../project.mjs';
+import { currentProject, projectById } from '../projects/index.mjs';
 import { normalizeText } from '../../util.mjs';
 
 function parseFile(file) {

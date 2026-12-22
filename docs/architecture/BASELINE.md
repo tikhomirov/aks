@@ -234,7 +234,12 @@ Module implementations for the domain catalog now live under
 - `strategy/` — `index.mjs` (strategies and plans);
 - `cycles/` — `index.mjs` (cycle lifecycle, budget and stop rule);
 - `analytics/` — `graph.mjs`;
-- `history/` — `index.mjs`.
+- `history/` — `index.mjs`;
+- `access/` — `index.mjs`;
+- `agent-adapters/` — `index.mjs`;
+- `projects/` — `index.mjs`, `detect.mjs`;
+- `operations/` — `backup.mjs`, `doctor.mjs`, `eval.mjs`, `init.mjs`,
+  `maintain.mjs`, `timers.mjs`.
 
 `src/aks/strategy.mjs` remains as a compatibility facade re-exporting both
 Strategy and Cycles. Other old top-level module paths are thin re-export
