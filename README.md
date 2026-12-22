@@ -65,7 +65,7 @@ The flags above skip existing Markdown and agent-history imports, timers, skill 
 | Memory and history | Recall scoped facts on demand; search imported history separately. Agents can share project memory without sharing the full prompt. |
 | Tasks and handoff | Keep task IDs, acceptance criteria, test evidence, reports and scores. [Quality gates and Definition of Done](docs/dod.md). |
 | Skills | Keep global skills separate from project-local `.agents/skills`. Project drafts stay inactive until promoted; external search results are suggestions, not automatic installs. |
-| Human-readable knowledge | Version project rules and decisions in files such as `AGENTS.md`, `.ai/` and `Reports/`. Store working facts in AKS. |
+| Human-readable knowledge | Version project rules and decisions in files such as `AGENTS.md` and `.ai/` (including `.ai/reports/`). Store working facts in AKS. |
 
 Use the [CLI guide](docs/aks.md) for commands, [roles and workflows](docs/aks-workflow.md) for collaboration, and [releases](https://github.com/tikhomirov/aks/releases) to see what's published. `main` can contain changes not in the latest release.
 

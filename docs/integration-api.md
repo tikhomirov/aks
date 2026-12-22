@@ -35,6 +35,21 @@ try {
 }
 ```
 
+## AKS 2.0 module architecture
+
+AKS 2.0 is a modular monolith. Domain implementations live under
+`src/aks/modules/<id>/` (for example `modules/tasks/index.mjs`,
+`modules/projects/index.mjs`, `modules/memory/index.mjs`), with static manifests
+in `src/aks/modules/manifests/<id>.mjs`. `src/aks/registry.mjs` validates unique
+ownership of MCP tools, host operations, CLI commands and schema tables; core
+files (`paths`, `util`, `db`, `registry`, `modules`) do not import domain
+modules. Integrations remain in `src/aks/integrations/` and are owned by the
+`integrations` module (CLI `tracker`/`docs`, tracker tables and
+`tracker_cloud_read`). Profiles (`aks modules ...`) gate module-owned CLI
+commands, MCP tools and timers without deleting data. See
+`docs/architecture/BASELINE.md` and `docs/architecture/FILE-MAP.md` for the
+module contract and migration state.
+
 ## Two independent binding layers
 
 AKS deliberately keeps **BB bindings** and **tracker bindings** separate. They
@@ -45,11 +60,11 @@ code, diagnostics or docs.
 |---|---|---|
 | Question | Which AKS project is this BB server/project/checkout? | Which AKS project/task maps to which external Jira project/issue? |
 | Side | BB plugin ↔ AKS | AKS ↔ Jira (or another tracker) |
-| Owner / entry | `bindProject`, `rebindProject`, `resolveProject`, `resolveProjectContext` in this API; `aks project init/rebind/status` | `aks tracker add`, `aks tracker bind`, `aks tracker status/doctor`; core `src/aks/integrations/*` |
+| Owner / entry | `bindProject`, `rebindProject`, `resolveProject`, `resolveProjectContext` in this API; `aks project init/rebind/status` | `aks tracker add`, `aks tracker bind`, `aks tracker status/doctor/test/read/sync/import/conflicts/resolve`; `aks docs bind/push/pull/status`; core `src/aks/integrations/*` |
 | Tables | `integration_projects` | `tracker_accounts`, `tracker_projects`, `task_tracker_links`, `tracker_outbox`, `tracker_conflicts`, `doc_links`, `tracker_events` |
-| Identity | BB `serverId` + `externalProjectId` → AKS `projects.id` | AKS `project_id` → `tracker_projects` (external project key/id); AKS task ID (`ABC-N`) → `task_tracker_links` (`external_id`, `external_key` like `PROJ-123`, URL) |
+| Identity | BB `serverId` + `externalProjectId` → AKS `projects.id` | AKS `project_id` → `tracker_projects` (external project key/id; docs binding keeps Confluence space in config); AKS task ID (`ABC-N`) → `task_tracker_links` (`external_id`, `external_key` like `PROJ-123`, URL); `doc_links` maps reports/knowledge to Confluence pages |
 | Secrets | none | only `tracker_accounts.secret_ref` (env/file name), never the token |
-| Diagnostics | `aks project status` / `projectStatus(context)` | `aks tracker status/doctor`, `trackerLog`; task `show` includes `tracker_links`/`Tracker:` |
+| Diagnostics | `aks project status` / `projectStatus(context)` | `aks tracker status/doctor`, `trackerLog`; `aks docs status`; task `show` includes `tracker_links`/`Tracker:` |
 | Failure mode | wrong checkout/project identity; rebind/merge moves project-scoped data | wrong account/secret/permissions/project key; outbox `failed`/`dead`/conflict |
 
 Important consequences:
@@ -68,23 +83,35 @@ Important consequences:
   core functions in `src/aks/integrations/tracker.mjs`). It is not inferred from
   a BB project or from matching project codes.
 
-## Tracker API layer (core modules)
+## Tracker and docs API layer (core modules)
 
-The tracker MVP is implemented in the core so it works offline-first, outside
-BB and without an MCP/UI dependency. All modules live under
-`src/aks/integrations/`:
+The tracker and docs layer is implemented in the core so it works offline-first,
+outside BB and without an MCP/UI dependency. All modules live under
+`src/aks/integrations/`. In the AKS 2.0 module architecture the `integrations`
+module (`src/aks/modules/manifests/integrations.mjs`) owns the CLI commands
+`tracker` and `docs`, the tracker host operations (including
+`tracker_cloud_read`) and the tables `tracker_accounts`, `tracker_projects`,
+`task_tracker_links`, `tracker_outbox`, `tracker_conflicts`, `tracker_events`
+and `doc_links`; `aks modules` profiles can disable or suspend this surface.
 
 | Module | Responsibility |
 |---|---|
-| `config.mjs` | `.ai/integrations.yml` validation (`version: 1`, providers `jira|confluence`, directions, required fields), `baseUrl` policy (HTTPS; loopback HTTP allowed only for local tests; no credentials/query/fragment), auth kind/secret-ref validation, `secrets.env` parsing, `resolveSecret` (env first, then `~/.config/aks/secrets.env`, mode `0600`). |
+| `config.mjs` | `.ai/integrations.yml` validation (`version: 1`, providers `jira|confluence|github`, directions, required fields), `baseUrl` policy (HTTPS; loopback HTTP allowed only for local tests; no credentials/query/fragment), auth kind/secret-ref validation, `secrets.env` parsing, `resolveSecret` (env first, then `~/.config/aks/secrets.env`, mode `0600`). |
 | `adapter.mjs` | `TrackerAdapter` / `DocAdapter` contracts and `KNOWN_PROVIDERS`, `CAPABILITIES`. Adapters contain no HTTP policy: they call the injected client. |
 | `http.mjs` | Single fetch layer: 20 s timeout via `AbortSignal.timeout`, bounded budget, status retry policy (`408/425/429/500/502/503/504` + network/timeouts; `400/401/403/404` not retried), `Retry-After` (seconds and HTTP-date), exponential backoff with jitter, response-header sanitizing and `redact`. |
-| `providers/jira.mjs` | Jira Server/DC REST v2 adapter: `verify`, `resolveProject`, `getProjectStatuses`, `getTransitions`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `searchIssues`. Errors 400/401/403/404 become readable messages via `mapping.normalizeJiraError`; tokens are scrubbed. |
-| `mapping.mjs` | Pure status/label/field mapping: default push/pull tables, resolutions, explicit transition IDs, `buildLabels`, `buildIssuePayload`, `normalizeJiraError`. |
-| `registry.mjs` | Provider → adapter factory (`createTrackerAdapter`), auth headers (`Bearer` / `Basic`), `verifyTrackerAccount` (secret resolution + scrub). |
-| `outbox.mjs` | `enqueueTrackerEvent(db, task, action, meta)` called by `tasks.recordEvent` **inside the same task transaction**. Maps task events to `create_issue`, `transition`, `update_fields`, `comment`; dedupes with `UNIQUE(tracker_project_id, dedupe_key)`; never touches the network and never imports `tasks.mjs`. |
-| `sync.mjs` | Durable worker: `claimOps` in `BEGIN IMMEDIATE`, `processOp` (HTTP outside the transaction), `syncProject` with limit/budget/offline/dry-run/wait. Idempotent `create_issue` via label search before retry; backoff/`Retry-After`, `dead` after 8 attempts, stale `running` requeue (>10 min), non-retryable `failed`, link/event writes on success. Does not import `tasks.mjs`. |
-| `tracker.mjs` | Account/binding storage (`addTrackerAccount`, `bindTrackerProject`, `removeTrackerAccount`), `public*` redacted views, `trackerStatus`, `trackerLog`, `retryTrackerOutbox`, `trackerDoctor`. |
+| `providers/jira.mjs` | Jira Server/DC REST v2 adapter: `verify`, `resolveProject`, `getProjectStatuses`, `getTransitions`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `searchIssues`, `listComments`. Errors 400/401/403/404 become readable messages via `mapping.normalizeJiraError`; tokens are scrubbed. |
+| `providers/github.mjs` | GitHub Issues REST API `2022-11-28` adapter (PAT/Bearer and GitHub App with RS256 JWT → cached installation token): `verify`, `resolveProject`, `createIssue`, `updateIssue`, `transitionIssue`, `addComment`, `getIssue`, `listComments`, `searchIssues`. |
+| `providers/confluence.mjs` + `confluence-format.mjs` | Confluence Server/DC REST v1 `DocAdapter`: `verify`, `findPage`, `createPage`, `updatePage`, `getPage`, `listPages`; deterministic Markdown ↔ storage XHTML converters. |
+| `providers/atlassian-cloud-verify.mjs` | Read-only Atlassian Cloud API gateway support (`https://api.atlassian.com/ex/<product>/<cloud-id>`, Basic email + scoped API token): `verifyAtlassianCloud` and `readAtlassianCloudObject` for `aks tracker test`/`aks tracker read`. Cloud gateway accounts are rejected by `createTrackerAdapter`/`createDocAdapter` (`verify-only`), so sync/push/pull are unavailable for them. |
+| `mapping.mjs` | Pure status/label/field mapping: default push/pull tables, `status.pullById`, resolutions, explicit transition IDs, `buildLabels`, `buildIssuePayload`, `normalizeJiraError`, assignee policies `none|map|owner`. |
+| `registry.mjs` | Provider → adapter factories (`createTrackerAdapter`, `createDocAdapter`), auth headers (`Bearer` / `Basic` / GitHub App), `verifyTrackerAccount` (secret resolution + scrub), `readTrackerCloudObject`. |
+| `snapshot.mjs` | Sync snapshot (`base.local` / `base.remote` for `description`/`status`) used for three-way pull comparison and conflict detection. |
+| `outbox.mjs` | `enqueueTrackerEvent(db, task, action, meta)` called by `tasks.recordEvent` **inside the same task transaction**. Maps task events to `create_issue`, `transition`, `update_fields`, `comment`; dedupes with `UNIQUE(tracker_project_id, dedupe_key)`; never touches the network and never imports `tasks.mjs`. Done comments carry `reportPath` from `task.report_path` (canonical `.ai/reports/<ID>.md`, legacy `Reports/<ID>.md` if recorded). |
+| `sync.mjs` | Durable worker: `claimOps` in `BEGIN IMMEDIATE`, `processOp` (HTTP outside the transaction), `syncProject` with `direction` `push|pull|both`, limit/budget/offline/dry-run/wait, and queued sync jobs (`runQueuedTrackerSyncJob`/`runQueuedTrackerSyncJobs` for the background/BB worker). Idempotent `create_issue` via label search before retry; backoff/`Retry-After`, `dead` after 8 attempts, stale `running` requeue (>10 min), non-retryable `failed`, link/event writes on success. Does not import `tasks.mjs`. |
+| `pull.mjs` | JQL polling with a 2-minute cursor overlap, `importTask` into `planned` without DoR/TDD gates, import policy `off|backlog|active`, `--preserve-number`, `sync.comments: pull` (Jira/GitHub comments → task-scoped memory), three-way comparison of linked tasks; pull never enqueues outbox. |
+| `conflicts.mjs` | `tracker_conflicts` storage and `listTrackerConflicts`/`resolveTrackerConflict` (`--local|--remote|--merge`), AKS gate protection (`remote_closed`), `allow_remote_close` for ungated tasks, echo suppression. |
+| `docs.mjs` | `bindDocProject`, `docsPush`, `docsPull`, `docsStatus`: report push to Confluence Server/DC (canonical `.ai/reports/<ID>.md`, legacy `Reports/<ID>.md` fallback), manual knowledge pull to `.ai/Knowledge/<slug>.md` with `documents.knowledge: manual`, `doc_links` versions/hashes/conflicts, dry-run. No automatic/timer pull and no automatic conflict resolution. |
+| `tracker.mjs` | Account/binding storage (`addTrackerAccount`, `bindTrackerProject`, `removeTrackerAccount`), `public*` redacted views, `trackerStatus`, `trackerLog`, `retryTrackerOutbox`, `trackerDoctor` (tracker and docs bindings). |
 
 ### Flow and invariants
 
@@ -92,11 +119,14 @@ BB and without an MCP/UI dependency. All modules live under
    check events call `tasks.recordEvent`; that atomically inserts `tracker_outbox`
    rows for active `push`/`both` bindings (or nothing when unbound/offline).
    `done` enqueues a `transition` plus a `comment` containing score and
-   `Reports/<ID>.md`; the worker adds `Score:`/`Report:` lines when absent.
+   `task.report_path` (canonical `.ai/reports/<ID>.md`; legacy
+   `Reports/<ID>.md` is also accepted when creating the report); the worker adds
+   `Score:`/`Report:` lines when absent.
 2. `aks tracker sync` (or the 15-minute `aks-tracker-sync` timer) claims ready
    `pending` rows in `BEGIN IMMEDIATE`, commits, then performs HTTP through the
    adapter/HTTP layer **outside** the DB transaction. No network runs while a
-   DB lock is held.
+   DB lock is held. `--direction pull|both` and `aks tracker import` run
+   pull/import instead of or after push; `aks docs pull` is always manual.
 3. `create_issue` idempotency: before any retry (`attempts > 0` or stale
    `running` requeue) the worker searches `project = "<KEY>" AND labels =
    "aks-<CODE>-<N>"`; exactly one match is linked, none leads to create, more
@@ -107,36 +137,72 @@ BB and without an MCP/UI dependency. All modules live under
    `available_at` from `Retry-After` or jittered exponential backoff (cap 15
    minutes), becoming `dead` after 8 attempts.
 5. Observability never exposes secrets: `trackerStatus`, `trackerLog`,
-   `retryTrackerOutbox`, `trackerDoctor`, task `tracker_links` and CLI outputs
-   apply redaction/truncation and never select `tracker_outbox.payload` or
-   secret values. `trackerDoctor` checks account/secret, `verify()` (myself),
-   `resolveProject()` (project access), and statuses/transitions when the
-   adapter exposes `getProjectStatuses`/`getTransitions`; exit code is non-zero
-   on any error.
+   `retryTrackerOutbox`, `trackerDoctor`, `listTrackerConflicts`, task
+   `tracker_links` and CLI outputs apply redaction/truncation and never select
+   `tracker_outbox.payload` or secret values. `trackerDoctor` checks
+   account/secret, `verify()` (myself), `resolveProject()` (project access),
+   and statuses/transitions when the adapter exposes
+   `getProjectStatuses`/`getTransitions`; exit code is non-zero on any error.
 6. Offline: `--offline` / `AKS_OFFLINE=1` keep task creation local (outbox
    `pending`, zero HTTP, secret not resolved); a later `sync` delivers once.
    `--dry-run` changes nothing.
+7. Pull/import creates new AKS tasks in `planned` (no DoR/TDD gates) and
+   deduplicates by `external_id` via `task_tracker_links`; the cursor advances
+   monotonically only after a successful batch. `sync.comments: pull` saves
+   Jira/GitHub comments into task-scoped memory (keys `jira.comment.*` /
+   `github.comment.*`, AKS markers skipped, idempotent) — not into
+   `task_comments`.
+8. Linked-task pull compares base/local/remote `description` and `status`.
+   Remote-only changes are applied with `origin = 'remote'` (no outbox echo);
+   divergent changes open `tracker_conflicts` and block only that field.
+   Closing a gated task remotely is refused (`remote_closed`), and
+   `allow_remote_close` only permits automatic close for ungated tasks.
+   `aks tracker resolve <id> --local|--remote|--merge` resolves conflicts.
+9. Docs: `aks docs push` publishes a task report to Confluence Server/DC with
+   version/hash conflict detection; `aks docs pull` requires
+   `documents.knowledge: manual` and updates `.ai/Knowledge/<slug>.md` with
+   `doc_links` tracking and `docs_conflict` events. `--dry-run` performs no
+   HTTP and writes nothing.
+10. Atlassian Cloud gateway accounts support only `aks tracker test` and
+    `aks tracker read <id> <issue-key|page-id>` (read-only single object);
+    sync, outbox, pull and docs push/pull are not supported for them.
 
-### Current public surface (MVP boundary)
+### Current public surface and boundaries
 
-- The tracker layer is available through the **CLI** (`aks tracker ...`) and
-  the core modules above; the timer invokes the CLI. `src/aks/api.mjs` (API v1)
-  currently exposes project bindings, memory, tasks, strategies, skills and
-  graph methods, **not** `tracker_*` methods; `src/aks/mcp.mjs` likewise has no
-  tracker tools yet. `tracker_status`/`tracker_sync`/`tracker_link` MCP tools
-  and the BB Integrations UI are phase 2 (T-14) and must call the core, not
-  implement HTTP themselves.
-- `.ai/integrations.yml` is a validated project contract; wiring its mapping
-  into `tracker_projects.config` and pull/import/conflicts resolution
-  (`tracker_conflicts`, `aks tracker conflicts/resolve/link`) are phase 2
-  (T-12/T-13). Runtime mapping currently uses defaults unless
-  `tracker_projects.config` is populated.
+- The tracker/docs layer is available through the **CLI**: `aks tracker
+  add|list|remove|test|read|bind|doctor|status|log|retry|sync|import|conflicts|resolve`
+  and `aks docs bind|push|pull|status`, plus the 15-minute `aks-tracker-sync`
+  timer and the core modules above. `src/aks/api.mjs` (API v1) exposes project
+  bindings, memory, history, handoff/board/conflicts/claims, semantic, graph,
+  project skills, strategy/plans/cycles/decisions, task lifecycle (including
+  `taskComments`, `taskCommentAdd/Update/Delete`, `taskArtifacts`,
+  `taskArtifactAdd/Update/Delete`, `taskRun`, `taskCheck`) — but **not**
+  `tracker_*` or `docs_*` methods. `src/aks/mcp.mjs` likewise exposes only
+  memory/history/skills/`task_board`/strategy/plan/cycle/decision tools and has
+  no tracker or docs tools.
+- The BB plugin has a separate implementation in the `bb-plugin-aks`
+  repository (Integrations UI/RPC and background queued tracker sync); it
+  vendors core `1598dc4` (`vendor/aks-core.json`). Per the plugin README, BB
+  exposes only Jira tracker sync; GitHub Issues and Confluence sync are
+  standalone AKS CLI features and are not included in the BB plugin. This
+  package alone does not install the plugin.
+- `.ai/integrations.yml` is validated (`validateIntegrationsConfig` /
+  `loadIntegrationsConfig`) but its mapping/policy is not automatically wired
+  into `tracker_projects.config`; runtime uses `tracker_projects.config`
+  (`import`/`sync.import`, `comments`/`sync.comments`, `status.pull`,
+  `status.pullById`, `fields.assignee`, `fields.assignee_map`, `fields.owner`)
+  and the defaults from `mapping.mjs`. Pull/import and conflict resolution are
+  implemented via CLI/core; manual `aks tracker link/map/unbind/numbering`
+  commands do not exist.
 - `trackerDoctor` adds two optional adapter methods (`getProjectStatuses`,
   `getTransitions`); adapters that do not expose them simply skip those checks.
 - Tests for this layer use injected `fetchImpl` or a loopback `node:http` fake
-  Jira server (`tests/aks/tracker-e2e.test.mjs`) on `127.0.0.1` with ephemeral
-  ports; no test calls real network. Secrets live only in temp environment
-  variables and are asserted absent from stdout/stderr/JSON/DB errors.
+  server (`tests/aks/tracker-e2e.test.mjs`, `tracker-confluence*.test.mjs`,
+  `tracker-github-contract.test.mjs`, `tracker-import.test.mjs`,
+  `tracker-conflicts.test.mjs`, `tracker-fields-comments.test.mjs`) on
+  `127.0.0.1` with ephemeral ports; no test calls real network. Secrets live
+  only in temp environment variables and are asserted absent from
+  stdout/stderr/JSON/DB errors.
 
 ## Contract
 
@@ -183,12 +249,21 @@ BB and without an MCP/UI dependency. All modules live under
 - Task lifecycle methods use `operationId` deduplication and optional
   `expectedRevision` guards: `taskStart`, `taskSetDor`, `taskUnblock`,
   `taskReopen`, `taskReport` (read-only `taskGet`, `taskList`, `retro`) and
-  the TDD hooks `taskRecordTest`, `taskRepair`, `taskCoverage`,
-  `taskMutation`, `taskVerify` (integration API accepts only
+  the TDD/evidence hooks `taskRecordTest`, `taskRun`, `taskCheck`, `taskRepair`,
+  `taskCoverage`, `taskMutation`, `taskVerify` (integration API accepts only
   `role: 'verifier'`; human approval cannot be recorded from agent context)
   and `taskDone`. Reusing an operation ID with different input is rejected;
   a stale revision is rejected before any change. `taskStart` returns the
   task or throws an error containing the task ID and missing DoR/TDD items.
+- Task comments and artifacts are exposed separately (see
+  `docs/task-comments.md`): `taskComments(context, { taskId })`,
+  `taskCommentAdd/Update/Delete`, `taskArtifacts(context, { taskId })` and
+  `taskArtifactAdd/Update/Delete`. They require the task to belong to the
+  bound project; external records upsert idempotently by
+  `(task_id, source, external_id)`, artifact `path` must stay inside the
+  project root and `url` must be `http(s)`. They do not change task rows,
+  revision or `taskGet` output. Tracker pull does not mirror into
+  `task_comments`/`task_artifacts` yet (Jira/GitHub comments go to memory).
 - Tasks carry optional `role` (`orchestrator`, `test-writer`, `implementer`,
   `verifier`, `human`), `assignee` (agent/thread ID) and `kind` (`code`, `docs`,
   `non-code`). `taskStart` accepts them, `taskAssign({ taskId, role, assignee })`
@@ -216,7 +291,8 @@ BB and without an MCP/UI dependency. All modules live under
 - A pathless project (for example an old `bb_*` binding) returns a clear
   `AKS project <id> has no path...` error for report/quality operations
   instead of failing inside the filesystem layer. `aks project rebind` or
-  binding the source path fixes it.
+  binding the source path fixes it. `context.workspacePath` is only a file
+  root for reports/quality; project identity remains bound to `projectId`.
 - `close()` releases the SQLite handles. Dispose a store with its host worker.
 
 Search limits: 1–50 records, 1–4000 estimated tokens. Retrieval returns
@@ -236,20 +312,30 @@ CLI equivalents accept `--task-id`, `--agent-id`, `--operation-id`, and
 `--expected-revision`. CLI and MCP writes now default to project scope.
 Scripts intentionally writing global facts must use `--scope global`.
 
-The BB adapter (including `aks_tdd_status` and gated `aks_task_done` tools),
-skill publication, and live deployment are separate deliverables; this API
-alone does not install a BB plugin. Tracker adapters/outbox/sync are likewise
-core deliverables and do not install a BB Integrations UI or tracker MCP tools
-until the phase 2 contract is released and the plugin vendors the updated core.
+The BB plugin (including its Integrations UI/RPC, background queued Jira sync,
+`aks_tdd_status` and gated `aks_task_done` tools), skill publication and live
+deployment are separate deliverables in the `bb-plugin-aks` repository; this
+API alone does not install a BB plugin. The plugin vendors core `1598dc4`
+(see `vendor/aks-core.json` there) and, per its README, exposes only Jira
+tracker sync; GitHub Issues and Confluence sync remain standalone CLI features.
+Tracker/docs adapters, outbox, pull/import, conflicts and docs are core/CLI
+deliverables; `src/aks/mcp.mjs` still has no tracker or docs tools.
 
 ## Verification
 
 `tests/aks/integration-api.test.mjs` exercises real temporary SQLite stores,
 independent connections, identity isolation, idempotency, revision conflicts,
 read-only behavior, maintenance, CLI interoperability, and redaction.
-`tests/aks/tracker-e2e.test.mjs` exercises the tracker CLI/core end-to-end
-against a loopback fake Jira REST v2 server: start → outbox → issue → link,
-timeout recovery without duplicate, offline → sync, 429/500 backoff recovery,
-400/401 immediate failure, done transition/comment with score/report,
+`tests/aks/task-comments-artifacts.test.mjs` covers the task comments/artifacts
+API and CLI. `tests/aks/tracker-e2e.test.mjs` exercises the tracker CLI/core
+end-to-end against a loopback fake Jira REST v2 server: start → outbox → issue
+→ link, timeout recovery without duplicate, offline → sync, 429/500 backoff
+recovery, 400/401 immediate failure, done transition/comment with score/report,
 `tracker test`/`tracker doctor` (connection/project/statuses/transitions and
 error exits), and secret redaction in outputs/JSON/logs/stored errors.
+Additional suites cover `.ai/integrations.yml` validation (`tracker-config`),
+Jira/GitHub contracts and mapping (`tracker-jira-*`, `tracker-github-contract`),
+pull/import/comments (`tracker-import`, `tracker-fields-comments`), conflicts
+and gates (`tracker-conflicts`), queued jobs (`tracker-jobs`), Confluence
+push/pull (`tracker-confluence*`), and read-only Atlassian Cloud
+(`tracker-atlassian-cloud-*`).

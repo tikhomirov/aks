@@ -42,7 +42,7 @@
 
 Таблицы создаются при каждом открытии БД: существующая база получает их без потери данных, старые таблицы не пересоздаются и не мигрируются. Удаление задачи каскадно удаляет её комментарии и артефакты (`PRAGMA foreign_keys = ON`).
 
-## Ядро (`src/aks/tasks.mjs`)
+## Ядро (`src/aks/modules/tasks/index.mjs`, фасад `src/aks/tasks.mjs`)
 
 Все операции работают в транзакции `transaction(db, ...)`, проверяют существование задачи в рамках переданного проекта и возвращают обычные JSON-объекты (snake_case-поля строк БД, `metadata` — распарсенный объект).
 
@@ -93,7 +93,7 @@
   "external_id": null, "source_ref": null, "created_at": 0, "updated_at": 0 }
 
 // Artifact
-{ "id": 1, "task_id": "ABC-1", "name": "Report", "kind": "report", "path": "Reports/ABC-1.md",
+{ "id": 1, "task_id": "ABC-1", "name": "Report", "kind": "report", "path": ".ai/reports/ABC-1.md",
   "url": null, "sha256": "...", "size": 123, "source": "local", "external_id": null,
   "metadata": {}, "created_at": 0, "updated_at": 0 }
 ```

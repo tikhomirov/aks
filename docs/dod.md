@@ -88,7 +88,7 @@ A gated task can close as `done` only when all configured checks pass:
 | `mutation_score` | Recorded score is not below `tdd.mutation_score_min` (a hard gate in the default template) |
 | `checks_passed` | Every required check from `checks` (`lint`, `typecheck`, `build`) is recorded as passed with `aks check record` |
 | `test_types` | For every type in `dod.require_test_types` (`unit`, `integration`, `e2e`, `contract`) at least one passing test is recorded with `--type` |
-| `report_filled` | `Reports/ABC-N.md` exists, has real content and (for TDD tasks) explicit RED and GREEN confirmation |
+| `report_filled` | `.ai/reports/ABC-N.md` (legacy `Reports/ABC-N.md` also accepted) exists, has real content and (for TDD tasks) explicit RED and GREEN confirmation |
 | `tdd_cycle` | RED was recorded before implementation, tests are green and the report confirms RED/GREEN |
 | `verifier` | `aks task verify --task ABC-N` recorded a passing independent verifier approval from a different agent/thread |
 | human review | Tasks tagged with a category from `human_review_required_for` need `aks task verify --task ABC-N --role human` |
@@ -113,13 +113,13 @@ aks test mutation --task ABC-1 --score 70
 aks check record --task ABC-1 --name lint --status passed --command "npm run lint"
 aks check record --task ABC-1 --name typecheck --status passed --command "npm run typecheck"
 aks check record --task ABC-1 --name build --status passed --command "npm run build"
-# fill Reports/ABC-1.md including RED/GREEN and self-check answers
+# fill .ai/reports/ABC-1.md including RED/GREEN and self-check answers
 aks task verify --task ABC-1 --note "verified independently"
 aks task done ABC-1 --score 8 --report
 ```
 
 After `repair_limit` (default 3) failed `aks test repair` attempts the task
-becomes `blocked`, `Reports/ABC-N.md` gets the repair log, and a human must run
+becomes `blocked`, `.ai/reports/ABC-N.md` gets the repair log, and a human must run
 `aks task unblock --task ABC-N`.
 
 ## Retrospective and lessons

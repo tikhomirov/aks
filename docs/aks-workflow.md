@@ -95,7 +95,7 @@ aks test record --task ABC-1 --status passing --name feature.test
 aks test coverage --task ABC-1 --percent 85
 aks test mutation --task ABC-1 --score 70
 aks task report ABC-1
-# заполнить Reports/ABC-1.md: RED ... GREEN ... и self-check
+# заполнить .ai/reports/ABC-1.md: RED ... GREEN ... и self-check
 ```
 
 ### 2.5. Verify
@@ -167,7 +167,7 @@ aks retro
 3. Загружает подходящие навыки: глобальные и проектные из `.agents/skills`.
 4. Уточняет задачу (`grill-me`), затем `aks task start` и проходит цикл
    DoR → RED → GREEN → Verify → Done → Retro.
-5. Пишет подтверждённые факты в память проекта, отчёт — в `Reports/<ID>.md`.
+5. Пишет подтверждённые факты в память проекта, отчёт — в `.ai/reports/<ID>.md`.
 
 Без AKS агент работает только с текущим контекстом чата и файлами репозитория: пропадают
 межсессионная память, единый реестр задач, гейты DoR/TDD/DoD, независимая проверка,

@@ -100,7 +100,7 @@ A new value for the same key without `--replace` creates a `proposed` candidate 
 ```bash
 aks remember "Общее правило задачи" --scope task --task-id ABC-1 --key pinned.rule --pin
 aks remember "Личная заметка исполнителя" --scope project --channel private --agent-id thr_impl --key private.note
-aks handoff --task ABC-1 --from implementer --to verifier --summary "Готово к проверке" --artifact Reports/ABC-1.md --question "Покрытие достаточно?"
+aks handoff --task ABC-1 --from implementer --to verifier --summary "Готово к проверке" --artifact .ai/reports/ABC-1.md --question "Покрытие достаточно?"
 aks board --task ABC-1 [--since EVENT] [--max-tokens N] [--json]
 aks conflicts [--all] [--json]
 ```
@@ -232,7 +232,7 @@ aks task status ABC-1 blocked --note "waiting for access"
 aks task unblock --task ABC-1
 aks task reopen ABC-1
 aks task done ABC-1                            # simple task
-aks task report ABC-2                          # Reports/ABC-2.md
+aks task report ABC-2                          # .ai/reports/ABC-2.md
 aks task done ABC-2 --score 8 --report         # complex task
 aks task sync                                  # rebuild .ai/TASKS.md
 ```
@@ -255,7 +255,7 @@ Code tasks are gated by `.ai/quality.yml`. In a project with configured
 
 - DoR fields (`acceptance_criteria`, `test_plan`, `dependencies`, `constraints`) are required before start: `aks task set-dor --task ABC-N --field <name> --value <value>`.
 - A recorded failing test is required before start: `aks test record --task ABC-N --status failing --name <test>`; otherwise `aks task start` keeps the task `blocked` with `TDD violation`.
-- RED/GREEN tests, coverage and mutation are recorded via `aks test record|coverage|mutation`; `aks test repair` allows 3 attempts, then blocks and writes `Reports/ABC-N.md`; `aks task unblock` returns a started task to work.
+- RED/GREEN tests, coverage and mutation are recorded via `aks test record|coverage|mutation`; `aks test repair` allows 3 attempts, then blocks and writes `.ai/reports/ABC-N.md`; `aks task unblock` returns a started task to work.
 - Definition of Done checks tests, coverage, filled report with RED/GREEN confirmation, independent verifier (`aks task verify --task ABC-N`) and human approval for tags in `review.human_required` (`--role human` in CLI; the integration API accepts only verifier approvals).
 - Roles live in internal skills: `tdd-protocol`, `tdd-test-writer`, `tdd-implementer`, `verifier`, `quality-gate` (order: test writer → implementer → verifier).
 - `aks retro` shows gated/ungated tasks, TDD adherence, average score, rework and blocked reasons; when there are no gated tasks it warns instead of reporting a stable process. `aks reflect --suggest-rules` writes `skills/lessons.md`.
@@ -263,9 +263,32 @@ Code tasks are gated by `.ai/quality.yml`. In a project with configured
 - Full reference: [docs/dod.md](dod.md).
 - `.ai/TASKS.md` is a generated mirror of AKS with columns `ID | Description | Status`; do not edit manually.
 
-A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `Reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result.
+A complex task is one that uses `.ai/handoff/`, a separate git-worktree, changes architecture/contract/integration/data schema, risky production changes, or an explicit request from the person. For it a report `.ai/reports/ABC-12.md` is mandatory with three sections: why, what we did and how, result (legacy `Reports/ABC-12.md` is still accepted for existing projects).
 
 Scoring is per `.ai/quality.yml`: `quality_level` (criteria version), `max` (score range 0–10, default 10), `pass` (pass threshold, default 5) and `groups` with custom `levels` describing your criteria. `score < pass` → `not done`, otherwise `done`; the report template uses the configured `pass` and `max`. Score is accepted only together with a report; a simple task is closed without a report and score.
+
+### Trackers and Confluence docs
+
+```bash
+export JIRA_PAT='...'                          # or ~/.config/aks/secrets.env (0600)
+aks tracker add --provider jira --name jira-main \
+  --url https://jira.example.com --auth pat --secret-env JIRA_PAT
+aks tracker bind --tracker jira-main --external PROJ --project ABC --direction both --import backlog
+aks tracker doctor --project ABC
+aks tracker sync --direction both --limit 50
+aks tracker import --project ABC --jql 'project = PROJ' --dry-run
+aks tracker conflicts --project ABC
+aks tracker resolve <id> --local|--remote|--merge
+aks tracker read <id> <issue-key|page-id>      # Atlassian Cloud, read only
+aks docs bind --tracker conf-main --space DOCS --project ABC --knowledge manual
+aks docs push --project ABC --kind report --task ABC-1
+aks docs pull --project ABC --kind knowledge --dry-run
+```
+
+- Accounts store only `secret_ref` (environment variable or `secrets.env`), never tokens; errors and outputs are redacted.
+- Supported: Jira Server/DC REST v2, GitHub Issues (PAT/Bearer and GitHub App), Confluence Server/DC docs (report push and manual knowledge pull). Atlassian Cloud gateway accounts are verify/read-only (`tracker test`/`tracker read`).
+- `aks tracker`/`aks docs` belong to the `integrations` module: `aks modules disable integrations` gates these CLI commands and the `aks-tracker-sync` timer; `aks modules enable integrations` restores them.
+- Pull/import, three-way sync, conflict resolution and `.ai/integrations.yml` validation are described in [trackers.md](trackers.md).
 
 ### Skills
 
@@ -308,7 +331,7 @@ aks timers status
 
 ### MCP (optional)
 
-OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`, `strategy`, `plan`, `cycle`, `decision`. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
+OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_categories`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`, `task_board`, `strategy`, `plan`, `cycle`, `decision`. Tracker/docs operations are CLI/core only; there are no tracker or docs MCP tools. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
 
 - `AKS_MCP_DISABLE=1` disables the MCP tool surface for the session (returns an empty `tools/list` and a clear error on calls). BB sets it for OpenCode provider threads because `bb-bridge` already exposes the richer `aks_*` tools.
 - `AKS_PROJECT_ID` sets the default project for MCP memory and history calls when the cwd is not a registered project.
@@ -338,6 +361,7 @@ Project records are visible only to their project. Domain records — only to pr
 | curator | Sun 05:10 | archive unused skills |
 | backup | 02:20 | database copies, retention 14 |
 | doctor | Mon 06:10 | state check |
+| tracker sync | every 15 min | delivers pending tracker outbox (and queued sync jobs) when the `integrations` module is active |
 
 Reflection is deterministic by default, without LLM. If you need LLM — connect an external command separately; candidates still land in `proposed`.
 
@@ -366,7 +390,7 @@ See [aks-workflow.md](aks-workflow.md) for the full workflow, roles, project ski
 
 - Data lives in `~/.local/share/aks`, permissions `0700`.
 - Secrets are cut on input (`sk-…`, tokens, private keys).
-- MCP and CLI don't access the network.
+- The MCP server does not access the network. CLI commands access the network only for explicitly configured integrations (`aks tracker`/`aks docs`, `aks skills search`, git skill sources).
 - claude-mem import doesn't copy settings and keys, only observation and summary texts.
 - `aks uninstall` removes adapters and timers, keeps data. `--purge --yes` deletes data too.
 
@@ -394,5 +418,5 @@ aks eval run --cmd "opencode run" --runs 3
 - Semantic search is off.
 - LLM reflection is not required.
 - Project level is run separately: `aks project init --code ABC` (usually via `ai-docs-setup`).
-- No task backlog before start: a task is created when work begins.
+- No manual task backlog before start: `aks task start` creates a task when work begins (tracker import creates `planned` tasks).
 - Project code cannot be changed after creation.
