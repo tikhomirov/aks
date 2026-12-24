@@ -58,6 +58,16 @@ cd aks
 
 The flags above skip existing Markdown and agent-history imports, timers, skill setup and changes to the existing claude-mem runtime. Remove only the flags for the features you want. To limit adapter changes to a particular agent, add e.g. `--agents opencode`. See the [installation and storage guide](docs/aks.md). For an existing project, run `aks project init --code ABC --dry-run` from its root and review the plan before applying it. [Migration and project workflow](docs/aks-workflow.md).
 
+### Claude Code plugin
+
+With `--agents claude`, `aks init` registers the local marketplace and installs/enables `aks@aks` automatically (via the `claude` plugin CLI when available, or atomically in `~/.claude/plugins/*.json` and `~/.claude/settings.json` otherwise). The plugin adds the AKS MCP server (`node ${CLAUDE_PLUGIN_ROOT}/scripts/aks-launcher.mjs mcp`), a skill and hooks: `SessionStart` injects the short AKS bootstrap, while `UserPromptSubmit`, `Stop` and `SessionEnd` import Claude Code transcripts into AKS history (idempotent, with secret redaction). Hook failures never break the session.
+
+- `--dry-run` writes nothing and does not invoke the `claude` CLI.
+- `--no-mcp` skips the plugin and falls back to the managed rules block in `~/.claude/CLAUDE.md`.
+- `--keep-claude-mem` keeps claude-mem runtime enabled after import; without it, `claude-mem@*` entries are set to `false` in Claude settings after a successful import.
+- `aks ingest --claude-code --file <transcript.jsonl>` imports a transcript manually; `aks hook claude session-start` prints the hook context.
+- `aks uninstall` removes AKS plugin/marketplace/settings entries and hooks while keeping AKS data and other plugins; `aks doctor` checks `claude-plugin` and `claude-mcp` (no `~/.claude` is not an error).
+
 ## What AKS provides
 
 | Area | How it helps |

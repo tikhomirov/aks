@@ -183,13 +183,37 @@ aks graph --pinned --search "deploy"
 ### History
 
 ```bash
-aks ingest --all                  # OpenCode + claude-mem
+aks ingest --all                  # OpenCode + claude-mem + Claude Code
+aks ingest --claude-code --file ~/.claude/projects/<project>/<session>.jsonl
 aks history "what did we decide about deploy?" --brief
 aks history "authorization" --agent opencode --days 90
 aks session ses_...
 ```
 
 Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
+
+### Claude Code plugin
+
+`aks init --agents claude` installs and enables the local Claude Code plugin `aks@aks` (marketplace `.claude-plugin/marketplace.json`, plugin in `plugin/claude-code`):
+
+- If the `claude` CLI is on `PATH`, AKS runs `claude plugin marketplace add <repo>` and `claude plugin install aks@aks`.
+- Otherwise AKS writes the registration atomically (with backups) to `~/.claude/plugins/known_marketplaces.json`, `~/.claude/plugins/installed_plugins.json` and `~/.claude/settings.json` (`enabledPlugins["aks@aks"] = true`). Re-running is idempotent; broken JSON is reported and preserved.
+- `--dry-run` writes nothing and does not call the `claude` CLI. `--no-mcp` skips the plugin and keeps the managed rules block in `~/.claude/CLAUDE.md`.
+- When the plugin is active, the managed AKS block is not written to `~/.claude/CLAUDE.md` (an existing one is removed); the plugin provides MCP, hooks and the `aks` skill.
+- The plugin MCP server is stdio `node ${CLAUDE_PLUGIN_ROOT}/scripts/aks-launcher.mjs mcp`; the launcher finds AKS via `AKS_BIN`, `AKS_ROOT/bin/aks`, repo `bin/aks`, `~/.local/bin/aks`, then `PATH`.
+
+Hooks in the plugin (`plugin/claude-code/hooks/hooks.json`):
+
+- `SessionStart` prints valid JSON `hookSpecificOutput` with `hookEventName: "SessionStart"` and `additionalContext` (AKS bootstrap, ≤ 500 tokens).
+- `UserPromptSubmit`, `Stop`, `SessionEnd` import the transcript at the `transcript_path` from hook stdin JSON into AKS history (`agent = "claude-code"`, project bound by `cwd`, secrets redacted, turns deduplicated by hash).
+- Hooks tolerate broken/empty stdin and always exit 0; `scripts/aks-hook.mjs` is a thin wrapper around `aks hook claude <event>`.
+
+```bash
+aks hook claude session-start      # prints SessionStart hook JSON
+aks ingest --claude-code --file <transcript.jsonl>
+aks uninstall                      # removes aks marketplace/plugin/enabledPlugins/hooks and CLAUDE.md block, keeps data
+aks doctor                         # checks claude-plugin and claude-mcp (missing ~/.claude is not an error)
+```
 
 ### Project
 
@@ -371,9 +395,10 @@ claude-mem is used as a source of episodic history. On install its observations 
 
 - MCP `claude-mem` is removed from `opencode.json` (with backup);
 - plugin is moved to `plugins/disabled/`;
+- Claude Code plugin entries `claude-mem@*` are set to `false` in `~/.claude/settings.json` (other plugins are preserved);
 - database stays as a read-only archive.
 
-`--keep-claude-mem` keeps the runtime. Re-import: `aks ingest --claude-mem`.
+`--keep-claude-mem` keeps the runtime (including Claude Code `enabledPlugins`) after import. Re-import: `aks ingest --claude-mem`.
 
 Canonical migration (map project/cwd → existing AKS project or legacy, import `user_prompts`, remap legacy turns, idempotent, backup + meta key):
 

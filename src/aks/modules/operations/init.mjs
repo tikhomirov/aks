@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { agentDefinitions, applyAgent, detectAgents } from '../agent-adapters/index.mjs';
+import { disableClaudeMemPlugins, installClaudePlugin } from '../agent-adapters/claude-plugin.mjs';
 import { backupDatabases } from './backup.mjs';
 import { doctor } from './doctor.mjs';
 import { DEFAULT_CONFIG, loadConfig, openHistory, openMemory, readStoredConfig, updateConfig } from '../../db.mjs';
@@ -59,7 +60,7 @@ function cliSymlink(p, { dryRun = false } = {}) {
 function disableClaudeMemRuntime(p, { dryRun = false, keep = false } = {}) {
   if (keep) return null;
   const home = os.homedir();
-  const report = { disabled: [], mcpRemoved: false };
+  const report = { disabled: [], mcpRemoved: false, claudePluginsDisabled: [] };
   const configFile = path.join(home, '.config/opencode/opencode.json');
   const config = readJson(configFile, null);
   if (config) {
@@ -94,6 +95,8 @@ function disableClaudeMemRuntime(p, { dryRun = false, keep = false } = {}) {
     fs.renameSync(file, target);
     report.disabled.push({ from: file, to: target, action: 'moved' });
   }
+  const claudeMemPlugins = disableClaudeMemPlugins({ home, dryRun });
+  if (claudeMemPlugins.changed) report.claudePluginsDisabled = claudeMemPlugins.disabled;
   return report;
 }
 
@@ -127,6 +130,12 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
     return { ok: false, dryRun, preflight: preflightResult, error: `Unknown agents: ${unknownAgents.join(', ')}` };
   }
   const selected = agentNames.map((name) => defs[name]);
+  const noMcp = flags['no-mcp'] === true || flags.mcp === 'false';
+
+  let claudePlugin = null;
+  if (selected.some((agent) => agent.name === 'claude')) {
+    claudePlugin = installClaudePlugin({ home, dryRun, noMcp });
+  }
 
   const initialize = previous => ({
     ...DEFAULT_CONFIG,
@@ -154,8 +163,11 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
 
   const agentReports = [];
   for (const agent of selected) {
-    if (!dryRun && agent.config && fs.existsSync(agent.config)) backupFile(agent.config);
-    agentReports.push(applyAgent(agent, { p, dryRun, registerMcp: config.mcp !== false }));
+    const effectiveAgent = agent.name === 'claude' && claudePlugin?.active
+      ? { ...agent, pluginManaged: true }
+      : agent;
+    if (!dryRun && effectiveAgent.config && fs.existsSync(effectiveAgent.config)) backupFile(effectiveAgent.config);
+    agentReports.push(applyAgent(effectiveAgent, { p, dryRun, registerMcp: config.mcp !== false }));
   }
 
   let imports = null;
@@ -215,14 +227,31 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
 
   let claudeMemRuntime = null;
   const importedClaudeMem = Boolean(imports?.claudeMem && (imports.claudeMem.observations > 0 || imports.claudeMem.summaries > 0));
-  const existingDisable = current.claudeMem?.imported;
+  const existingDisable = Boolean(current.claudeMem?.imported);
   if (importedClaudeMem || existingDisable) {
-    claudeMemRuntime = disableClaudeMemRuntime(p, { dryRun, keep: keepClaudeMem });
-    if (claudeMemRuntime) {
-      if (!dryRun) updateConfig(p, latest => ({
-        ...latest,
-        claudeMem: { ...latest.claudeMem, imported: true, disabled: !keepClaudeMem, runtime: claudeMemRuntime },
-      }));
+    if (keepClaudeMem) {
+      claudeMemRuntime = { kept: true, skipped: true, mcpRemoved: false, disabled: [], claudePluginsDisabled: [] };
+    } else {
+      claudeMemRuntime = disableClaudeMemRuntime(p, { dryRun, keep: false });
+    }
+    if (!dryRun) {
+      const runtime = keepClaudeMem ? null : claudeMemRuntime;
+      updateConfig(p, latest => {
+        const prev = latest.claudeMem ?? {};
+        const nextImported = Boolean(prev.imported) || importedClaudeMem;
+        const nextDisabled = keepClaudeMem ? Boolean(prev.disabled) : true;
+        const runtimeChanged = runtime ? JSON.stringify(prev.runtime ?? null) !== JSON.stringify(runtime) : false;
+        if (Boolean(prev.imported) === nextImported && prev.disabled === nextDisabled && !runtimeChanged) return undefined;
+        return {
+          ...latest,
+          claudeMem: {
+            ...prev,
+            imported: nextImported,
+            disabled: nextDisabled,
+            ...(runtime ? { runtime } : {}),
+          },
+        };
+      });
     }
   }
 
@@ -238,6 +267,7 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
     skills,
     skillsSync,
     timers,
+    claudePlugin,
     claudeMemRuntime,
     cli,
     diagnostics,
@@ -278,9 +308,24 @@ export function runInitCli(result, log = console.log) {
   if (result.timers) {
     lines.push(`Timers: ${result.timers.files.filter((f) => f.action !== 'kept').length} changed, systemd ${result.timers.enabled ? 'enabled' : 'not enabled'}${result.timers.fallback ? ' (fallback/cron or skipped)' : ''}`);
   }
+  if (result.claudePlugin) {
+    const cp = result.claudePlugin;
+    if (cp.skipped) {
+      lines.push(`Claude plugin: skipped (${cp.reason})`);
+    } else if (cp.dryRun) {
+      lines.push(`Claude plugin: would install (${cp.mode}${cp.cli?.wouldCall ? ', via claude CLI' : ''})`);
+    } else {
+      const warnings = cp.cli?.errors?.length ? `; warnings: ${cp.cli.errors.join('; ')}` : '';
+      lines.push(`Claude plugin: ${cp.active ? 'installed' : 'not installed'} (${cp.mode}${cp.changed ? ', updated' : ', kept'})${warnings}`);
+    }
+  }
   if (result.claudeMemRuntime) {
     const r = result.claudeMemRuntime;
-    lines.push(`claude-mem runtime: MCP ${r.mcpRemoved ? 'disabled' : 'not found'}, plugin ${r.disabled.length ? 'disabled' : 'not found'}`);
+    if (r.kept) {
+      lines.push('claude-mem runtime: kept (--keep-claude-mem)');
+    } else {
+      lines.push(`claude-mem runtime: MCP ${r.mcpRemoved ? 'disabled' : 'not found'}, plugin ${r.disabled.length ? 'disabled' : 'not found'}${r.claudePluginsDisabled?.length ? `, Claude plugin disabled: ${r.claudePluginsDisabled.join(', ')}` : ''}`);
+    }
   }
   if (result.diagnostics?.checks) {
     const errors = result.diagnostics.checks.filter((c) => c.status === 'error');

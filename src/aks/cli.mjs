@@ -7,7 +7,7 @@ import { backupDatabases, restoreBackupSet } from './modules/operations/backup.m
 import { doctor } from './modules/operations/doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
-import { historySearch, historyStats, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './modules/history/index.mjs';
+import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './modules/history/index.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -103,6 +103,8 @@ import {
 import { listSkillSources, syncSkills } from './modules/skills/sources.mjs';
 import { installTimers, removeTimers, timerStatus } from './modules/operations/timers.mjs';
 import { agentDefinitions, unapplyAgent } from './modules/agent-adapters/index.mjs';
+import { uninstallClaudePlugin } from './modules/agent-adapters/claude-plugin.mjs';
+import { handleClaudeHook } from './modules/agent-adapters/claude-hook.mjs';
 import { parseArgs, parseId, redact, slugify, truncate } from './util.mjs';
 import {
   addTrackerAccount,
@@ -122,6 +124,7 @@ import { listTrackerConflicts, resolveTrackerConflict } from './integrations/con
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
 const VERSION = '1.3.0';
+const CLAUDE_HOOK_COMMAND = 'hook';
 
 const HELP = `aks — Agent Knowledge System
 
@@ -487,6 +490,16 @@ export async function run(argv = process.argv.slice(2)) {
   }
   if (command === 'mcp') {
     startMcp();
+    return 0;
+  }
+  if (command === CLAUDE_HOOK_COMMAND) {
+    try {
+      const event = positional[1] === 'claude' ? positional[2] : positional[1];
+      const handled = handleClaudeHook(event ?? '', readStdin(), { p, cwd });
+      if (handled?.output) output(handled.output, { json: true });
+    } catch {
+      // Claude Code hooks must never break the session.
+    }
     return 0;
   }
 
@@ -1151,13 +1164,14 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'ingest') {
-    const all = flags.all === true || (!flags.opencode && !flags['claude-mem']);
+    const all = flags.all === true || (!flags.opencode && !flags['claude-mem'] && !flags['claude-code']);
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
       const result = {};
       if (all || flags.opencode === true) result.opencode = ingestOpencode(historyDb, memoryDb, { file: flags.file, session: flags.session, dryRun: flags['dry-run'] === true });
       if (all || flags['claude-mem'] === true) result.claudeMem = ingestClaudeMem(historyDb, memoryDb, { file: flags['claude-mem-file'], limit: flags.limit ? Number(flags.limit) : 0, dryRun: flags['dry-run'] === true });
+      if (all || flags['claude-code'] === true) result.claudeCode = ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun: flags['dry-run'] === true });
       output(result, {
         json,
         text: Object.entries(result).map(([key, value]) => `${key}: ${value.skipped ? `skipped (${value.reason})` : JSON.stringify(value)}`).join('\n'),
@@ -2821,6 +2835,8 @@ export async function run(argv = process.argv.slice(2)) {
         removed.push(manifest);
       }
     }
+    const claudeIntegration = uninstallClaudePlugin({ dryRun });
+    if (claudeIntegration.changed) removed.push(...claudeIntegration.files);
     const link = path.join(os.homedir(), '.local/bin/aks');
     const existing = fs.lstatSync(link, { throwIfNoEntry: false });
     if (!p.override && existing?.isSymbolicLink()) {

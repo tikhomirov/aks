@@ -17,6 +17,8 @@
     "src",
     "skills",
     "docs",
+    ".claude-plugin",
+    "plugin",
     "tests/check.mjs",
     "install.sh",
     "README.md"

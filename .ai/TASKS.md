@@ -47,3 +47,9 @@ Generated from AKS. Do not edit manually.
 | AKS-41 | T-18: Confluence pull — knowledge manual, версии/хэши, конфликты | done |
 | AKS-42 | AKS 2.0 — контракты, модули Core и интерфейс BB | in progress |
 | AKS-43 | Привести пути HANDOFF/Knowledge/Reports к конвенции skill: .ai/handoff, .ai/knowledge, .ai/reports | done |
+| AKS-44 | Исправить тихую обрезку результатов в aks recall: total, пометка об обрезке, maxTokens<=0 без лимита | done |
+| AKS-45 | Плагин Claude Code для AKS: MCP, hooks, skills и автоустановка при aks init | done |
+| AKS-46 | T1: Пакет плагина Claude Code (AKS-45): manifest, MCP, hooks, skills, launcher | cancelled |
+| AKS-47 | T2: Hook-рантайм и ingest истории Claude Code в AKS (AKS-45) | cancelled |
+| AKS-48 | T3: aks init: автоустановка плагина Claude и отключение claude-mem (AKS-45) | cancelled |
+| AKS-49 | T4: uninstall/doctor/docs для плагина Claude Code (AKS-45) | cancelled |

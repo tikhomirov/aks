@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { metaGet, metaSet, transaction } from '../../db.mjs';
-import { detectDomains, findProjectByPath, registerProject } from '../projects/index.mjs';
+import { detectDomains, findProjectByPath, normalizePath, registerProject } from '../projects/index.mjs';
 import {
   approxTokens,
   compactText,
@@ -201,6 +201,177 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+}
+
+function parseClaudeTimestamp(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+  }
+  const text = String(value).trim();
+  if (!text) return null;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const num = Number(text);
+    if (Number.isFinite(num)) return num < 1e12 ? Math.round(num * 1000) : Math.round(num);
+  }
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function extractClaudeContent(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const block of content) {
+    if (typeof block === 'string') {
+      parts.push(block);
+      continue;
+    }
+    if (!block || typeof block !== 'object') continue;
+    if (typeof block.text === 'string') {
+      parts.push(block.text);
+    } else if (block.type === 'tool_use') {
+      parts.push(`tool ${block.name ?? 'unknown'}: ${JSON.stringify(block.input ?? {})}`);
+    } else if (block.type === 'tool_result') {
+      const value = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+      parts.push(`tool ${block.tool_use_id ? `${block.tool_use_id} ` : ''}result: ${value}`);
+    }
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+function claudeTranscriptEntries(text) {
+  const entries = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let row;
+    try {
+      row = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!row || typeof row !== 'object') continue;
+    const type = row.type ?? row.message?.role ?? null;
+    let role = null;
+    let body = '';
+    if (type === 'user') {
+      role = 'user';
+      body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
+    } else if (type === 'assistant') {
+      role = 'assistant';
+      body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
+    } else if (type === 'tool_use') {
+      role = 'tool';
+      const tool = row.tool ?? row.name ?? row.tool_name ?? 'unknown';
+      const input = row.input ?? row.arguments ?? {};
+      body = `tool ${tool}: ${JSON.stringify(input)}`;
+    } else if (type === 'tool_result') {
+      role = 'tool';
+      const tool = row.tool ?? row.name ?? row.tool_name ?? 'unknown';
+      const output = row.output ?? row.content ?? row.result ?? '';
+      body = `tool ${tool} result: ${typeof output === 'string' ? output : JSON.stringify(output)}`;
+    } else {
+      continue;
+    }
+    if (!body || !normalizeText(body)) continue;
+    entries.push({
+      sessionId: row.sessionId ?? row.session_id ?? row.session?.id ?? null,
+      cwd: row.cwd ?? row.working_directory ?? row.message?.cwd ?? null,
+      timestamp: parseClaudeTimestamp(row.timestamp ?? row.ts ?? row.time ?? row.created_at),
+      role,
+      text: body,
+    });
+  }
+  return entries;
+}
+
+export function ingestClaudeCode(historyDb, memoryDb, { file, sessionId = null, cwd = null, dryRun = false } = {}) {
+  const sourcePath = file;
+  if (!sourcePath || !fs.existsSync(sourcePath)) {
+    return { source: sourcePath ?? null, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
+  }
+  const raw = fs.readFileSync(sourcePath, 'utf8');
+  const entries = claudeTranscriptEntries(raw);
+  const fallbackSession = sessionId || path.basename(sourcePath, path.extname(sourcePath));
+  const fallbackCwd = cwd && fs.existsSync(cwd) ? normalizePath(cwd) : (cwd ? path.resolve(cwd) : null);
+  const groups = new Map();
+
+  for (const entry of entries) {
+    const externalId = String(entry.sessionId || fallbackSession || 'unknown');
+    const dbSessionId = `claude:${externalId}`;
+    const entryCwd = entry.cwd ?? fallbackCwd;
+    const normalizedCwd = entryCwd
+      ? (fs.existsSync(entryCwd) ? normalizePath(entryCwd) : path.resolve(entryCwd))
+      : null;
+    let group = groups.get(dbSessionId);
+    if (!group) {
+      group = {
+        dbSessionId,
+        externalId,
+        cwd: normalizedCwd,
+        turns: [],
+        startedAt: null,
+        endedAt: null,
+        fallbackTs: 0,
+        title: null,
+      };
+      groups.set(dbSessionId, group);
+    } else if (!group.cwd && normalizedCwd) {
+      group.cwd = normalizedCwd;
+    }
+    const ts = entry.timestamp ?? group.fallbackTs ?? 0;
+    group.fallbackTs = ts;
+    if (group.startedAt == null || ts < group.startedAt) group.startedAt = ts;
+    if (group.endedAt == null || ts > group.endedAt) group.endedAt = ts;
+    if (entry.role === 'user' && !group.title) group.title = entry.text;
+    group.turns.push({ role: entry.role, text: entry.text, ts });
+  }
+
+  if (dryRun) {
+    return {
+      source: sourcePath,
+      sessions: groups.size,
+      turns: [...groups.values()].reduce((sum, group) => sum + group.turns.length, 0),
+      dryRun: true,
+    };
+  }
+
+  let sessions = 0;
+  let turns = 0;
+  transaction(historyDb, () => {
+    for (const group of groups.values()) {
+      const project = memoryDb && group.cwd ? findProjectByPath(memoryDb, group.cwd) : null;
+      const projectId = project?.id ?? null;
+      upsertSession(historyDb, {
+        id: group.dbSessionId,
+        agent: 'claude-code',
+        projectId,
+        externalId: group.externalId,
+        cwd: group.cwd,
+        title: group.title ? truncate(redact(group.title), 80) : `claude-code: ${group.externalId}`,
+        model: null,
+        startedAt: group.startedAt,
+        endedAt: group.endedAt,
+        sourcePath,
+        createdAt: now(),
+      });
+      sessions += 1;
+      for (const turn of group.turns) {
+        if (insertTurn(historyDb, {
+          sessionId: group.dbSessionId,
+          agent: 'claude-code',
+          projectId,
+          role: turn.role,
+          text: turn.text,
+          ts: turn.ts,
+          sourcePath,
+        })) turns += 1;
+      }
+    }
+  });
+  metaSet(historyDb, 'ingest.claude-code.last', String(now()));
+  return { source: sourcePath, sessions, turns, dryRun: false };
 }
 
 function stripProjectName(value) {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dbSize, openHistory, openMemory } from '../../db.mjs';
 import { agentDefinitions } from '../agent-adapters/index.mjs';
+import { claudeCodeDoctorChecks } from '../agent-adapters/claude-plugin.mjs';
 import { bootstrapTokens } from '../context/policy.mjs';
 import { SKILL_LIMITS } from '../skills/index.mjs';
 import { activeJobs, timerStatus } from './timers.mjs';
@@ -70,6 +71,13 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       checks.push(check('claude-mem', 'warn', 'runtime still active: possible double context injection'));
     } else {
       checks.push(check('claude-mem', 'ok', 'runtime not active'));
+    }
+    try {
+      for (const item of claudeCodeDoctorChecks(home)) {
+        checks.push(check(item.name, item.status, item.detail));
+      }
+    } catch (error) {
+      checks.push(check('claude-plugin', 'warn', `check failed: ${error.message}`));
     }
   }
 
