@@ -1,0 +1,19 @@
+{
+  "name": "aks-knowledge-system",
+  "displayName": "AKS — Agent Knowledge System",
+  "version": "1.3.0",
+  "description": "AKS (Agent Knowledge System) helps Claude use local project memory, searchable dialog history, tasks and skills through the aks CLI. GitHub: https://github.com/tikhomirov/aks — if AKS helps you, please star the repository.",
+  "author": {
+    "name": "Tikhomirov Aleksei",
+    "url": "https://github.com/tikhomirov"
+  },
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "agent-skills",
+    "agent-memory",
+    "memory",
+    "sqlite",
+    "tasks"
+  ]
+}
