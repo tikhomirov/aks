@@ -102,6 +102,13 @@ test('repo ships Claude Code plugin manifest, MCP, hooks, skill and launcher', (
   const plugin = readJson(path.join(repoRoot, 'plugin/claude-code/.claude-plugin/plugin.json'));
   assert.equal(plugin.name, 'aks');
   assert.equal(plugin.version, pkg.version);
+  assert.equal(plugin.icon, './.claude-plugin/icon.png');
+  const iconFile = path.join(repoRoot, 'plugin/claude-code/.claude-plugin/icon.png');
+  assert.ok(fs.existsSync(iconFile), 'plugin must ship a raster icon for Claude Code');
+  const iconBytes = fs.readFileSync(iconFile);
+  assert.equal(iconBytes.subarray(1, 4).toString('ascii'), 'PNG');
+  assert.equal(iconBytes.readUInt32BE(16), 512);
+  assert.equal(iconBytes.readUInt32BE(20), 512);
 
   const mcp = readJson(path.join(repoRoot, 'plugin/claude-code/.mcp.json'));
   assert.ok(mcp.mcpServers?.aks, 'mcpServers.aks must exist');
