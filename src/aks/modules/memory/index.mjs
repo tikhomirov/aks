@@ -382,24 +382,34 @@ export function recall(db, input = {}) {
   }
   rows.sort((a, b) => b._score - a._score);
 
-  const maxTokens = Number(input.maxTokens ?? 600);
+  const rawMaxTokens = Number(input.maxTokens ?? 600);
+  const unlimitedTokens = !Number.isFinite(rawMaxTokens) || rawMaxTokens <= 0;
+  const maxTokens = unlimitedTokens ? Number.POSITIVE_INFINITY : rawMaxTokens;
+  const total = rows.length;
   const items = [];
   let tokens = 0;
   for (const row of rows) {
     if (items.length >= limit) break;
-    if (tokens >= maxTokens) break;
+    if (!unlimitedTokens && tokens >= maxTokens) break;
     const rendered = card(row, { brief: input.brief });
     const cost = approxTokens(rendered) + 1;
-    if (tokens + cost > maxTokens) continue;
+    if (!unlimitedTokens && tokens + cost > maxTokens) continue;
     items.push(row);
     tokens += cost;
   }
 
+  const baseText = items.length ? items.map((row) => card(row, { brief: input.brief })).join('\n') : 'Nothing found.';
+  const truncated = items.length < total;
+  const text = truncated
+    ? `${baseText}\n\n(показано ${items.length} из ${total}; остальные обрезаны бюджетом токенов — увеличь --max-tokens или используй --brief)`
+    : baseText;
+
   return {
     items,
+    total,
     project,
     query: input.query ?? '',
-    text: items.length ? items.map((row) => card(row, { brief: input.brief })).join('\n') : 'Nothing found.',
+    text,
     tokens,
   };
 }

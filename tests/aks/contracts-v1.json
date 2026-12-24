@@ -591,7 +591,7 @@
   "help": [
     "  aks init [--dry-run] [--yes] [--agents opencode,claude] [--no-import] [--no-skills] [--update-skills] [--no-timers] [--keep-claude-mem] [--offline]",
     "  aks remember \"text\" [--scope global|domain|project|task|agent] [--type ...] [--channel shared|private|handoff] [--agent-id A] [--pin] [--key k] [--replace] [--project id]",
-    "  aks recall \"question\" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]",
+    "  aks recall \"question\" [--brief] [--scope ...] [--project id|all] [--limit N] [--max-tokens N] [--json]  # max-tokens default 600; <=0 = unlimited; shows total/truncation note when trimmed",
     "  aks handoff --task <ID> --from R --to R --summary \"text\" [--artifact P] [--question Q] [--next S]",
     "  aks board --task <ID> [--since EVENT] [--max-tokens N] [--json]",
     "  aks conflicts [--all] [--json]",

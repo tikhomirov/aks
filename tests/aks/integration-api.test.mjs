@@ -152,7 +152,9 @@ test('CLI supports task identities and guarded idempotent writes', (t) => {
 test('bounded public retrieval rejects non-finite limits and unknown scopes', (t) => {
   const { store, context } = fixture(t);
   assert.throws(() => store.recall(context, { limit: NaN }), /limit/i);
-  assert.throws(() => store.recall(context, { maxTokens: -1 }), /maxTokens/i);
+  assert.throws(() => store.recall(context, { maxTokens: NaN }), /maxTokens/i);
+  assert.doesNotThrow(() => store.recall(context, { maxTokens: 0 }));
+  assert.doesNotThrow(() => store.recall(context, { maxTokens: -1 }));
   assert.throws(() => store.remember(context, { scope: 'everything', text: 'Wrong' }), /scope/i);
 });
 

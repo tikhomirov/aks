@@ -597,7 +597,7 @@ export function startMcp() {
         respond(id, {
           protocolVersion: params?.protocolVersion ?? '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'aks', version: '1.2.0' },
+          serverInfo: { name: 'aks', version: '1.3.0' },
           ...(MCP_DISABLED ? { instructions: 'AKS MCP is disabled for this session; use the AKS tools provided by BB.' } : {}),
         });
       } else if (method === 'notifications/initialized' || method === 'notifications/cancelled') {

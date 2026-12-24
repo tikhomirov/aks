@@ -1,6 +1,6 @@
 {
   "name": "@tikhomirov/aks",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Agent Knowledge System: local memory, tasks, history, skills and knowledge for AI agents.",
   "type": "module",
   "exports": {

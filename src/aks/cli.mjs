@@ -121,7 +121,7 @@ import { importFromTracker, runQueuedTrackerSyncJob, runQueuedTrackerSyncJobs, s
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 const HELP = `aks — Agent Knowledge System
 
@@ -130,7 +130,7 @@ Local memory, dialog history, search and skills for AI agents (OpenCode, Claude 
 Main:
   aks init [--dry-run] [--yes] [--agents opencode,claude] [--no-import] [--no-skills] [--update-skills] [--no-timers] [--keep-claude-mem] [--offline]
   aks remember "text" [--scope global|domain|project|task|agent] [--type ...] [--channel shared|private|handoff] [--agent-id A] [--pin] [--key k] [--replace] [--project id]
-  aks recall "question" [--brief] [--scope ...] [--project id|all] [--limit N] [--json]
+  aks recall "question" [--brief] [--scope ...] [--project id|all] [--limit N] [--max-tokens N] [--json]  # max-tokens default 600; <=0 = unlimited; shows total/truncation note when trimmed
   aks handoff --task <ID> --from R --to R --summary "text" [--artifact P] [--question Q] [--next S]
   aks board --task <ID> [--since EVENT] [--max-tokens N] [--json]
   aks conflicts [--all] [--json]
@@ -983,6 +983,12 @@ export async function run(argv = process.argv.slice(2)) {
     const query = positional.slice(1).join(' ').trim();
     const memoryDb = openMemory({ readOnly: true, p });
     try {
+      let maxTokens;
+      if (flags['max-tokens'] !== undefined) {
+        const raw = Number(flags['max-tokens']);
+        if (!Number.isInteger(raw)) throw new Error('--max-tokens must be an integer (default 600; <=0 means unlimited)');
+        maxTokens = raw;
+      }
       const result = recall(memoryDb, {
         query,
         scope: flags.scope,
@@ -994,12 +1000,14 @@ export async function run(argv = process.argv.slice(2)) {
         type: flags.type,
         brief: flags.brief === true,
         limit: numberFlag(flags, 'limit', { max: 50 }),
-        maxTokens: numberFlag(flags, 'max-tokens'),
+        maxTokens,
         includeProposed: flags['include-proposed'] === true,
         semanticConfig: loadConfig(p),
         cwd,
       });
-      const tail = result.items.length ? `\n(${result.items.length} cards, ~${result.tokens} tokens)` : '';
+      const tail = result.items.length
+        ? `\n(${result.items.length}${typeof result.total === 'number' && result.total !== result.items.length ? `/${result.total}` : ''} cards, ~${result.tokens} tokens)`
+        : (typeof result.total === 'number' && result.total > 0 ? `\n(0/${result.total} cards, ~${result.tokens} tokens)` : '');
       output(result, { json, text: `${result.text}${tail}` });
       return 0;
     } finally {

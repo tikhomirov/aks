@@ -116,7 +116,14 @@ function taskOperationId(context, operationId) {
 
 function validateBounds(input) {
   for (const [key, max] of [['limit', 50], ['maxTokens', 4000], ['days', 36500]]) {
-    if (input[key] !== undefined && (!Number.isInteger(input[key]) || input[key] < 1 || input[key] > max)) {
+    if (input[key] === undefined) continue;
+    if (key === 'maxTokens') {
+      if (!Number.isInteger(input[key])) {
+        throw new Error(`${key} must be an integer (<=0 means unlimited)`);
+      }
+      continue;
+    }
+    if (!Number.isInteger(input[key]) || input[key] < 1 || input[key] > max) {
       throw new Error(`${key} must be an integer in 1..${max}`);
     }
   }
@@ -289,8 +296,14 @@ export function createKnowledgeStore({ home } = {}) {
       });
       // Legacy unbound task/agent records stay available via the standalone CLI,
       // but are never guessed into an integration's current task.
+      const before = result.items.length;
       result.items = result.items.filter((item) => visible(context, item));
-      result.text = result.items.length ? result.items.map((item) => formatMemory(item, { brief: input.brief })).join('\n') : 'Nothing found.';
+      const removed = before - result.items.length;
+      if (typeof result.total === 'number') result.total = Math.max(result.items.length, result.total - removed);
+      const baseText = result.items.length ? result.items.map((item) => formatMemory(item, { brief: input.brief })).join('\n') : 'Nothing found.';
+      result.text = (typeof result.total === 'number' && result.items.length < result.total)
+        ? `${baseText}\n\n(показано ${result.items.length} из ${result.total}; остальные обрезаны бюджетом токенов — увеличь --max-tokens или используй --brief)`
+        : baseText;
       return result;
     },
     get: read,
