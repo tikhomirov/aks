@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const bin = fileURLToPath(new URL('../../bin/aks', import.meta.url));
-const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+const repoRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
 function sandbox() {
@@ -282,6 +282,60 @@ test('aks init claude uses claude CLI when available and is idempotent', () => {
   }
 });
 
+test('aks init repairs malformed Claude registry without dropping other plugins', () => {
+  const s = sandbox();
+  try {
+    const mock = withMockClaudeOnPath(s);
+    const pluginsDir = path.join(s.home, '.claude', 'plugins');
+    writeJson(path.join(pluginsDir, 'known_marketplaces.json'), {
+      thedotmack: {
+        source: { source: 'github', repo: 'thedotmack/claude-mem' },
+        installLocation: path.join(pluginsDir, 'marketplaces', 'thedotmack'),
+        lastUpdated: '2026-12-20T12:30:45.869Z',
+        autoUpdate: false,
+      },
+      aks: { installLocation: repoRoot },
+    });
+    writeJson(path.join(pluginsDir, 'installed_plugins.json'), {
+      version: 2,
+      plugins: {
+        'claude-mem@thedotmack': [{
+          scope: 'user',
+          installPath: path.join(pluginsDir, 'cache', 'thedotmack', 'claude-mem', '17.16.1'),
+          version: '17.16.1',
+        }],
+        'other@other': [{ scope: 'user', installPath: '/tmp/other', version: '1.0.0' }],
+        'aks@aks': [{ scope: 'user', installPath: path.join(repoRoot, 'plugin', 'claude-code'), version: pkg.version }],
+      },
+    });
+    writeJson(path.join(s.home, '.claude', 'settings.json'), {
+      enabledPlugins: { 'claude-mem@thedotmack': true, 'other@other': true, 'aks@aks': true },
+    });
+
+    const result = s.run(['init', '--yes', '--no-import', '--no-skills', '--no-timers', '--agents', 'claude'], { env: mock.env });
+    assert.equal(result.status, 0, `init failed:\n${result.stdout}\n${result.stderr}`);
+    assert.deepEqual(readClaudeCalls(mock.log), [], 'CLI must not rewrite a malformed registry');
+
+    const marketplaces = readJson(path.join(pluginsDir, 'known_marketplaces.json'));
+    assert.equal(marketplaces.thedotmack?.source?.repo, 'thedotmack/claude-mem', 'other marketplaces must be preserved');
+    assert.deepEqual(marketplaces.aks.source, { source: 'directory', path: repoRoot });
+    assert.equal(typeof marketplaces.aks.lastUpdated, 'string');
+
+    const installed = readJson(path.join(pluginsDir, 'installed_plugins.json'));
+    assert.ok(installed.plugins['claude-mem@thedotmack'], 'claude-mem install record must be preserved');
+    assert.ok(installed.plugins['other@other'], 'other plugin install record must be preserved');
+    const record = installed.plugins['aks@aks'][0];
+    assert.equal(record.installPath, path.join(pluginsDir, 'cache', 'aks', 'aks', pkg.version));
+
+    const settings = readJson(path.join(s.home, '.claude', 'settings.json'));
+    assert.equal(settings.enabledPlugins['claude-mem@thedotmack'], true);
+    assert.equal(settings.enabledPlugins['other@other'], true);
+    assert.equal(settings.enabledPlugins['aks@aks'], true);
+  } finally {
+    s.cleanup();
+  }
+});
+
 test('aks init claude falls back to file install when claude CLI is missing', () => {
   const s = sandbox();
   try {
@@ -293,17 +347,23 @@ test('aks init claude falls back to file install when claude CLI is missing', ()
     const marketplaces = readJson(path.join(s.home, '.claude', 'plugins', 'known_marketplaces.json'));
     assert.ok(marketplaces.aks, 'known_marketplaces.json must contain aks');
     assert.equal(marketplaces.aks.installLocation, repoRoot);
+    assert.deepEqual(marketplaces.aks.source, { source: 'directory', path: repoRoot });
+    assert.equal(typeof marketplaces.aks.lastUpdated, 'string');
 
     const installed = readJson(path.join(s.home, '.claude', 'plugins', 'installed_plugins.json'));
     assert.equal(installed.version, 2);
     const record = installed.plugins?.['aks@aks']?.[0];
     assert.ok(record, 'installed_plugins.json must contain aks@aks');
     assert.equal(record.scope, 'user');
-    assert.equal(record.installPath, path.join(repoRoot, 'plugin', 'claude-code'));
+    const expectedInstallPath = path.join(s.home, '.claude', 'plugins', 'cache', 'aks', 'aks', pkg.version);
+    assert.equal(record.installPath, expectedInstallPath);
     assert.equal(record.version, pkg.version);
+    assert.ok(fs.existsSync(path.join(expectedInstallPath, '.claude-plugin', 'plugin.json')), 'plugin must be copied into Claude plugin cache');
+    assert.ok(fs.existsSync(path.join(expectedInstallPath, '.mcp.json')), 'cached plugin must contain .mcp.json');
 
     const settings = readJson(path.join(s.home, '.claude', 'settings.json'));
     assert.equal(settings.enabledPlugins?.['aks@aks'], true);
+    assert.deepEqual(settings.extraKnownMarketplaces?.aks?.source, { source: 'directory', path: repoRoot });
 
     const claudeMd = fs.existsSync(path.join(s.home, '.claude', 'CLAUDE.md'))
       ? fs.readFileSync(path.join(s.home, '.claude', 'CLAUDE.md'), 'utf8')

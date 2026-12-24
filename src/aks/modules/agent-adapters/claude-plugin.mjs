@@ -10,9 +10,7 @@ const MARKETPLACE_NAME = 'aks';
 const MANAGED_START = '<!-- aks:managed:start -->';
 const MANAGED_END = '<!-- aks:managed:end -->';
 
-// The repository root has a trailing separator here to match the marketplace
-// path format stored by Claude Code and consumed by the plugin tests.
-const MARKETPLACE_ROOT = `${repoRoot}${path.sep}`;
+const MARKETPLACE_ROOT = repoRoot;
 const PLUGIN_ROOT = path.join(repoRoot, 'plugin', 'claude-code');
 
 function readPackageVersion() {
@@ -81,31 +79,140 @@ function aksInstalledRecords(installed) {
   return [];
 }
 
-function recordMatches(record, version) {
-  if (!isObject(record)) return false;
-  if (record.scope !== 'user') return false;
-  if (String(record.version ?? '') !== String(version)) return false;
+function samePath(a, b) {
   try {
-    return path.resolve(String(record.installPath ?? '')) === path.resolve(PLUGIN_ROOT);
+    return path.resolve(String(a ?? '')) === path.resolve(String(b ?? ''));
   } catch {
     return false;
   }
 }
 
-export function findClaudeCli({ env = process.env } = {}) {
+export function pluginInstallPath(cp, version = pluginVersion()) {
+  return path.join(cp.pluginsDir, 'cache', MARKETPLACE_NAME, 'aks', String(version));
+}
+
+function marketplaceEntryMatches(entry, cp) {
+  if (!isObject(entry)) return false;
+  const source = entry.source;
+  return isObject(source)
+    && source.source === 'directory'
+    && samePath(source.path, cp.marketplaceRoot)
+    && samePath(entry.installLocation, cp.marketplaceRoot)
+    && typeof entry.lastUpdated === 'string'
+    && entry.lastUpdated.length > 0;
+}
+
+function recordMatches(record, version, installPath) {
+  if (!isObject(record)) return false;
+  if (record.scope !== 'user') return false;
+  if (String(record.version ?? '') !== String(version)) return false;
+  if (!samePath(record.installPath, installPath)) return false;
+  return fs.existsSync(path.join(installPath, '.claude-plugin', 'plugin.json'));
+}
+
+function marketplaceSchemaValid(entry) {
+  return isObject(entry)
+    && isObject(entry.source)
+    && typeof entry.source.source === 'string'
+    && typeof entry.installLocation === 'string'
+    && typeof entry.lastUpdated === 'string';
+}
+
+function registryNeedsRepair(currentMarketplaces, records, cacheInstallPath) {
+  if (Object.values(currentMarketplaces).some((entry) => !marketplaceSchemaValid(entry))) return true;
+  return records.some((record) => !isObject(record)
+    || typeof record.installPath !== 'string'
+    || !samePath(record.installPath, cacheInstallPath)
+    || !fs.existsSync(path.join(cacheInstallPath, '.claude-plugin', 'plugin.json')));
+}
+
+function extraMarketplaceEntryMatches(entry, cp) {
+  return isObject(entry)
+    && isObject(entry.source)
+    && entry.source.source === 'directory'
+    && samePath(entry.source.path, cp.marketplaceRoot);
+}
+
+function listFiles(dir, base = dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFiles(full, base));
+    else if (entry.isFile()) out.push(path.relative(base, full));
+  }
+  return out.sort();
+}
+
+function directoriesEqual(a, b) {
+  const left = listFiles(a);
+  const right = listFiles(b);
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+    if (!fs.readFileSync(path.join(a, left[i])).equals(fs.readFileSync(path.join(b, right[i])))) return false;
+  }
+  return true;
+}
+
+function syncPluginCache(cp, version, { dryRun = false } = {}) {
+  const target = pluginInstallPath(cp, version);
+  if (directoriesEqual(cp.pluginRoot, target)) {
+    return { file: target, action: 'kept', changed: false };
+  }
+  const action = fs.existsSync(target) ? 'updated' : 'created';
+  if (!dryRun) {
+    const parent = path.dirname(target);
+    fs.mkdirSync(parent, { recursive: true });
+    const temp = fs.mkdtempSync(path.join(parent, '.aks-cache-'));
+    try {
+      fs.cpSync(cp.pluginRoot, temp, { recursive: true });
+      fs.rmSync(target, { recursive: true, force: true });
+      fs.renameSync(temp, target);
+    } catch (error) {
+      fs.rmSync(temp, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  return { file: target, action: dryRun ? `would-${action}` : action, changed: true };
+}
+
+export function findClaudeCli({ env = process.env, home = os.homedir() } = {}) {
   const pathValue = env.PATH ?? env.Path ?? '';
   const names = process.platform === 'win32' ? ['claude.cmd', 'claude.exe', 'claude'] : ['claude'];
+  const candidates = [];
   for (const dir of String(pathValue).split(path.delimiter)) {
     if (!dir) continue;
-    for (const name of names) {
-      const candidate = path.join(dir, name);
+    for (const name of names) candidates.push(path.join(dir, name));
+  }
+  // Claude Desktop bundles its own Claude Code CLI and does not put it on PATH.
+  const desktopRoot = path.join(home, '.config', 'Claude', 'claude-code');
+  try {
+    const versions = fs.readdirSync(desktopRoot).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const version of versions) {
+      const versionDir = path.join(desktopRoot, version);
+      let hashes = [];
       try {
-        if (!fs.statSync(candidate).isFile()) continue;
-        if (process.platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
-        return candidate;
+        hashes = fs.readdirSync(versionDir).sort();
       } catch {
-        // try next candidate
+        continue;
       }
+      for (const hash of hashes) {
+        const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+        candidates.push(path.join(versionDir, hash, name));
+      }
+    }
+  } catch {
+    // no Claude Desktop installation
+  }
+  candidates.push(path.join(home, '.local', 'bin', names[0]), path.join(home, '.claude', 'local', names[0]));
+  for (const candidate of candidates) {
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      if (process.platform !== 'win32') fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // try next candidate
     }
   }
   return null;
@@ -157,55 +264,43 @@ export function installClaudePlugin({
   const currentInstalled = readJsonStrict(cp.installedFile, 'Claude plugins installed_plugins') ?? {};
   const currentSettings = readJsonStrict(cp.settingsFile, 'Claude settings') ?? {};
 
+  const cacheInstallPath = pluginInstallPath(cp, version);
   const existingMarketplace = isObject(currentMarketplaces[MARKETPLACE_NAME])
     ? currentMarketplaces[MARKETPLACE_NAME]
     : null;
-  const marketplaceMatches = existingMarketplace?.installLocation === cp.marketplaceRoot;
+  const marketplaceMatches = marketplaceEntryMatches(existingMarketplace, cp);
 
   const currentRecords = aksInstalledRecords(currentInstalled);
-  const installedMatches = currentRecords.some((record) => recordMatches(record, version));
+  const installedMatches = currentRecords.some((record) => recordMatches(record, version, cacheInstallPath));
   const currentEnabledPlugins = isObject(currentSettings.enabledPlugins) ? currentSettings.enabledPlugins : {};
   const enabled = currentEnabledPlugins[cp.pluginId] === true;
+  const currentExtraMarketplaces = isObject(currentSettings.extraKnownMarketplaces)
+    ? currentSettings.extraKnownMarketplaces
+    : {};
+  const extraMarketplaceOk = extraMarketplaceEntryMatches(currentExtraMarketplaces[MARKETPLACE_NAME], cp);
+  const cacheMatches = directoriesEqual(cp.pluginRoot, cacheInstallPath);
 
-  const claudeCli = findClaudeCli({ env });
+  const claudeCliCandidate = findClaudeCli({ env, home });
+  // If the existing registry is malformed (for example an older AKS fallback
+  // wrote missing source/lastUpdated or an installPath outside pluginsDir),
+  // repair the files ourselves. Letting the Claude CLI rewrite a corrupt
+  // registry can drop unrelated plugins such as claude-mem.
+  const needsRepair = registryNeedsRepair(currentMarketplaces, currentRecords, cacheInstallPath);
+  const claudeCli = claudeCliCandidate && !needsRepair ? claudeCliCandidate : null;
   const mode = claudeCli ? 'claude-cli' : 'file';
 
   const files = [];
-  const changes = {};
-
   if (!marketplaceMatches) {
-    const next = clone(currentMarketplaces);
-    next[MARKETPLACE_NAME] = { ...(existingMarketplace ?? {}), installLocation: cp.marketplaceRoot };
-    changes.marketplaces = next;
-    files.push({
-      file: cp.marketplacesFile,
-      action: fs.existsSync(cp.marketplacesFile) ? 'updated' : 'created',
-    });
+    files.push({ file: cp.marketplacesFile, action: fs.existsSync(cp.marketplacesFile) ? 'updated' : 'created' });
   }
-
   if (!installedMatches || Number(currentInstalled.version) !== 2) {
-    const next = clone(currentInstalled);
-    const plugins = isObject(next.plugins) ? next.plugins : {};
-    if (!installedMatches) {
-      plugins[cp.pluginId] = [{ scope: 'user', installPath: cp.pluginRoot, version }];
-    }
-    next.version = 2;
-    next.plugins = plugins;
-    changes.installed = next;
-    files.push({
-      file: cp.installedFile,
-      action: fs.existsSync(cp.installedFile) ? 'updated' : 'created',
-    });
+    files.push({ file: cp.installedFile, action: fs.existsSync(cp.installedFile) ? 'updated' : 'created' });
   }
-
-  if (!enabled) {
-    const next = clone(currentSettings);
-    next.enabledPlugins = { ...(isObject(next.enabledPlugins) ? next.enabledPlugins : {}), [cp.pluginId]: true };
-    changes.settings = next;
-    files.push({
-      file: cp.settingsFile,
-      action: fs.existsSync(cp.settingsFile) ? 'updated' : 'created',
-    });
+  if (!enabled || !extraMarketplaceOk) {
+    files.push({ file: cp.settingsFile, action: fs.existsSync(cp.settingsFile) ? 'updated' : 'created' });
+  }
+  if (!cacheMatches) {
+    files.push({ file: cacheInstallPath, action: fs.existsSync(cacheInstallPath) ? 'updated' : 'created' });
   }
 
   const needsCliMarketplace = Boolean(claudeCli) && !marketplaceMatches;
@@ -225,37 +320,103 @@ export function installClaudePlugin({
 
   const cliCalls = [];
   const cliErrors = [];
-  if (claudeCli) {
-    if (needsCliMarketplace) {
-      try {
-        runClaudeCli(claudeCli, ['plugin', 'marketplace', 'add', cp.marketplaceRoot], { env });
-        cliCalls.push('marketplace add');
-      } catch (error) {
-        cliErrors.push(error.message);
-      }
+  let marketplaceReady = !needsCliMarketplace;
+  if (claudeCli && needsCliMarketplace) {
+    try {
+      runClaudeCli(claudeCli, ['plugin', 'marketplace', 'add', cp.marketplaceRoot], { env });
+      cliCalls.push('marketplace add');
+      marketplaceReady = true;
+    } catch (error) {
+      cliErrors.push(error.message);
     }
-    if (needsCliInstall) {
-      try {
-        runClaudeCli(claudeCli, ['plugin', 'install', cp.pluginId], { env });
-        cliCalls.push('install');
-      } catch (error) {
-        cliErrors.push(error.message);
-      }
+  }
+  if (claudeCli && needsCliInstall && marketplaceReady) {
+    try {
+      runClaudeCli(claudeCli, ['plugin', 'install', cp.pluginId], { env });
+      cliCalls.push('install');
+    } catch (error) {
+      cliErrors.push(error.message);
     }
   }
 
-  if (changes.marketplaces) writeWithBackup(cp.marketplacesFile, changes.marketplaces);
-  if (changes.installed) writeWithBackup(cp.installedFile, changes.installed);
-  if (changes.settings) writeWithBackup(cp.settingsFile, changes.settings);
+  // Re-read after the CLI call: Claude CLI writes its own canonical registry
+  // format (including timestamps, git commit and cache copy). Only fill gaps
+  // when the CLI is unavailable or the mock/failed CLI did not write them.
+  const postMarketplaces = readJsonStrict(cp.marketplacesFile, 'Claude plugins known_marketplaces') ?? {};
+  const postInstalled = readJsonStrict(cp.installedFile, 'Claude plugins installed_plugins') ?? {};
+  const postSettings = readJsonStrict(cp.settingsFile, 'Claude settings') ?? {};
+  const now = new Date().toISOString();
+  const written = [];
+  let changed = cliCalls.length > 0;
+
+  if (!marketplaceEntryMatches(postMarketplaces[MARKETPLACE_NAME], cp)) {
+    const existed = fs.existsSync(cp.marketplacesFile);
+    const next = clone(postMarketplaces);
+    const existing = isObject(next[MARKETPLACE_NAME]) ? next[MARKETPLACE_NAME] : {};
+    next[MARKETPLACE_NAME] = {
+      ...existing,
+      source: { source: 'directory', path: cp.marketplaceRoot },
+      installLocation: cp.marketplaceRoot,
+      lastUpdated: existing.lastUpdated ?? now,
+    };
+    writeWithBackup(cp.marketplacesFile, next);
+    written.push({ file: cp.marketplacesFile, action: existed ? 'updated' : 'created' });
+    changed = true;
+  }
+
+  const postRecords = aksInstalledRecords(postInstalled);
+  const matchingRecord = postRecords.find((record) => recordMatches(record, version, cacheInstallPath));
+  if (!matchingRecord || Number(postInstalled.version) !== 2) {
+    const existed = fs.existsSync(cp.installedFile);
+    const next = clone(postInstalled);
+    const plugins = isObject(next.plugins) ? next.plugins : {};
+    const previous = isObject(postRecords[0]) ? postRecords[0] : null;
+    plugins[cp.pluginId] = [{
+      scope: 'user',
+      installPath: cacheInstallPath,
+      version,
+      installedAt: previous?.installedAt ?? now,
+      lastUpdated: now,
+      entryDeclarations: { strict: true, relativeSource: './plugin/claude-code' },
+    }];
+    next.version = 2;
+    next.plugins = plugins;
+    writeWithBackup(cp.installedFile, next);
+    written.push({ file: cp.installedFile, action: existed ? 'updated' : 'created' });
+    changed = true;
+  }
+
+  const cacheSync = syncPluginCache(cp, version, { dryRun: false });
+  if (cacheSync.changed) {
+    written.push({ file: cacheSync.file, action: cacheSync.action });
+    changed = true;
+  }
+
+  const postEnabledPlugins = isObject(postSettings.enabledPlugins) ? postSettings.enabledPlugins : {};
+  const postExtraMarketplaces = isObject(postSettings.extraKnownMarketplaces)
+    ? postSettings.extraKnownMarketplaces
+    : {};
+  if (postEnabledPlugins[cp.pluginId] !== true || !extraMarketplaceEntryMatches(postExtraMarketplaces[MARKETPLACE_NAME], cp)) {
+    const existed = fs.existsSync(cp.settingsFile);
+    const next = clone(postSettings);
+    next.enabledPlugins = { ...postEnabledPlugins, [cp.pluginId]: true };
+    next.extraKnownMarketplaces = {
+      ...postExtraMarketplaces,
+      [MARKETPLACE_NAME]: { source: { source: 'directory', path: cp.marketplaceRoot } },
+    };
+    writeWithBackup(cp.settingsFile, next);
+    written.push({ file: cp.settingsFile, action: existed ? 'updated' : 'created' });
+    changed = true;
+  }
 
   return {
     skipped: false,
     dryRun: false,
     mode,
     active: true,
-    changed: files.length > 0 || cliCalls.length > 0,
-    files,
-    filesChanged: files.map((entry) => entry.file),
+    changed,
+    files: written,
+    filesChanged: written.map((entry) => entry.file),
     cli: { calls: cliCalls, errors: cliErrors },
   };
 }
@@ -358,6 +519,11 @@ export function uninstallClaudePlugin({ home = os.homedir(), dryRun = false } = 
         delete next.enabledPlugins[PLUGIN_ID];
         localChanged = true;
       }
+      if (isObject(next.extraKnownMarketplaces) && Object.prototype.hasOwnProperty.call(next.extraKnownMarketplaces, MARKETPLACE_NAME)) {
+        delete next.extraKnownMarketplaces[MARKETPLACE_NAME];
+        if (!Object.keys(next.extraKnownMarketplaces).length) delete next.extraKnownMarketplaces;
+        localChanged = true;
+      }
       if (isObject(next.hooks)) {
         const stripped = stripAksHooks(next.hooks);
         if (stripped.changed) {
@@ -377,6 +543,20 @@ export function uninstallClaudePlugin({ home = os.homedir(), dryRun = false } = 
   if (removeManagedBlockFromFile(cp.rulesFile, { dryRun })) {
     changed = true;
     files.push(cp.rulesFile);
+  }
+
+  const cacheDir = path.join(cp.pluginsDir, 'cache', MARKETPLACE_NAME);
+  if (fs.existsSync(cacheDir)) {
+    changed = true;
+    files.push(cacheDir);
+    if (!dryRun) {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+      try {
+        if (!fs.readdirSync(path.dirname(cacheDir)).length) fs.rmdirSync(path.dirname(cacheDir));
+      } catch {
+        // leave parent cache directory if not empty
+      }
+    }
   }
 
   return { changed, files, errors };
@@ -425,9 +605,10 @@ export function claudeCodeDoctorChecks(home = os.homedir()) {
   const installed = readJson(cp.installedFile, null);
   const settings = readJson(cp.settingsFile, null);
   const enabled = settings?.enabledPlugins?.[cp.pluginId] === true;
-  const hasMarketplace = Boolean(marketplaces?.[MARKETPLACE_NAME]?.installLocation);
+  const hasMarketplace = marketplaceEntryMatches(marketplaces?.[MARKETPLACE_NAME], cp);
   const records = aksInstalledRecords(installed);
-  const hasRecord = records.length > 0;
+  const expectedPath = pluginInstallPath(cp, pluginVersion());
+  const hasRecord = records.some((record) => recordMatches(record, pluginVersion(), expectedPath));
   const pluginOk = enabled && hasRecord && hasMarketplace;
   const checks = [
     {
