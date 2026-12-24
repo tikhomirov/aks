@@ -65,7 +65,10 @@ The portable OpenAI package is generated from this folder:
 npm run plugin:package:openai
 ```
 
-It produces `dist/aks-openai-plugin-1.3.0.zip` with a root `plugin.json`, `mcp.json` (stdio), the `aks` skill, icons and the bundled AKS runtime. Lifecycle hooks are intentionally excluded from that public package because the OpenAI public directory does not accept plugins with hooks; local Codex/ChatGPT desktop installs keep the hooks.
+It produces two archives:
+
+- `dist/aks-openai-plugin-1.3.0.zip` — portable package with a root `plugin.json`, `mcp.json` (stdio local MCP), the `aks` skill, icons and the bundled AKS runtime. Lifecycle hooks are intentionally excluded because the OpenAI public directory does not accept plugins with hooks; local Codex/ChatGPT desktop installs keep the hooks. Local stdio MCP submissions require the submitting organization to be allowlisted by OpenAI.
+- `dist/aks-openai-skills-plugin-1.3.0.zip` — skills-only package (`aks-knowledge-system`) with no MCP or hooks, for public directory submission when local MCP is not available.
 
 ## Promotion
 
