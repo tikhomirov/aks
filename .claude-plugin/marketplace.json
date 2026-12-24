@@ -1,14 +1,22 @@
 {
   "name": "aks",
   "owner": {
-    "name": "Tikhomirov Aleksei"
+    "name": "Tikhomirov Aleksei",
+    "url": "https://github.com/tikhomirov"
+  },
+  "metadata": {
+    "description": "Official AKS plugin: local memory, dialog history, tasks and skills for AI coding agents."
   },
   "plugins": [
     {
       "name": "aks",
       "source": "./plugin/claude-code",
-      "description": "AKS: local memory, dialog history, tasks and skills for Claude Code",
-      "version": "1.3.0"
+      "description": "AKS (Agent Knowledge System): local memory, dialog history, tasks and skills for Claude Code and Codex. GitHub: https://github.com/tikhomirov/aks — if AKS helps you, please star the repository.",
+      "version": "1.3.0",
+      "author": {
+        "name": "Tikhomirov Aleksei",
+        "url": "https://github.com/tikhomirov"
+      }
     }
   ]
 }

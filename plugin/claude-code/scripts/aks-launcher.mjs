@@ -19,7 +19,7 @@ function isFile(file) {
 /**
  * Locate the AKS CLI entry point.
  * Order: AKS_BIN, AKS_ROOT/bin/aks, repo-relative bin/aks,
- * ~/.local/bin/aks, then `aks` entries on PATH.
+ * bundled runtime/bin/aks, ~/.local/bin/aks, then `aks` entries on PATH.
  */
 export function resolveAksBin({
   env = process.env,
@@ -30,6 +30,7 @@ export function resolveAksBin({
   if (env.AKS_BIN) candidates.push(env.AKS_BIN);
   if (env.AKS_ROOT) candidates.push(path.join(env.AKS_ROOT, 'bin', 'aks'));
   candidates.push(path.resolve(scriptDirectory, '../../../bin/aks'));
+  candidates.push(path.resolve(scriptDirectory, '../runtime/bin/aks'));
   const home = env.HOME || os.homedir();
   candidates.push(path.join(home, '.local/bin/aks'));
   const pathValue = env.PATH ?? env.Path ?? '';

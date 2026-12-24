@@ -29,7 +29,7 @@ aks board --task <ID>
 
 ## History
 
-Claude Code transcripts are imported into AKS history on Stop, SessionEnd, UserPromptSubmit and manually with:
+Claude Code and Codex transcripts are imported into AKS history on Stop, SessionEnd, UserPromptSubmit and manually with:
 
 ```bash
 aks ingest --claude-code --file <transcript.jsonl>

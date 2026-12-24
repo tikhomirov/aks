@@ -1,0 +1,20 @@
+{
+  "name": "aks",
+  "interface": {
+    "displayName": "AKS"
+  },
+  "plugins": [
+    {
+      "name": "aks",
+      "source": {
+        "source": "local",
+        "path": "./plugin/claude-code"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -25,7 +25,9 @@
   ],
   "scripts": {
     "test": "node --test tests/*/*.test.mjs",
-    "check": "node tests/check.mjs"
+    "check": "node tests/check.mjs",
+    "plugin:sync": "node scripts/sync-plugin-runtime.mjs",
+    "plugin:package:openai": "node scripts/sync-plugin-runtime.mjs && node scripts/package-openai-plugin.mjs"
   },
   "keywords": [
     "agent-skills",

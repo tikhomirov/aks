@@ -7,6 +7,8 @@
 > [!NOTE]
 > **Beta · Active development.** Features and interfaces may change.
 
+> ⭐ **If AKS helps you, please star the repository:** [github.com/tikhomirov/aks](https://github.com/tikhomirov/aks). Stars and issues help other developers discover AKS and keep the project moving.
+
 AKS gives coding agents shared project memory, searchable conversation history, skills and task records in local SQLite. Save a decision in one session and recall it in another without loading the entire history. Basic memory and search do not require a cloud model.
 
 - **Using OpenCode, Claude Code, Codex or Pi directly?** Start with this CLI.
@@ -67,6 +69,14 @@ With `--agents claude`, `aks init` registers the local marketplace and installs/
 - `--keep-claude-mem` keeps claude-mem runtime enabled after import; without it, `claude-mem@*` entries are set to `false` in Claude settings after a successful import.
 - `aks ingest --claude-code --file <transcript.jsonl>` imports a transcript manually; `aks hook claude session-start` prints the hook context.
 - `aks uninstall` removes AKS plugin/marketplace/settings entries and hooks while keeping AKS data and other plugins; `aks doctor` checks `claude-plugin` and `claude-mcp` (no `~/.claude` is not an error).
+
+### Codex and ChatGPT desktop
+
+The same plugin folder includes a Codex manifest (`.codex-plugin/plugin.json`), shared icons (`assets/logo.png`, `assets/composer-icon.png`) and a Codex repository marketplace (`.agents/plugins/marketplace.json`). Add it with `codex plugin marketplace add /path/to/aks` or `codex plugin marketplace add tikhomirov/aks`, then install `aks@aks`. The plugin is also discoverable from a checkout opened in ChatGPT/Codex desktop; restart the app after updating. Codex rollout transcripts are parsed by `aks ingest --claude-code` as well.
+
+For the OpenAI/ChatGPT public directory, `npm run plugin:package:openai` builds `dist/aks-openai-plugin-<version>.zip` (portable root `plugin.json`, `mcp.json`, skill, icons, bundled runtime, no lifecycle hooks). See [plugin README](plugin/claude-code/README.md) for details.
+
+If AKS helps you, please ⭐ star [github.com/tikhomirov/aks](https://github.com/tikhomirov/aks).
 
 ## What AKS provides
 

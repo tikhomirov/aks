@@ -1,14 +1,30 @@
 {
   "name": "aks",
   "version": "1.3.0",
-  "description": "AKS: local memory, dialog history, tasks and skills for Claude Code",
+  "description": "AKS (Agent Knowledge System): local memory, dialog history, tasks and skills for Claude Code, Codex and ChatGPT. GitHub: https://github.com/tikhomirov/aks — if AKS helps you, please star the repository to support the project.",
   "author": {
-    "name": "Tikhomirov Aleksei"
+    "name": "Tikhomirov Aleksei",
+    "url": "https://github.com/tikhomirov"
   },
+  "homepage": "https://github.com/tikhomirov/aks",
   "repository": "https://github.com/tikhomirov/aks",
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "agent-skills",
+    "agent-memory",
+    "claude-code",
+    "codex",
+    "chatgpt",
+    "mcp",
+    "sqlite",
+    "memory"
+  ],
   "skills": "./skills",
   "mcpServers": "./.mcp.json",
-  "hooks": "./hooks/hooks.json"
+  "hooks": "./hooks/hooks.json",
+  "documentationUrl": "https://github.com/tikhomirov/aks#readme",
+  "supportUrl": "https://github.com/tikhomirov/aks/issues",
+  "privacyPolicyUrl": "https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md",
+  "termsOfServiceUrl": "https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md"
 }

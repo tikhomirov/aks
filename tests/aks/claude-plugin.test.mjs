@@ -107,8 +107,8 @@ test('repo ships Claude Code plugin manifest, MCP, hooks, skill and launcher', (
   assert.ok(fs.existsSync(iconFile), 'plugin must ship a raster icon for Claude Code');
   const iconBytes = fs.readFileSync(iconFile);
   assert.equal(iconBytes.subarray(1, 4).toString('ascii'), 'PNG');
-  assert.equal(iconBytes.readUInt32BE(16), 512);
-  assert.equal(iconBytes.readUInt32BE(20), 512);
+  assert.equal(iconBytes.readUInt32BE(16), 1024);
+  assert.equal(iconBytes.readUInt32BE(20), 1024);
 
   const mcp = readJson(path.join(repoRoot, 'plugin/claude-code/.mcp.json'));
   assert.ok(mcp.mcpServers?.aks, 'mcpServers.aks must exist');
@@ -137,6 +137,45 @@ test('repo ships Claude Code plugin manifest, MCP, hooks, skill and launcher', (
 
   assert.ok(pkg.files.includes('.claude-plugin'), 'package.json files must include .claude-plugin');
   assert.ok(pkg.files.includes('plugin'), 'package.json files must include plugin');
+});
+
+test('repo ships Codex manifest, shared icon, marketplace and self-contained runtime', () => {
+  const codex = readJson(path.join(repoRoot, 'plugin/claude-code/.codex-plugin/plugin.json'));
+  assert.equal(codex.name, 'aks');
+  assert.equal(codex.version, pkg.version);
+  assert.equal(codex.interface?.displayName, 'AKS');
+  assert.equal(codex.interface?.logo, './assets/logo.png');
+  assert.equal(codex.interface?.composerIcon, './assets/composer-icon.png');
+  assert.ok(codex.skills);
+  assert.ok(codex.mcpServers);
+
+  for (const rel of ['plugin/claude-code/assets/logo.png', 'plugin/claude-code/assets/composer-icon.png', 'plugin/claude-code/runtime/bin/aks', 'plugin/claude-code/runtime/src/aks/cli.mjs']) {
+    assert.ok(fs.existsSync(path.join(repoRoot, rel)), `${rel} must exist`);
+  }
+  const logoBytes = fs.readFileSync(path.join(repoRoot, 'plugin/claude-code/assets/logo.png'));
+  assert.equal(logoBytes.readUInt32BE(16), 1024);
+  assert.equal(logoBytes.readUInt32BE(20), 1024);
+  for (const rel of [
+    'plugin/claude-code/assets/composer-icon.png',
+    'plugin/claude-code/.claude-plugin/icon.png',
+    'docs/assets/aks-icon.png',
+  ]) {
+    assert.ok(fs.readFileSync(path.join(repoRoot, rel)).equals(logoBytes), `${rel} must match the canonical AKS icon`);
+  }
+
+  const marketplace = readJson(path.join(repoRoot, '.agents/plugins/marketplace.json'));
+  assert.equal(marketplace.name, 'aks');
+  const entry = marketplace.plugins?.find((p) => p.name === 'aks');
+  assert.ok(entry, 'Codex marketplace must list aks');
+  assert.equal(entry.source?.path, './plugin/claude-code');
+
+  const runtimeVersion = spawnSync(process.execPath, [path.join(repoRoot, 'plugin/claude-code/runtime/bin/aks'), 'version'], {
+    cwd: repoRoot,
+    env: { ...process.env, AKS_HOME: path.join(os.tmpdir(), `aks-runtime-${process.pid}`) },
+    encoding: 'utf8',
+  });
+  assert.equal(runtimeVersion.status, 0, runtimeVersion.stderr + runtimeVersion.stdout);
+  assert.equal(JSON.parse(runtimeVersion.stdout).version, pkg.version);
 });
 
 test('aks hook claude session-start returns bootstrap context and tolerates broken input', () => {
@@ -248,6 +287,37 @@ test('aks ingest --claude-code imports transcript and is idempotent with hook st
       const turns = db.prepare("SELECT role, text FROM turns WHERE agent = 'claude-code' ORDER BY ts, id").all();
       assert.equal(turns.length, 2, 'ingest + hook stop must produce no duplicates');
       assert.deepEqual(turns.map((t) => t.role), ['user', 'assistant']);
+    } finally {
+      db.close();
+    }
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('aks ingest parses Codex rollout JSONL transcripts', () => {
+  const s = sandbox();
+  try {
+    s.json(['init', '--yes', '--no-import', '--no-skills', '--no-timers']);
+    const transcript = path.join(s.root, 'codex-rollout.jsonl');
+    fs.writeFileSync(transcript, [
+      JSON.stringify({ timestamp: '2026-12-22T09:39:52.000Z', type: 'session_meta', payload: { session_id: 'codex-sess-1', cwd: s.project } }),
+      JSON.stringify({ timestamp: '2026-12-22T09:39:53.000Z', type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'ignore developer' }] } }),
+      JSON.stringify({ timestamp: '2026-12-22T09:39:54.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'What did we decide about exports?' }] } }),
+      JSON.stringify({ timestamp: '2026-12-22T09:39:55.000Z', type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: '{"cmd":"ls"}' } }),
+      JSON.stringify({ timestamp: '2026-12-22T09:39:56.000Z', type: 'response_item', payload: { type: 'function_call_output', output: 'ok' } }),
+      JSON.stringify({ timestamp: '2026-12-22T09:39:57.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'We decided to keep CSV exports.' }] } }),
+    ].join('\n') + '\n');
+    const ingested = s.run(['ingest', '--claude-code', '--file', transcript]);
+    assert.equal(ingested.status, 0, ingested.stderr + ingested.stdout);
+    const db = new DatabaseSync(path.join(s.aksHome, 'data', 'history.db'));
+    try {
+      const rows = db.prepare("SELECT role, text FROM turns WHERE agent = 'claude-code' ORDER BY ts, id").all();
+      assert.equal(rows.filter((r) => r.role === 'user').length, 1);
+      assert.equal(rows.filter((r) => r.role === 'assistant').length, 1);
+      assert.equal(rows.filter((r) => r.role === 'tool').length, 2);
+      assert.match(rows.find((r) => r.role === 'user').text, /decide about exports/);
+      assert.match(rows.find((r) => r.role === 'assistant').text, /CSV exports/);
     } finally {
       db.close();
     }

@@ -1,0 +1,49 @@
+{
+  "name": "aks",
+  "version": "1.3.0",
+  "description": "AKS (Agent Knowledge System): local memory, dialog history, tasks and skills for Claude Code and Codex. GitHub: https://github.com/tikhomirov/aks — if AKS helps you, please star the repository.",
+  "author": {
+    "name": "Tikhomirov Aleksei",
+    "url": "https://github.com/tikhomirov"
+  },
+  "homepage": "https://github.com/tikhomirov/aks",
+  "repository": "https://github.com/tikhomirov/aks",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "agent-memory",
+    "claude-code",
+    "codex",
+    "mcp",
+    "sqlite",
+    "memory"
+  ],
+  "requires_local_executor": true,
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "AKS",
+    "shortDescription": "Local memory for AI coding agents",
+    "longDescription": "AKS (Agent Knowledge System) gives Codex local project memory, searchable dialog history, tasks and skills backed by SQLite. Recall decisions on demand, remember confirmed facts, import Codex sessions and reuse knowledge between sessions. Data stays on your machine. GitHub: https://github.com/tikhomirov/aks — if AKS helps you, please star the repository.",
+    "developerName": "Tikhomirov Aleksei",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/tikhomirov/aks",
+    "supportURL": "https://github.com/tikhomirov/aks/issues",
+    "privacyPolicyURL": "https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md",
+    "termsOfServiceURL": "https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md",
+    "defaultPrompt": [
+      "Recall what AKS knows about this project before we start.",
+      "Remember this confirmed decision in AKS project memory.",
+      "Search AKS history for earlier decisions and discussions."
+    ],
+    "brandColor": "#6366F1",
+    "composerIcon": "./assets/composer-icon.png",
+    "logo": "./assets/logo.png"
+  }
+}

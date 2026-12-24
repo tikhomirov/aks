@@ -242,6 +242,8 @@ function extractClaudeContent(content) {
 
 function claudeTranscriptEntries(text) {
   const entries = [];
+  let codexSessionId = null;
+  let codexCwd = null;
   for (const line of String(text ?? '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -252,6 +254,39 @@ function claudeTranscriptEntries(text) {
       continue;
     }
     if (!row || typeof row !== 'object') continue;
+    if (row.type === 'session_meta' && row.payload && typeof row.payload === 'object') {
+      codexSessionId = row.payload.session_id ?? row.payload.id ?? row.session_id ?? codexSessionId;
+      codexCwd = row.payload.cwd ?? row.cwd ?? codexCwd;
+      continue;
+    }
+    if (row.type === 'response_item' && row.payload && typeof row.payload === 'object') {
+      const payload = row.payload;
+      let codexRole = null;
+      let codexBody = '';
+      if (payload.type === 'message' && (payload.role === 'user' || payload.role === 'assistant')) {
+        codexRole = payload.role;
+        codexBody = extractClaudeContent(payload.content);
+      } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+        codexRole = 'tool';
+        const input = payload.arguments ?? payload.input ?? {};
+        codexBody = `tool ${payload.name ?? 'unknown'}: ${typeof input === 'string' ? input : JSON.stringify(input)}`;
+      } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+        codexRole = 'tool';
+        const output = payload.output ?? payload.content ?? '';
+        codexBody = `tool result: ${typeof output === 'string' ? output : JSON.stringify(output)}`;
+      } else {
+        continue;
+      }
+      if (!codexBody || !normalizeText(codexBody)) continue;
+      entries.push({
+        sessionId: codexSessionId,
+        cwd: codexCwd,
+        timestamp: parseClaudeTimestamp(row.timestamp ?? row.ts ?? row.time ?? row.created_at),
+        role: codexRole,
+        text: codexBody,
+      });
+      continue;
+    }
     const type = row.type ?? row.message?.role ?? null;
     let role = null;
     let body = '';
