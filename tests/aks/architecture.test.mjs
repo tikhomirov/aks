@@ -156,7 +156,7 @@ test('every CLI command is owned uniquely by a module or the explicit core list'
   assert.deepEqual([...declared.keys()].sort(), Object.values(expected).flat().sort());
   assert.deepEqual([...coreOwnership.commands].sort(), [
     'agent', 'backup', 'doctor', 'eval', 'export', 'help', 'init', 'maintain',
-    'mcp', 'modules', 'project', 'selftest', 'timers', 'uninstall', 'version',
+    'mcp', 'modules', 'project', 'selftest', 'serve', 'timers', 'ui', 'uninstall', 'version',
   ]);
   for (const command of coreOwnership.commands) {
     assert.equal(registry.owner('commands', command), undefined, `core command ${command} has module owner`);

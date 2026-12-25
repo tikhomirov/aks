@@ -15,6 +15,8 @@ import { assertModuleAvailable, configureModules, moduleStatus } from './modules
 import { registry } from './registry.mjs';
 import { applySkillsModuleState } from './modules/skills/lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
+import { startServe } from './serve.mjs';
+import { startUi } from './ui.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './modules/memory/index.mjs';
 import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
 import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './modules/access/index.mjs';
@@ -200,7 +202,7 @@ Main:
   aks doctor [--project] [--quiet] [--json]
   aks backup [--dry-run] [--keep N] | aks backup restore <stamp> [--dry-run] | aks timers install|remove|status | aks stats
   aks eval list | aks eval run --cmd "..." [--runs 3] [--only id]
-  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version
+  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks ui [--port N] [--host 127.0.0.1] [--embed] | aks serve [--port N] [--host 127.0.0.1] [--token T] | aks version
 
 Memory is not loaded by default: short bootstrap first, the rest on demand.
 Data: ~/.local/share/aks/aks.db and history.db. Config: ~/.config/aks/config.json.
@@ -490,6 +492,45 @@ export async function run(argv = process.argv.slice(2)) {
   }
   if (command === 'mcp') {
     startMcp();
+    return 0;
+  }
+  if (command === 'serve') {
+    ensureConfig(p);
+    const servePromise = startServe({
+      paths: p,
+      port: flags.port ?? flags.p,
+      host: flags.host,
+      token: flags.token,
+      allowNetwork: flags['allow-network'] === true || flags.allowNetwork === true,
+    });
+    const info = await servePromise;
+    // keep process alive until signal
+    await new Promise((resolve) => {
+      const stop = () => resolve();
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+    });
+    try { await info.close(); } catch {}
+    return 0;
+  }
+  if (command === 'ui') {
+    const info = await startUi({
+      paths: p,
+      cwd,
+      port: flags.port ?? flags.p,
+      host: flags.host,
+      embed: flags.embed === true,
+      quiet: json || flags.quiet === true,
+    });
+    if (json) {
+      output({ ok: true, host: info.host, port: info.port, url: info.url, baseUrl: info.baseUrl }, { json: true });
+    }
+    await new Promise((resolve) => {
+      const stop = () => resolve();
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+    });
+    try { await info.close(); } catch {}
     return 0;
   }
   if (command === CLAUDE_HOOK_COMMAND) {

@@ -658,7 +658,7 @@
     "  aks doctor [--project] [--quiet] [--json]",
     "  aks backup [--dry-run] [--keep N] | aks backup restore <stamp> [--dry-run] | aks timers install|remove|status | aks stats",
     "  aks eval list | aks eval run --cmd \"...\" [--runs 3] [--only id]",
-    "  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version"
+    "  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks ui [--port N] [--host 127.0.0.1] [--embed] | aks serve [--port N] [--host 127.0.0.1] [--token T] | aks version"
   ],
   "schemas": [
     "3ed769418e94bf5fb8cf9301446b250a101dec5150257450c72368255d6d352e",
