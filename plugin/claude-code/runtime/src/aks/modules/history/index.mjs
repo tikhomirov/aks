@@ -340,6 +340,15 @@ function claudeUserEntries(content, base) {
   return entries;
 }
 
+const CLAUDE_METADATA_TYPES = new Set(['last-prompt', 'mode', 'permission-mode', 'attachment', 'cost-state']);
+
+export function isClaudeMetadataRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+  if (CLAUDE_METADATA_TYPES.has(row.type)) return true;
+  if (row.type !== 'system') return false;
+  return row.isMeta === true || row.message?.isMeta === true;
+}
+
 function claudeTranscriptEntries(text) {
   const entries = [];
   let recognized = false;
@@ -356,6 +365,11 @@ function claudeTranscriptEntries(text) {
       continue;
     }
     if (!row || typeof row !== 'object') continue;
+    if (isClaudeMetadataRecord(row)) {
+      recognized = true;
+      format = format ?? 'claude';
+      continue;
+    }
     if (row.isMeta === true || row.message?.isMeta === true) {
       if (row.type === 'user' || row.type === 'assistant') {
         recognized = true;
