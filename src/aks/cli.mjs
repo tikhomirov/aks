@@ -1323,6 +1323,7 @@ export async function run(argv = process.argv.slice(2)) {
         vacuum: flags.vacuum === true,
         archiveAutoProposed: flags['archive-auto-proposed'] === true,
         proposedOlderDays: flags['proposed-older-days'] ? Number(flags['proposed-older-days']) : 0,
+        p,
       });
       output(result, {
         json,
@@ -1491,7 +1492,7 @@ export async function run(argv = process.argv.slice(2)) {
         const historyDb = openHistory({ p });
         try {
           const report = curateSkills(memoryDb, { dryRun: flags['dry-run'] === true });
-          const maintenance = maintain(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, vacuum: false });
+          const maintenance = maintain(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, vacuum: false, p });
           output({ ...report, maintain: maintenance }, { json, text: `Curator: skills archived ${report.archived.length}, memory ${JSON.stringify(report.archived.map((s) => s.name))}, maintenance archived ${maintenance.archived}${report.dryRun ? ' (dry-run)' : ''}` });
           return 0;
         } finally {

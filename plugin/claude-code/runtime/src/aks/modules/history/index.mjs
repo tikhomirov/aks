@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { metaGet, metaSet, transaction } from '../../db.mjs';
+import { configuredPrivatePatterns, metaGet, metaSet, transaction } from '../../db.mjs';
 import { detectDomains, findProjectByPath, normalizePath, registerProject } from '../projects/index.mjs';
 import {
   approxTokens,
@@ -31,7 +31,7 @@ function openReadOnly(file) {
   }
 }
 
-function upsertSession(historyDb, session) {
+function upsertSession(historyDb, session, privatePatterns = []) {
   historyDb.prepare(`
     INSERT INTO sessions(id, agent, project_id, external_id, cwd, title, model, started_at, ended_at,
       tokens_input, tokens_output, summary, source_path, created_at)
@@ -51,28 +51,28 @@ function upsertSession(historyDb, session) {
     session.projectId ?? null,
     session.externalId ?? null,
     session.cwd ?? null,
-    session.title == null ? null : redact(session.title),
+    session.title == null ? null : redact(session.title, privatePatterns),
     session.model ?? null,
     session.startedAt ?? null,
     session.endedAt ?? null,
     session.tokensInput ?? 0,
     session.tokensOutput ?? 0,
-    session.summary == null ? null : redact(session.summary),
+    session.summary == null ? null : redact(session.summary, privatePatterns),
     session.sourcePath ?? null,
     session.createdAt ?? now(),
   );
 }
 
-function normalizeTurnText(text) {
-  return truncate(redact(normalizeText(text)), 12000);
+function normalizeTurnText(text, privatePatterns = []) {
+  return truncate(redact(normalizeText(text), privatePatterns), 12000);
 }
 
 function turnHash(agent, sessionId, role, ts, text) {
   return hashText(`${agent}|${sessionId}|${role}|${ts ?? 0}|${text}`);
 }
 
-function insertTurn(historyDb, turn) {
-  const text = normalizeTurnText(turn.text);
+function insertTurn(historyDb, turn, privatePatterns = []) {
+  const text = normalizeTurnText(turn.text, privatePatterns);
   if (!text) return false;
   const ts = turn.ts ?? now();
   const hash = turnHash(turn.agent, turn.sessionId, turn.role, ts, text);
@@ -114,7 +114,8 @@ function opencodePath(explicit) {
   return explicit || process.env.OPENCODE_DB || path.join(os.homedir(), '.local/share/opencode/opencode.db');
 }
 
-export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, dryRun = false } = {}) {
+export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, dryRun = false, privatePatterns } = {}) {
+  const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
   const sourcePath = opencodePath(file);
   const source = openReadOnly(sourcePath);
   if (!source) return { source: sourcePath, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
@@ -151,7 +152,7 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
         tokensOutput: row.tokens_output,
         sourcePath,
         createdAt: now(),
-      });
+      }, patterns);
 
       const messages = source.prepare('SELECT id, type, seq, time_created, data FROM session_message WHERE session_id = ? ORDER BY seq').all(row.id);
       for (const message of messages) {
@@ -159,7 +160,7 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
         try { data = JSON.parse(message.data || '{}'); } catch { data = {}; }
         if (message.type === 'user') {
           const text = data.text ?? data.metadata?.displayText ?? '';
-          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'user', text, ts: message.time_created, sourcePath })) localTurns += 1;
+          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'user', text, ts: message.time_created, sourcePath }, patterns)) localTurns += 1;
           continue;
         }
         if (message.type !== 'assistant') continue;
@@ -175,13 +176,13 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
             textParts.push(payload.text);
           } else if (part.type === 'tool') {
             const input = payload.state?.input ?? payload.input ?? {};
-            const rendered = truncate(redact(JSON.stringify(input)), 2000);
+            const rendered = truncate(redact(JSON.stringify(input), patterns), 2000);
             const text = `tool ${payload.name ?? 'unknown'}: ${rendered}`;
-            if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'tool', text, ts: message.time_created, sourcePath })) localTurns += 1;
+            if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'tool', text, ts: message.time_created, sourcePath }, patterns)) localTurns += 1;
           }
         }
         if (textParts.length) {
-          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'assistant', text: textParts.join('\n\n'), ts: message.time_created, sourcePath })) localTurns += 1;
+          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'assistant', text: textParts.join('\n\n'), ts: message.time_created, sourcePath }, patterns)) localTurns += 1;
         }
       }
       return localTurns;
@@ -533,7 +534,8 @@ function transcriptRoots(agent, home = null) {
   return [];
 }
 
-function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = null, sessionId = null, cwd = null, dryRun = false } = {}) {
+function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = null, sessionId = null, cwd = null, dryRun = false, privatePatterns } = {}) {
+  const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
   const prefix = SESSION_PREFIX[agent] ?? agent;
   let inputs = [];
   let source = null;
@@ -633,13 +635,13 @@ function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = nul
             projectId,
             externalId: group.externalId,
             cwd: group.cwd,
-            title: group.title ? truncate(redact(group.title), 80) : `${agent}: ${group.externalId}`,
+            title: group.title ? truncate(redact(group.title, patterns), 80) : `${agent}: ${group.externalId}`,
             model: null,
             startedAt: group.startedAt,
             endedAt: group.endedAt,
             sourcePath: input,
             createdAt: now(),
-          });
+          }, patterns);
           let localTurns = 0;
           for (const turn of group.turns) {
             if (insertTurn(historyDb, {
@@ -650,7 +652,7 @@ function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = nul
               text: turn.text,
               ts: turn.ts,
               sourcePath: input,
-            })) localTurns += 1;
+            }, patterns)) localTurns += 1;
           }
           return localTurns;
         });
@@ -766,18 +768,18 @@ function loadClaudeMemTurns(historyDb) {
   return { bySource, byHash };
 }
 
-function findExistingClaudeMemTurn(historyDb, sourcePath, legacySessionId, role, ts, text, cache = null) {
+function findExistingClaudeMemTurn(historyDb, sourcePath, legacySessionId, role, ts, text, cache = null, privatePatterns = []) {
   if (cache) {
     const bySource = cache.bySource.get(sourcePath);
     if (bySource) return bySource;
-    const normalized = normalizeTurnText(text);
+    const normalized = normalizeTurnText(text, privatePatterns);
     if (!normalized) return null;
     const hash = turnHash('claude-mem', legacySessionId, role, ts, normalized);
     return cache.byHash.get(hash) ?? null;
   }
   const bySource = historyDb.prepare("SELECT id, project_id, session_id FROM turns WHERE agent = 'claude-mem' AND source_path = ?").get(sourcePath);
   if (bySource) return bySource;
-  const normalized = normalizeTurnText(text);
+  const normalized = normalizeTurnText(text, privatePatterns);
   if (!normalized) return null;
   const hash = turnHash('claude-mem', legacySessionId, role, ts, normalized);
   return historyDb.prepare("SELECT id, project_id, session_id FROM turns WHERE agent = 'claude-mem' AND hash = ?").get(hash) ?? null;
@@ -970,7 +972,7 @@ function buildClaudeMemPlan(source, memoryDb, { sourcePath, limit = 0 } = {}) {
   return { data, observations, summaries, prompts, map: mapEntries, refTarget };
 }
 
-function planClaudeMemTurnChanges(historyDb, plan) {
+function planClaudeMemTurnChanges(historyDb, plan, privatePatterns = []) {
   const existingTurns = historyDb.prepare("SELECT COUNT(*) AS count FROM turns WHERE agent = 'claude-mem'").get().count;
   const allTurns = historyDb.prepare("SELECT id, project_id, source_path FROM turns WHERE agent = 'claude-mem'").all();
   const remap = [];
@@ -985,9 +987,9 @@ function planClaudeMemTurnChanges(historyDb, plan) {
   const cache = loadClaudeMemTurns(historyDb);
   let missingTurns = 0;
   for (const item of rows) {
-    const text = normalizeTurnText(item.text);
+    const text = normalizeTurnText(item.text, privatePatterns);
     if (!text) continue;
-    if (!findExistingClaudeMemTurn(historyDb, item.sourcePath, item.legacySessionId, item.role, item.ts, item.text, cache)) missingTurns += 1;
+    if (!findExistingClaudeMemTurn(historyDb, item.sourcePath, item.legacySessionId, item.role, item.ts, item.text, cache, privatePatterns)) missingTurns += 1;
   }
   return { existingTurns: Number(existingTurns), remap, missingTurns };
 }
@@ -1031,7 +1033,7 @@ function ensureClaudeMemTargets(memoryDb, plan) {
   }
 }
 
-function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true } = {}) {
+function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true, privatePatterns = [] } = {}) {
   let sessions = 0;
   let observations = 0;
   let summaries = 0;
@@ -1068,9 +1070,9 @@ function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true } = {}) {
     ];
     for (const [kind, rows] of groups) {
       for (const item of rows) {
-        const text = normalizeTurnText(item.text);
+        const text = normalizeTurnText(item.text, privatePatterns);
         if (!text) { skipped += 1; continue; }
-        const existing = findExistingClaudeMemTurn(historyDb, item.sourcePath, item.legacySessionId, item.role, item.ts, item.text, cache);
+        const existing = findExistingClaudeMemTurn(historyDb, item.sourcePath, item.legacySessionId, item.role, item.ts, item.text, cache, privatePatterns);
         if (existing) {
           if (remap && existing.project_id !== item.target.projectId) {
             historyDb.prepare('UPDATE turns SET project_id = ? WHERE id = ?').run(item.target.projectId, existing.id);
@@ -1093,7 +1095,7 @@ function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true } = {}) {
             endedAt: item.session.endedAt,
             sourcePath: item.session.sourcePath,
             createdAt: now(),
-          });
+          }, privatePatterns);
           touchedSessions.add(item.session.id);
           sessions += 1;
         }
@@ -1105,8 +1107,8 @@ function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true } = {}) {
           text,
           ts: item.ts,
           sourcePath: item.sourcePath,
-        })) {
-          const normalized = normalizeTurnText(item.text);
+        }, privatePatterns)) {
+          const normalized = normalizeTurnText(item.text, privatePatterns);
           const turnHashValue = turnHash('claude-mem', item.session.id, item.role, item.ts, normalized);
           const created = { id: 0, project_id: item.target.projectId, session_id: item.session.id, source_path: item.sourcePath, hash: turnHashValue };
           cache.bySource.set(item.sourcePath, created);
@@ -1133,7 +1135,8 @@ function importClaudeMemPlan(historyDb, memoryDb, plan, { remap = true } = {}) {
   return { observations, summaries, prompts, remapped, skipped, sessions };
 }
 
-export function ingestClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun = false } = {}) {
+export function ingestClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun = false, privatePatterns } = {}) {
+  const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
   const sourcePath = file || path.join(os.homedir(), '.claude-mem/claude-mem.db');
   const source = openReadOnly(sourcePath);
   if (!source) return { source: sourcePath, skipped: true, observations: 0, summaries: 0, prompts: 0, reason: 'not found' };
@@ -1141,7 +1144,7 @@ export function ingestClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun =
     const plan = buildClaudeMemPlan(source, memoryDb, { sourcePath, limit });
     plan.sourcePath = sourcePath;
     if (dryRun) {
-      const changes = planClaudeMemTurnChanges(historyDb, plan);
+      const changes = planClaudeMemTurnChanges(historyDb, plan, patterns);
       return {
         source: sourcePath,
         observations: plan.observations.length,
@@ -1152,14 +1155,15 @@ export function ingestClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun =
         dryRun: true,
       };
     }
-    const result = importClaudeMemPlan(historyDb, memoryDb, plan);
+    const result = importClaudeMemPlan(historyDb, memoryDb, plan, { privatePatterns: patterns });
     return { source: sourcePath, observations: result.observations, summaries: result.summaries, prompts: result.prompts, remapped: result.remapped, sessions: result.sessions, dryRun: false };
   } finally {
     source.close();
   }
 }
 
-export function migrateClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun = true, remap = true } = {}) {
+export function migrateClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun = true, remap = true, privatePatterns } = {}) {
+  const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
   const sourcePath = file || path.join(os.homedir(), '.claude-mem/claude-mem.db');
   const source = openReadOnly(sourcePath);
   if (!source) {
@@ -1177,7 +1181,7 @@ export function migrateClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun 
   try {
     const plan = buildClaudeMemPlan(source, memoryDb, { sourcePath, limit });
     plan.sourcePath = sourcePath;
-    const changes = planClaudeMemTurnChanges(historyDb, plan);
+    const changes = planClaudeMemTurnChanges(historyDb, plan, patterns);
     const map = plan.map.map((entry) => ({
       project: entry.project,
       cwd: entry.cwd,
@@ -1206,7 +1210,7 @@ export function migrateClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun 
       },
     };
     if (dryRun) return base;
-    const result = importClaudeMemPlan(historyDb, memoryDb, plan, { remap });
+    const result = importClaudeMemPlan(historyDb, memoryDb, plan, { remap, privatePatterns: patterns });
     if (memoryDb) {
       metaSet(memoryDb, 'claudeMem.imported', '1');
       metaSet(memoryDb, 'claudeMem.migration', JSON.stringify({

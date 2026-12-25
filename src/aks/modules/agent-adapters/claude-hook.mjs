@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { openHistory, openMemory } from '../../db.mjs';
+import { configuredPrivatePatterns, openHistory, openMemory } from '../../db.mjs';
 import { paths } from '../../paths.mjs';
 import { truncate } from '../../util.mjs';
 import { readBootstrap } from '../context/policy.mjs';
@@ -60,6 +60,7 @@ export function handleClaudeHook(event, stdin = '', { p = paths(), cwd = process
         file: String(transcriptPath),
         sessionId,
         cwd: projectCwd,
+        privatePatterns: configuredPrivatePatterns(p),
       });
       return { event: normalized, output: null, result };
     } finally {

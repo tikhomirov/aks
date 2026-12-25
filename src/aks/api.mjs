@@ -274,6 +274,7 @@ export function createKnowledgeStore({ home } = {}) {
         source: context.source ?? 'api', sourceRef: context.sourceRef,
         trusted: context.trusted === true,
         actor: context.agentId ?? context.role ?? 'api',
+        privatePatterns: loadConfig(p).privatePatterns,
       });
     },
     recall(context, input = {}) {

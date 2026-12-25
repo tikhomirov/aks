@@ -1,5 +1,10 @@
-import { metaGet, metaSet, transaction } from '../../db.mjs';
+import { configuredRetentionDays, metaGet, metaSet, transaction } from '../../db.mjs';
 import { now } from '../../util.mjs';
+
+function normalizeRetentionDays(value) {
+  const days = Number(value);
+  return Number.isFinite(days) && days > 0 ? days : null;
+}
 
 function archive(db, id, actor, note) {
   const changed = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'").run(now(), id);
@@ -13,8 +18,16 @@ export function maintain(memoryDb, historyDb, {
   vacuum = false,
   archiveAutoProposed = false,
   proposedOlderDays = 0,
+  retentionDays,
+  p,
 } = {}) {
-  const stats = { deduped: 0, decayed: 0, stale: 0, archived: 0, proposedArchived: 0, claimsExpired: 0, reindexed: false, vacuumed: false };
+  const retention = retentionDays === undefined
+    ? configuredRetentionDays(p)
+    : normalizeRetentionDays(retentionDays);
+  const stats = {
+    deduped: 0, decayed: 0, stale: 0, archived: 0, proposedArchived: 0, claimsExpired: 0,
+    retainedMemories: 0, retainedTurns: 0, retentionDays: retention, reindexed: false, vacuumed: false,
+  };
   const days = Math.max(0, Number(proposedOlderDays) || 0);
   const apply = () => {
     if (archiveAutoProposed) {
@@ -40,6 +53,38 @@ export function maintain(memoryDb, historyDb, {
     } else {
       const changed = memoryDb.prepare("UPDATE memory_claims SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at <= ?").run(stamp, stamp);
       stats.claimsExpired = Number(changed.changes ?? 0);
+    }
+
+    if (retention) {
+      const cutoff = stamp - retention * 86400000;
+      const oldMemories = memoryDb.prepare(`
+        SELECT id FROM memories
+        WHERE status IN ('active', 'proposed', 'disputed', 'stale')
+          AND COALESCE(updated_at, created_at) < ?
+      `).all(cutoff);
+      stats.retainedMemories = oldMemories.length;
+      if (!dryRun) {
+        for (const row of oldMemories) {
+          const changed = memoryDb.prepare(`
+            UPDATE memories SET status = 'archived', updated_at = ?, revision = revision + 1
+            WHERE id = ? AND status IN ('active', 'proposed', 'disputed', 'stale')
+          `).run(now(), row.id);
+          if (Number(changed.changes) > 0) {
+            memoryDb.prepare('INSERT INTO memory_events(memory_id, action, actor, note, created_at) VALUES(?,?,?,?,?)')
+              .run(row.id, 'archived', 'retention', `retentionDays ${retention}`, now());
+          }
+        }
+      }
+      const hasTurns = Boolean(historyDb.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'turns'").get());
+      if (hasTurns) {
+        if (dryRun) {
+          const row = historyDb.prepare('SELECT COUNT(*) AS count FROM turns WHERE ts < ?').get(cutoff);
+          stats.retainedTurns = Number(row?.count ?? 0);
+        } else {
+          const changed = historyDb.prepare('DELETE FROM turns WHERE ts < ?').run(cutoff);
+          stats.retainedTurns = Number(changed.changes ?? 0);
+        }
+      }
     }
 
     const groups = memoryDb.prepare(`

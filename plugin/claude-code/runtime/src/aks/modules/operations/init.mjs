@@ -181,9 +181,10 @@ export function init({ flags = {}, p = paths(), cwd = process.cwd(), log = conso
         const markdownFiles = fs.existsSync(path.join(cwd, 'Memory'))
           ? fs.readdirSync(path.join(cwd, 'Memory')).filter((n) => n.endsWith('.md') && n !== 'MEMORY.md').map((n) => path.join(cwd, 'Memory', n))
           : [];
-        const markdown = markdownFiles.length ? importMarkdown(memoryDb, { files: markdownFiles, dryRun }) : { imported: 0, total: 0 };
-        const opencode = ingestOpencode(historyDb, memoryDb, { dryRun });
-        const claudeMem = ingestClaudeMem(historyDb, memoryDb, { dryRun });
+        const privatePatterns = config.privatePatterns ?? [];
+        const markdown = markdownFiles.length ? importMarkdown(memoryDb, { files: markdownFiles, dryRun, privatePatterns }) : { imported: 0, total: 0 };
+        const opencode = ingestOpencode(historyDb, memoryDb, { dryRun, privatePatterns });
+        const claudeMem = ingestClaudeMem(historyDb, memoryDb, { dryRun, privatePatterns });
         imports = { markdown, opencode, claudeMem };
         if (claudeMem.observations > 0 || claudeMem.summaries > 0) {
           memoryDb.prepare("INSERT INTO meta(k, v) VALUES('claudeMem.imported', '1') ON CONFLICT(k) DO UPDATE SET v = excluded.v").run();

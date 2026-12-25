@@ -1,4 +1,4 @@
-import { transaction } from '../../db.mjs';
+import { configuredPrivatePatterns, transaction } from '../../db.mjs';
 import { currentProject, projectById } from '../projects/index.mjs';
 import { canMemory } from '../access/index.mjs';
 import { rankSemantic, semanticConfig } from '../models/semantic.mjs';
@@ -64,6 +64,7 @@ function findExisting(db, { scope, projectId, domain, key, taskId, agentId, chan
 }
 
 export function remember(db, input = {}) {
+  const privatePatterns = input.privatePatterns !== undefined ? input.privatePatterns : configuredPrivatePatterns();
   const scope = input.scope || 'project';
   if (!SCOPES.includes(scope)) throw new Error(`Unknown scope: ${scope}`);
   const type = input.type || 'fact';
@@ -121,13 +122,15 @@ export function remember(db, input = {}) {
   }
   if (input.status === 'draft') status = 'proposed';
 
-  const body = redact(normalizeText(input.text ?? input.body));
+  const body = redact(normalizeText(input.text ?? input.body), privatePatterns);
   if (!body) throw new Error('Memory text is empty.');
-  const key = normalizeText(input.key) || `auto.${hashText(body).slice(0, 12)}`;
-  const title = input.title ? compactText(redact(input.title), 90) : titleFrom(body);
+  const rawKey = normalizeText(input.key);
+  const key = rawKey ? redact(rawKey, privatePatterns) : `auto.${hashText(body).slice(0, 12)}`;
+  const title = input.title ? compactText(redact(input.title, privatePatterns), 90) : titleFrom(body);
   const hash = hashText(body);
   const confidence = clamp(input.confidence ?? 0.8);
-  const sourceRef = input.sourceRef || input['source-ref'] || null;
+  const rawSourceRef = input.sourceRef || input['source-ref'] || null;
+  const sourceRef = rawSourceRef == null ? null : redact(rawSourceRef, privatePatterns);
   const timestamp = now();
   const expiresAt = expiry(input.expires);
   const taskId = scope === 'task' ? input.taskId ?? null : null;
@@ -184,8 +187,8 @@ export function remember(db, input = {}) {
           source = ?, source_ref = ?, updated_at = ?, verified_at = ?, expires_at = ?, revision = revision + 1, metadata = ?,
           channel = ?, pinned = ?, agent_id = ?
         WHERE id = ?
-      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(redactDeep(input.metadata)) : existing.metadata, channel, pinned, agentId, existing.id);
-      addEvent(db, existing.id, 'replaced', input.actor || 'cli', input.note ?? null);
+      `).run(title, body, hash, confidence, source, sourceRef, timestamp, timestamp, expiresAt, input.metadata ? JSON.stringify(redactDeep(input.metadata, privatePatterns)) : existing.metadata, channel, pinned, agentId, existing.id);
+      addEvent(db, existing.id, 'replaced', input.actor || 'cli', input.note == null ? null : redact(input.note, privatePatterns));
       return finish({ action: 'replaced', memory: db.prepare('SELECT * FROM memories WHERE id = ?').get(existing.id), replaced: existing.id });
     }
 
@@ -214,7 +217,7 @@ export function remember(db, input = {}) {
       expiresAt,
       existing?.id ?? null,
       hash,
-      input.metadata ? JSON.stringify(redactDeep(input.metadata)) : null,
+      input.metadata ? JSON.stringify(redactDeep(input.metadata, privatePatterns)) : null,
       taskId,
       agentId,
       channel,

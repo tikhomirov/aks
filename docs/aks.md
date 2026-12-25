@@ -361,6 +361,13 @@ aks retro
 aks timers status
 ```
 
+### Retention and private patterns
+
+`config.json` controls two write-time policies:
+
+- `retentionDays` — positive number of days. During `aks maintain` (the scheduled maintenance operation) memories older than the limit (`updated_at`, falling back to `created_at`) in `active`/`proposed`/`disputed`/`stale` state are archived, and history turns older than the limit (`ts`) are deleted from `turns` (the FTS index is kept in sync by triggers). Projects, tasks, sessions, skills and memory history are not deleted by retention. If `retentionDays` is absent or `<= 0`, retention is disabled and behavior stays as before; `--dry-run` only reports `retainedMemories`/`retainedTurns`.
+- `privatePatterns` — array of strings applied after the built-in secret redaction. A string is treated as a regular expression and/or literal substring; `/pattern/flags` regex literals are also accepted. Matches are replaced with `[REDACTED]` before writing memory (`remember`, Markdown import, reflect candidates, API/MCP writes), history (`ingest` for OpenCode, Claude Code, Codex, Pi, claude-mem and hook imports), and before reflect returns dry-run candidates. An empty array adds nothing beyond built-in redaction. Existing rows in old databases are not rewritten automatically.
+
 ### MCP (optional)
 
 OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_categories`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`, `task_board`, `strategy`, `plan`, `cycle`, `decision`. Tracker/docs operations are CLI/core only; there are no tracker or docs MCP tools. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.
@@ -389,7 +396,7 @@ Project records are visible only to their project. Domain records — only to pr
 |---|---|---|
 | capture | every 15 min | picks up new OpenCode/claude-mem sessions |
 | reflect | 03:10 | extracts candidates by patterns |
-| maintain | 04:10 | dedup, decay, quotas, reindex |
+| maintain | 04:10 | dedup, decay, quotas, retention, reindex |
 | curator | Sun 05:10 | archive unused skills |
 | backup | 02:20 | database copies, retention 14 |
 | doctor | Mon 06:10 | state check |

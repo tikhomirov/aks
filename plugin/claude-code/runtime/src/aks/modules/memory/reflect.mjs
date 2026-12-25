@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { metaGet, metaSet } from '../../db.mjs';
+import { configuredPrivatePatterns, metaGet, metaSet } from '../../db.mjs';
 import { remember } from './index.mjs';
 import { humanTurnText } from '../history/index.mjs';
-import { hashText, normalizeText, writeFileAtomic } from '../../util.mjs';
+import { hashText, normalizeText, redact, writeFileAtomic } from '../../util.mjs';
 
 const PATTERNS = [
   /\bremember\b/i,
@@ -49,25 +49,27 @@ function sentences(text) {
     .filter((line) => line.length >= 12 && line.length <= 1200);
 }
 
-export function reflect(memoryDb, historyDb, { dryRun = false, limit = 500 } = {}) {
+export function reflect(memoryDb, historyDb, { dryRun = false, limit = 500, privatePatterns } = {}) {
+  const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
   const cursor = Number(metaGet(historyDb, 'reflect.cursor', '0')) || 0;
   const rows = historyDb.prepare("SELECT * FROM turns WHERE id > ? AND role = 'user' ORDER BY id LIMIT ?").all(cursor, limit);
   if (rows.length === 0) return { processed: 0, created: 0, candidates: [], cursor };
 
   const candidates = [];
   for (const turn of rows) {
-    const text = humanTurnText(turn.text);
+    const text = redact(humanTurnText(turn.text), patterns);
     if (!text) continue;
     if (!PATTERNS.some((pattern) => pattern.test(text))) continue;
     for (const sentence of sentences(text)) {
       if (!PATTERNS.some((pattern) => pattern.test(sentence))) continue;
+      const clean = redact(sentence, patterns);
       candidates.push({
-        key: `auto.${hashText(sentence).slice(0, 12)}`,
+        key: `auto.${hashText(clean).slice(0, 12)}`,
         scope: turn.project_id ? 'project' : 'global',
         project: turn.project_id || null,
-        type: classify(sentence),
-        title: sentence.slice(0, 90),
-        text: sentence,
+        type: classify(clean),
+        title: clean.slice(0, 90),
+        text: clean,
         source: `reflect:turn:${turn.id}`,
         sourceRef: turn.session_id,
       });
@@ -91,6 +93,7 @@ export function reflect(memoryDb, historyDb, { dryRun = false, limit = 500 } = {
         source: candidate.source,
         sourceRef: candidate.sourceRef,
         actor: 'reflect',
+        privatePatterns: patterns,
       });
       if (result.action === 'created') created += 1;
     }

@@ -41,6 +41,19 @@ export function loadConfig(p = paths()) {
   return merge(DEFAULT_CONFIG, stored);
 }
 
+export function configuredPrivatePatterns(p = paths()) {
+  const patterns = loadConfig(p).privatePatterns;
+  return Array.isArray(patterns) ? patterns : [];
+}
+
+export function configuredRetentionDays(p = paths()) {
+  const stored = readJson(p.configFile, {});
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null;
+  if (!Object.prototype.hasOwnProperty.call(stored, 'retentionDays')) return null;
+  const value = Number(stored.retentionDays);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function readStoredConfig(p) {
   try {
     const value = JSON.parse(fs.readFileSync(p.configFile, 'utf8'));

@@ -107,7 +107,45 @@ export function bool(flags, name) {
   return flags[name] === true || flags[name] === 'true' || flags[name] === '1';
 }
 
-export function redact(text) {
+function globalRegex(pattern) {
+  if (pattern instanceof RegExp) return pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`);
+  const source = String(pattern ?? '').trim();
+  if (!source) return null;
+  const literal = source.match(/^\/([\s\S]+)\/([a-z]*)$/);
+  if (literal) {
+    try {
+      const flags = literal[2].includes('g') ? literal[2] : `${literal[2]}g`;
+      return new RegExp(literal[1], flags);
+    } catch { /* fall through to a plain pattern */ }
+  }
+  return null;
+}
+
+function privateMatchers(patterns = []) {
+  const out = [];
+  for (const raw of Array.isArray(patterns) ? patterns : []) {
+    if (raw instanceof RegExp) {
+      out.push({ regex: globalRegex(raw), literal: null });
+      continue;
+    }
+    if (typeof raw !== 'string') continue;
+    const source = raw.trim();
+    if (!source) continue;
+    const regexLiteral = globalRegex(source);
+    if (regexLiteral) {
+      out.push({ regex: regexLiteral, literal: null });
+      continue;
+    }
+    let regex = null;
+    try {
+      regex = new RegExp(source, 'g');
+    } catch { /* not a valid regex: treat as a literal substring */ }
+    out.push({ regex, literal: source });
+  }
+  return out;
+}
+
+export function redact(text, privatePatterns = []) {
   let out = String(text ?? '');
   out = out.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED:private-key]');
   out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED:jwt]');
@@ -122,14 +160,23 @@ export function redact(text) {
   out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1[REDACTED]');
   out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^:/\s]+:)([^@\s/]+)(@)/gi, '$1[REDACTED]$3');
   out = out.replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?access[_-]?key|password|passwd|secret|token)["']?\s*[:=]\s*)(["']?)[^\s"',;}]+/gi, '$1$2[REDACTED]');
+  for (const matcher of privateMatchers(privatePatterns)) {
+    if (matcher.regex) {
+      matcher.regex.lastIndex = 0;
+      out = out.replace(matcher.regex, '[REDACTED]');
+    }
+    if (matcher.literal && out.includes(matcher.literal)) {
+      out = out.split(matcher.literal).join('[REDACTED]');
+    }
+  }
   return out;
 }
 
-export function redactDeep(value) {
-  if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map((item) => redactDeep(item));
+export function redactDeep(value, privatePatterns = []) {
+  if (typeof value === 'string') return redact(value, privatePatterns);
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, privatePatterns));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactDeep(item)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactDeep(item, privatePatterns)]));
   }
   return value;
 }

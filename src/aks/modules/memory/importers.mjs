@@ -27,7 +27,7 @@ function mapType(value) {
   return 'fact';
 }
 
-export function importMarkdown(db, { files = [], projectId = null, dryRun = false, source = 'legacy' } = {}) {
+export function importMarkdown(db, { files = [], projectId = null, dryRun = false, source = 'legacy', privatePatterns } = {}) {
   const list = files.filter((file) => fs.existsSync(file) && path.basename(file) !== 'MEMORY.md' && file.endsWith('.md'));
   const results = [];
   let imported = 0;
@@ -67,6 +67,7 @@ export function importMarkdown(db, { files = [], projectId = null, dryRun = fals
       source: `${source}:${path.relative(process.cwd(), file)}`,
       expires,
       actor: 'import-markdown',
+      privatePatterns,
     });
     results.push({ file, action: result.action, id: result.memory.id, scope, type, key: `legacy.${name}` });
     imported += 1;
