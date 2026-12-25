@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { metaGet, metaSet } from '../../db.mjs';
 import { remember } from './index.mjs';
+import { humanTurnText } from '../history/index.mjs';
 import { hashText, normalizeText, writeFileAtomic } from '../../util.mjs';
 
 const PATTERNS = [
@@ -55,7 +56,8 @@ export function reflect(memoryDb, historyDb, { dryRun = false, limit = 500 } = {
 
   const candidates = [];
   for (const turn of rows) {
-    const text = normalizeText(turn.text);
+    const text = humanTurnText(turn.text);
+    if (!text) continue;
     if (!PATTERNS.some((pattern) => pattern.test(text))) continue;
     for (const sentence of sentences(text)) {
       if (!PATTERNS.some((pattern) => pattern.test(sentence))) continue;

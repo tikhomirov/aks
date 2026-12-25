@@ -234,26 +234,74 @@ function parseClaudeTimestamp(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function extractClaudeContent(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  const parts = [];
+const SYNTHETIC_USER_PATTERNS = [
+  /^<wake(?:\s|>)/i,
+  /^\[Request interrupted\b/i,
+  /^<local-command-/i,
+  /^<system-reminder>/i,
+  /^<relay\b/i,
+];
+const TOOL_RESULT_LINE = /^tool\s+(?:[^\s]+\s+)?result\s*:/i;
+
+export function isSyntheticUserText(text) {
+  const value = normalizeText(text);
+  return Boolean(value) && SYNTHETIC_USER_PATTERNS.some((pattern) => pattern.test(value));
+}
+
+export function humanTurnText(text) {
+  const value = normalizeText(text);
+  if (!value || isSyntheticUserText(value)) return '';
+  const lines = value.split('\n');
+  const marker = lines.findIndex((line) => TOOL_RESULT_LINE.test(line.trim()));
+  if (marker === 0) return '';
+  if (marker > 0) return lines.slice(0, marker).join('\n').trim();
+  return value;
+}
+
+function claudeContentSegments(content) {
+  const segments = [];
+  if (typeof content === 'string') {
+    if (content) segments.push({ role: 'text', text: content });
+    return segments;
+  }
+  if (!Array.isArray(content)) return segments;
   for (const block of content) {
     if (typeof block === 'string') {
-      parts.push(block);
+      if (block) segments.push({ role: 'text', text: block });
       continue;
     }
     if (!block || typeof block !== 'object') continue;
-    if (typeof block.text === 'string') {
-      parts.push(block.text);
-    } else if (block.type === 'tool_use') {
-      parts.push(`tool ${block.name ?? 'unknown'}: ${JSON.stringify(block.input ?? {})}`);
+    if (block.type === 'tool_use') {
+      segments.push({ role: 'tool', text: `tool ${block.name ?? 'unknown'}: ${JSON.stringify(block.input ?? {})}` });
     } else if (block.type === 'tool_result') {
       const value = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
-      parts.push(`tool ${block.tool_use_id ? `${block.tool_use_id} ` : ''}result: ${value}`);
+      segments.push({ role: 'tool', text: `tool ${block.tool_use_id ? `${block.tool_use_id} ` : ''}result: ${value}` });
+    } else if (typeof block.text === 'string' && block.text) {
+      segments.push({ role: 'text', text: block.text });
     }
   }
-  return parts.filter(Boolean).join('\n');
+  return segments;
+}
+
+function extractClaudeContent(content) {
+  return claudeContentSegments(content).map((segment) => segment.text).filter(Boolean).join('\n');
+}
+
+function claudeUserEntries(content, base) {
+  const segments = claudeContentSegments(content);
+  const entries = [];
+  const human = segments
+    .filter((segment) => segment.role === 'text')
+    .map((segment) => segment.text)
+    .filter((part) => !isSyntheticUserText(part))
+    .join('\n');
+  if (human && normalizeText(human)) entries.push({ ...base, role: 'user', text: human });
+  const tool = segments
+    .filter((segment) => segment.role === 'tool')
+    .map((segment) => segment.text)
+    .join('\n');
+  if (tool && normalizeText(tool)) entries.push({ ...base, role: 'tool', text: tool });
+  return entries;
 }
 
 function claudeTranscriptEntries(text) {
@@ -272,6 +320,13 @@ function claudeTranscriptEntries(text) {
       continue;
     }
     if (!row || typeof row !== 'object') continue;
+    if (row.isMeta === true || row.message?.isMeta === true) {
+      if (row.type === 'user' || row.type === 'assistant') {
+        recognized = true;
+        format = format ?? 'claude';
+      }
+      continue;
+    }
     if (row.type === 'session_meta' && row.payload && typeof row.payload === 'object') {
       recognized = true;
       format = format ?? 'codex';
@@ -286,7 +341,12 @@ function claudeTranscriptEntries(text) {
       let codexRole = null;
       let codexBody = '';
       if (payload.type === 'message' && (payload.role === 'user' || payload.role === 'assistant')) {
-        codexRole = payload.role;
+        const timestamp = parseClaudeTimestamp(row.timestamp ?? row.ts ?? row.time ?? row.created_at);
+        if (payload.role === 'user') {
+          entries.push(...claudeUserEntries(payload.content, { sessionId: codexSessionId, cwd: codexCwd, timestamp }));
+          continue;
+        }
+        codexRole = 'assistant';
         codexBody = extractClaudeContent(payload.content);
       } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
         codexRole = 'tool';
@@ -310,18 +370,22 @@ function claudeTranscriptEntries(text) {
       continue;
     }
     const type = row.type ?? row.message?.role ?? null;
+    const sessionId = row.sessionId ?? row.session_id ?? row.session?.id ?? null;
+    const cwd = row.cwd ?? row.working_directory ?? row.message?.cwd ?? null;
+    const timestamp = parseClaudeTimestamp(row.timestamp ?? row.ts ?? row.time ?? row.created_at);
+    const content = row.message?.content ?? row.content ?? row.text;
     let role = null;
     let body = '';
     if (type === 'user') {
       recognized = true;
       format = format ?? 'claude';
-      role = 'user';
-      body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
+      entries.push(...claudeUserEntries(content, { sessionId, cwd, timestamp }));
+      continue;
     } else if (type === 'assistant') {
       recognized = true;
       format = format ?? 'claude';
       role = 'assistant';
-      body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
+      body = extractClaudeContent(content);
     } else if (type === 'tool_use') {
       recognized = true;
       format = format ?? 'claude';
@@ -341,9 +405,9 @@ function claudeTranscriptEntries(text) {
     }
     if (!body || !normalizeText(body)) continue;
     entries.push({
-      sessionId: row.sessionId ?? row.session_id ?? row.session?.id ?? null,
-      cwd: row.cwd ?? row.working_directory ?? row.message?.cwd ?? null,
-      timestamp: parseClaudeTimestamp(row.timestamp ?? row.ts ?? row.time ?? row.created_at),
+      sessionId,
+      cwd,
+      timestamp,
       role,
       text: body,
     });

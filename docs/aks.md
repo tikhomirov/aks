@@ -195,6 +195,7 @@ aks session ses_...
 
 - `ingest --all` auto-discovers Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`, `~/.codex/archived_sessions`) and Pi (`~/.pi/agent/sessions`) transcripts without `--file`.
 - A failing source or session is reported in the result (`error` / `errors`) and makes the command exit non-zero, while healthy sources and sessions still import. Re-running is idempotent.
+- Claude Code import stores human text as `role=user`, keeps `tool_result`/`tool_use` output as `role=tool` for search, and skips `isMeta` entries plus synthetic service lines (`<wake ...>`, `[Request interrupted...]`, `<local-command-...>`, `<system-reminder>`). `aks reflect` applies the same filters to legacy `role=user` rows, including old tool-output turns.
 - History agents are `opencode`, `claude-code`, `codex`, `pi` and `claude-mem`.
 
 Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
