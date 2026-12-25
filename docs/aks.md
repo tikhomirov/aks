@@ -384,6 +384,29 @@ OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `hi
 - `AKS_PROJECT_ID` sets the default project for MCP memory and history calls when the cwd is not a registered project.
 - MCP writes never auto-create projects from an unregistered cwd; pass `project` or `AKS_PROJECT_ID`, or run `aks project init --code ABC` first.
 
+### Local HTTP API (`aks serve`)
+
+`aks serve` поднимает локальный HTTP JSON API (встроенный `node:http`, без внешних зависимостей) поверх тех же локальных баз AKS, что и CLI:
+
+```bash
+aks serve [--port N] [--host 127.0.0.1] [--token T]
+```
+
+- Порт по умолчанию: `8787`; хост по умолчанию: `127.0.0.1` (только loopback). Чтобы слушать на внешнем хосте, нужен явный флаг, и все конечные точки по-прежнему защищаются токеном.
+- Токен берётся из `--token`, `AKS_SERVER_TOKEN` (или `AKS_TOKEN`/`AKS_API_TOKEN`), из `config.json` (`server.token`); если ничего не задано, генерируется `crypto.randomUUID()` и сохраняется в `config.json`.
+- **Токен никогда не попадает в логи** (ни stdout, ни stderr). В stderr пишется только адрес сервера.
+- Авторизация: `Authorization: Bearer <token>`, `x-aks-token`, `x-api-key`, `x-auth-token` или query `?token=`. Без токена — `401` на всех конечных точках, включая `/health`.
+- Конечные точки: `GET /health`, `GET /doctor`, `GET /recall`, `POST /remember`, `GET /search`, `GET /tasks`, `GET /tasks/:id` (также под префиксами `/api/*`).
+- База остаётся локальной (SQLite-файл на одной машине); по сети она не раздаётся.
+
+Пример вызова:
+
+```bash
+TOKEN=$(node -e "console.log(require('./config.json')?.server?.token)" 2>/dev/null || echo serve-local-token)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/health
+# {"ok":true,"status":"ok","version":"1.3.0","service":"aks","time":...}
+```
+
 ## Areas and isolation
 
 Project records are visible only to their project. Domain records — only to projects with that domain. Global — to everyone. `--project all` and `--all-projects` are enabled only explicitly.

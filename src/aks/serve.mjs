@@ -7,7 +7,6 @@ import { recall, remember } from './modules/memory/index.mjs';
 import { historySearch } from './modules/history/index.mjs';
 import { listTasks, getTask } from './modules/tasks/index.mjs';
 import { doctor } from './modules/operations/doctor.mjs';
-import { redact } from './util.mjs';
 
 const DEFAULT_PORT = 8787;
 const DEFAULT_HOST = '127.0.0.1';
@@ -180,7 +179,9 @@ export function startServe(options = {}) {
 
   const host = options.host || config.server?.host || process.env.AKS_SERVER_HOST || DEFAULT_HOST;
   if (!isLoopbackHost(host) && options.allowNetwork !== true) {
-    // allow but warn; SQLite file is never served
+    if (process.stderr) {
+      process.stderr.write(`Warning: aks serve binds to non-loopback host ${host}; the Bearer token still guards all endpoints, but SQLite files are never served over the network\n`);
+    }
   }
 
   let token = options.token || process.env.AKS_SERVER_TOKEN || process.env.AKS_TOKEN || process.env.AKS_API_TOKEN ||
@@ -331,9 +332,9 @@ export function startServe(options = {}) {
       const actualPort = server.address().port;
       const info = { host, port: actualPort, token, url: `http://${host}:${actualPort}` };
       if (process.stderr) {
+        // Токен никогда не пишется в логи: он доступен в config.json (server.token)
+        // и через переменную окружения AKS_SERVER_TOKEN.
         process.stderr.write(`AKS serve listening on ${info.url}\n`);
-        // only print token if generated? print always to stderr for discoverability
-        process.stderr.write(`token: ${token}\n`);
       }
       resolve({ server, ...info, close: () => new Promise((r) => server.close(() => r())) });
     });
