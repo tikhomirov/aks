@@ -183,12 +183,19 @@ aks graph --pinned --search "deploy"
 ### History
 
 ```bash
-aks ingest --all                  # OpenCode + claude-mem + Claude Code
+aks ingest --all                  # OpenCode + claude-mem + Claude Code + Codex + Pi (auto-discovery)
+aks ingest --claude-code          # auto-discovers ~/.claude/projects/**/*.jsonl
 aks ingest --claude-code --file ~/.claude/projects/<project>/<session>.jsonl
+aks ingest --codex --file ~/.codex/sessions/.../rollout-*.jsonl
+aks ingest --pi                   # auto-discovers ~/.pi/agent/sessions/**/*.jsonl
 aks history "what did we decide about deploy?" --brief
 aks history "authorization" --agent opencode --days 90
 aks session ses_...
 ```
+
+- `ingest --all` auto-discovers Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`, `~/.codex/archived_sessions`) and Pi (`~/.pi/agent/sessions`) transcripts without `--file`.
+- A failing source or session is reported in the result (`error` / `errors`) and makes the command exit non-zero, while healthy sources and sessions still import. Re-running is idempotent.
+- History agents are `opencode`, `claude-code`, `codex`, `pi` and `claude-mem`.
 
 Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
 

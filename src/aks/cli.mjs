@@ -7,7 +7,7 @@ import { backupDatabases, restoreBackupSet } from './modules/operations/backup.m
 import { doctor } from './modules/operations/doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
-import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestOpencode, migrateClaudeMem, showSession } from './modules/history/index.mjs';
+import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, showSession } from './modules/history/index.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -1164,19 +1164,42 @@ export async function run(argv = process.argv.slice(2)) {
   }
 
   if (command === 'ingest') {
-    const all = flags.all === true || (!flags.opencode && !flags['claude-mem'] && !flags['claude-code']);
+    const all = flags.all === true || (!flags.opencode && !flags['claude-mem'] && !flags['claude-code'] && !flags.codex && !flags.pi);
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
       const result = {};
-      if (all || flags.opencode === true) result.opencode = ingestOpencode(historyDb, memoryDb, { file: flags.file, session: flags.session, dryRun: flags['dry-run'] === true });
-      if (all || flags['claude-mem'] === true) result.claudeMem = ingestClaudeMem(historyDb, memoryDb, { file: flags['claude-mem-file'], limit: flags.limit ? Number(flags.limit) : 0, dryRun: flags['dry-run'] === true });
-      if (all || flags['claude-code'] === true) result.claudeCode = ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun: flags['dry-run'] === true });
+      let failed = false;
+      const runSource = (key, fn) => {
+        try {
+          const value = fn();
+          result[key] = value;
+          if (value?.error || value?.status === 'error' || value?.status === 'unsupported'
+            || (Array.isArray(value?.errors) && value.errors.length > 0)) {
+            failed = true;
+          }
+        } catch (error) {
+          result[key] = { source: null, error: error.message };
+          failed = true;
+        }
+      };
+      const dryRun = flags['dry-run'] === true;
+      if (all || flags.opencode === true) runSource('opencode', () => ingestOpencode(historyDb, memoryDb, { file: flags.file, session: flags.session, dryRun }));
+      if (all || flags['claude-mem'] === true) runSource('claudeMem', () => ingestClaudeMem(historyDb, memoryDb, { file: flags['claude-mem-file'], limit: flags.limit ? Number(flags.limit) : 0, dryRun }));
+      if (all || flags['claude-code'] === true) runSource('claudeCode', () => ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun }));
+      if (all || flags.codex === true) runSource('codex', () => ingestCodex(historyDb, memoryDb, { file: flags.codex === true ? flags.file : undefined, dryRun }));
+      if (all || flags.pi === true) runSource('pi', () => ingestPi(historyDb, memoryDb, { file: flags.pi === true ? flags.file : undefined, dryRun }));
       output(result, {
         json,
-        text: Object.entries(result).map(([key, value]) => `${key}: ${value.skipped ? `skipped (${value.reason})` : JSON.stringify(value)}`).join('\n'),
+        text: Object.entries(result).map(([key, value]) => {
+          if (value.error) return `${key}: error (${value.error})\n${JSON.stringify(value)}`;
+          if (Array.isArray(value.errors) && value.errors.length) return `${key}: failed (${value.errors.length} errors)\n${JSON.stringify(value)}`;
+          if (value.skipped) return `${key}: skipped (${value.reason})`;
+          if (value.status === 'unsupported') return `${key}: unsupported (${value.reason ?? 'format'})`;
+          return `${key}: ${JSON.stringify(value)}`;
+        }).join('\n'),
       });
-      return 0;
+      return failed ? 1 : 0;
     } finally {
       memoryDb.close();
       historyDb.close();

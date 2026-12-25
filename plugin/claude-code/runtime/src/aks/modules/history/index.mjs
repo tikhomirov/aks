@@ -88,6 +88,9 @@ function memoryProjectFor(memoryDb, projectPath, projectName) {
   if (projectPath) {
     const found = findProjectByPath(memoryDb, projectPath);
     if (found) return found;
+    const normalized = normalizePath(projectPath);
+    const existingByPath = memoryDb.prepare('SELECT * FROM projects WHERE path = ?').get(normalized);
+    if (existingByPath) return existingByPath;
     if (!fs.existsSync(projectPath)) {
       const id = `p_${hashText(projectPath).slice(0, 10)}`;
       return registerProject(memoryDb, { id, path: projectPath, name: projectName || path.basename(projectPath), domains: [] });
@@ -116,19 +119,21 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
   const source = openReadOnly(sourcePath);
   if (!source) return { source: sourcePath, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
 
-  const projects = new Map();
   try {
-    for (const row of source.prepare('SELECT id, worktree, name FROM project').all()) projects.set(row.id, row);
-  } catch { /* older schema */ }
+    const projects = new Map();
+    try {
+      for (const row of source.prepare('SELECT id, worktree, name FROM project').all()) projects.set(row.id, row);
+    } catch { /* older schema */ }
 
-  const sessionRows = session
-    ? source.prepare('SELECT * FROM session_v2 WHERE id = ?').all(session)
-    : source.prepare('SELECT * FROM session_v2 ORDER BY time_created').all();
+    const sessionRows = session
+      ? source.prepare('SELECT * FROM session_v2 WHERE id = ?').all(session)
+      : source.prepare('SELECT * FROM session_v2 ORDER BY time_created').all();
 
-  let sessions = 0;
-  let turns = 0;
-  const work = () => {
-    for (const row of sessionRows) {
+    let sessions = 0;
+    let turns = 0;
+    const errors = [];
+    const processSession = (row) => {
+      let localTurns = 0;
       const projectInfo = projects.get(row.project_id) ?? null;
       const project = memoryProjectFor(memoryDb, row.directory || projectInfo?.worktree, projectInfo?.name);
       const projectId = project?.id ?? null;
@@ -147,7 +152,6 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
         sourcePath,
         createdAt: now(),
       });
-      sessions += 1;
 
       const messages = source.prepare('SELECT id, type, seq, time_created, data FROM session_message WHERE session_id = ? ORDER BY seq').all(row.id);
       for (const message of messages) {
@@ -155,7 +159,7 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
         try { data = JSON.parse(message.data || '{}'); } catch { data = {}; }
         if (message.type === 'user') {
           const text = data.text ?? data.metadata?.displayText ?? '';
-          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'user', text, ts: message.time_created, sourcePath })) turns += 1;
+          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'user', text, ts: message.time_created, sourcePath })) localTurns += 1;
           continue;
         }
         if (message.type !== 'assistant') continue;
@@ -173,30 +177,42 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
             const input = payload.state?.input ?? payload.input ?? {};
             const rendered = truncate(redact(JSON.stringify(input)), 2000);
             const text = `tool ${payload.name ?? 'unknown'}: ${rendered}`;
-            if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'tool', text, ts: message.time_created, sourcePath })) turns += 1;
+            if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'tool', text, ts: message.time_created, sourcePath })) localTurns += 1;
           }
         }
         if (textParts.length) {
-          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'assistant', text: textParts.join('\n\n'), ts: message.time_created, sourcePath })) turns += 1;
+          if (insertTurn(historyDb, { sessionId: row.id, agent: 'opencode', projectId, role: 'assistant', text: textParts.join('\n\n'), ts: message.time_created, sourcePath })) localTurns += 1;
         }
       }
-    }
-  };
+      return localTurns;
+    };
 
-  if (dryRun) {
-    // Only count what would be processed; do not write.
-    for (const row of sessionRows) {
-      sessions += 1;
-      try {
-        turns += source.prepare('SELECT COUNT(*) AS count FROM session_message WHERE session_id = ?').get(row.id).count;
-      } catch { /* ignore */ }
+    if (dryRun) {
+      // Only count what would be processed; do not write.
+      for (const row of sessionRows) {
+        sessions += 1;
+        try {
+          turns += source.prepare('SELECT COUNT(*) AS count FROM session_message WHERE session_id = ?').get(row.id).count;
+        } catch { /* ignore */ }
+      }
+    } else {
+      for (const row of sessionRows) {
+        try {
+          const added = transaction(historyDb, () => processSession(row));
+          sessions += 1;
+          turns += added;
+        } catch (error) {
+          errors.push({ session: row.id, error: error.message });
+        }
+      }
+      if (!session) metaSet(historyDb, 'ingest.opencode.last', String(now()));
     }
-  } else {
-    transaction(historyDb, work);
-    if (!session) metaSet(historyDb, 'ingest.opencode.last', String(now()));
+    const result = { source: sourcePath, sessions, turns, dryRun };
+    if (errors.length) result.errors = errors;
+    return result;
+  } finally {
+    source.close();
   }
-  source.close();
-  return { source: sourcePath, sessions, turns, dryRun };
 }
 
 function tableExists(db, name) {
@@ -242,6 +258,8 @@ function extractClaudeContent(content) {
 
 function claudeTranscriptEntries(text) {
   const entries = [];
+  let recognized = false;
+  let format = null;
   let codexSessionId = null;
   let codexCwd = null;
   for (const line of String(text ?? '').split(/\r?\n/)) {
@@ -255,11 +273,15 @@ function claudeTranscriptEntries(text) {
     }
     if (!row || typeof row !== 'object') continue;
     if (row.type === 'session_meta' && row.payload && typeof row.payload === 'object') {
+      recognized = true;
+      format = format ?? 'codex';
       codexSessionId = row.payload.session_id ?? row.payload.id ?? row.session_id ?? codexSessionId;
       codexCwd = row.payload.cwd ?? row.cwd ?? codexCwd;
       continue;
     }
     if (row.type === 'response_item' && row.payload && typeof row.payload === 'object') {
+      recognized = true;
+      format = format ?? 'codex';
       const payload = row.payload;
       let codexRole = null;
       let codexBody = '';
@@ -291,17 +313,25 @@ function claudeTranscriptEntries(text) {
     let role = null;
     let body = '';
     if (type === 'user') {
+      recognized = true;
+      format = format ?? 'claude';
       role = 'user';
       body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
     } else if (type === 'assistant') {
+      recognized = true;
+      format = format ?? 'claude';
       role = 'assistant';
       body = extractClaudeContent(row.message?.content ?? row.content ?? row.text);
     } else if (type === 'tool_use') {
+      recognized = true;
+      format = format ?? 'claude';
       role = 'tool';
       const tool = row.tool ?? row.name ?? row.tool_name ?? 'unknown';
       const input = row.input ?? row.arguments ?? {};
       body = `tool ${tool}: ${JSON.stringify(input)}`;
     } else if (type === 'tool_result') {
+      recognized = true;
+      format = format ?? 'claude';
       role = 'tool';
       const tool = row.tool ?? row.name ?? row.tool_name ?? 'unknown';
       const output = row.output ?? row.content ?? row.result ?? '';
@@ -318,95 +348,278 @@ function claudeTranscriptEntries(text) {
       text: body,
     });
   }
-  return entries;
+  return { entries, recognized, format };
 }
 
-export function ingestClaudeCode(historyDb, memoryDb, { file, sessionId = null, cwd = null, dryRun = false } = {}) {
-  const sourcePath = file;
-  if (!sourcePath || !fs.existsSync(sourcePath)) {
-    return { source: sourcePath ?? null, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
-  }
-  const raw = fs.readFileSync(sourcePath, 'utf8');
-  const entries = claudeTranscriptEntries(raw);
-  const fallbackSession = sessionId || path.basename(sourcePath, path.extname(sourcePath));
-  const fallbackCwd = cwd && fs.existsSync(cwd) ? normalizePath(cwd) : (cwd ? path.resolve(cwd) : null);
-  const groups = new Map();
-
-  for (const entry of entries) {
-    const externalId = String(entry.sessionId || fallbackSession || 'unknown');
-    const dbSessionId = `claude:${externalId}`;
-    const entryCwd = entry.cwd ?? fallbackCwd;
-    const normalizedCwd = entryCwd
-      ? (fs.existsSync(entryCwd) ? normalizePath(entryCwd) : path.resolve(entryCwd))
-      : null;
-    let group = groups.get(dbSessionId);
-    if (!group) {
-      group = {
-        dbSessionId,
-        externalId,
-        cwd: normalizedCwd,
-        turns: [],
-        startedAt: null,
-        endedAt: null,
-        fallbackTs: 0,
-        title: null,
-      };
-      groups.set(dbSessionId, group);
-    } else if (!group.cwd && normalizedCwd) {
-      group.cwd = normalizedCwd;
+function extractPiContent(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const block of content) {
+    if (typeof block === 'string') {
+      parts.push(block);
+      continue;
     }
-    const ts = entry.timestamp ?? group.fallbackTs ?? 0;
-    group.fallbackTs = ts;
-    if (group.startedAt == null || ts < group.startedAt) group.startedAt = ts;
-    if (group.endedAt == null || ts > group.endedAt) group.endedAt = ts;
-    if (entry.role === 'user' && !group.title) group.title = entry.text;
-    group.turns.push({ role: entry.role, text: entry.text, ts });
+    if (!block || typeof block !== 'object') continue;
+    if (block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text);
+    } else if (block.type === 'toolCall' || block.type === 'tool_use') {
+      const input = block.arguments ?? block.input ?? {};
+      parts.push(`tool ${block.name ?? 'unknown'}: ${typeof input === 'string' ? input : JSON.stringify(input)}`);
+    } else if (block.type === 'toolResult' || block.type === 'tool_result') {
+      const output = block.content ?? block.result ?? block.output ?? '';
+      parts.push(`tool result: ${typeof output === 'string' ? output : JSON.stringify(output)}`);
+    }
   }
+  return parts.filter(Boolean).join('\n');
+}
 
-  if (dryRun) {
-    return {
-      source: sourcePath,
-      sessions: groups.size,
-      turns: [...groups.values()].reduce((sum, group) => sum + group.turns.length, 0),
-      dryRun: true,
-    };
+function piTranscriptEntries(text) {
+  const entries = [];
+  let recognized = false;
+  let sessionId = null;
+  let cwd = null;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let row;
+    try {
+      row = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!row || typeof row !== 'object') continue;
+    if (row.type === 'session') {
+      recognized = true;
+      sessionId = row.id ?? row.sessionId ?? sessionId;
+      cwd = row.cwd ?? cwd;
+      continue;
+    }
+    if (row.type !== 'message' || !row.message || typeof row.message !== 'object') continue;
+    recognized = true;
+    const message = row.message;
+    const role = message.role === 'user'
+      ? 'user'
+      : (message.role === 'assistant'
+        ? 'assistant'
+        : (message.role === 'toolResult' || message.role === 'tool' ? 'tool' : null));
+    if (!role) continue;
+    if (message.role === 'tool' && message.toolName) {
+      const body = `tool ${message.toolName}: ${extractPiContent(message.content)}`;
+      if (!body || !normalizeText(body)) continue;
+      entries.push({
+        sessionId: message.sessionId ?? row.sessionId ?? sessionId,
+        cwd: message.cwd ?? row.cwd ?? cwd,
+        timestamp: parseClaudeTimestamp(row.timestamp ?? message.timestamp ?? row.ts),
+        role,
+        text: body,
+      });
+      continue;
+    }
+    const body = extractPiContent(message.content ?? message.text ?? message.result);
+    if (!body || !normalizeText(body)) continue;
+    entries.push({
+      sessionId: message.sessionId ?? row.sessionId ?? sessionId,
+      cwd: message.cwd ?? row.cwd ?? cwd,
+      timestamp: parseClaudeTimestamp(row.timestamp ?? message.timestamp ?? row.ts),
+      role,
+      text: body,
+    });
   }
+  return { entries, recognized };
+}
 
+const SESSION_PREFIX = { 'claude-code': 'claude', codex: 'codex', pi: 'pi' };
+
+function listTranscriptFiles(roots) {
+  const files = [];
+  const visit = (dir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile() && entry.name.endsWith('.jsonl')) files.push(full);
+    }
+  };
+  for (const root of roots) {
+    if (!root) continue;
+    let stat;
+    try {
+      stat = fs.statSync(root);
+    } catch {
+      continue;
+    }
+    if (stat.isDirectory()) visit(root);
+    else if (stat.isFile() && root.endsWith('.jsonl')) files.push(root);
+  }
+  return [...new Set(files)].sort();
+}
+
+function transcriptRoots(agent, home = null) {
+  const base = home || process.env.HOME || os.homedir();
+  if (agent === 'claude-code') return [path.join(base, '.claude', 'projects')];
+  if (agent === 'codex') return [path.join(base, '.codex', 'sessions'), path.join(base, '.codex', 'archived_sessions')];
+  if (agent === 'pi') return [path.join(base, '.pi', 'agent', 'sessions')];
+  return [];
+}
+
+function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = null, sessionId = null, cwd = null, dryRun = false } = {}) {
+  const prefix = SESSION_PREFIX[agent] ?? agent;
+  let inputs = [];
+  let source = null;
+  if (Array.isArray(files)) {
+    inputs = files.filter(Boolean);
+    source = inputs[0] ?? null;
+  } else if (file) {
+    source = file;
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      return { source: file, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
+    }
+    inputs = stat.isDirectory() ? listTranscriptFiles([file]) : [file];
+  } else {
+    const roots = transcriptRoots(agent, home);
+    source = roots[0] ?? null;
+    inputs = listTranscriptFiles(roots);
+  }
+  if (!inputs.length) {
+    return { source, skipped: true, sessions: 0, turns: 0, reason: 'not found' };
+  }
+  if (!source) source = inputs[0];
+
+  const errors = [];
   let sessions = 0;
   let turns = 0;
-  transaction(historyDb, () => {
+  const fallbackCwd = cwd && fs.existsSync(cwd) ? normalizePath(cwd) : (cwd ? path.resolve(cwd) : null);
+
+  for (const input of inputs) {
+    let raw;
+    try {
+      raw = fs.readFileSync(input, 'utf8');
+    } catch (error) {
+      errors.push({ file: input, error: error.message });
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = agent === 'pi' ? piTranscriptEntries(raw) : claudeTranscriptEntries(raw);
+    } catch (error) {
+      errors.push({ file: input, error: error.message });
+      continue;
+    }
+    if (!parsed.recognized) {
+      if (String(raw).trim()) errors.push({ file: input, error: `unsupported ${agent} transcript format` });
+      continue;
+    }
+    const fallbackSession = sessionId || path.basename(input, path.extname(input));
+    const groups = new Map();
+    for (const entry of parsed.entries) {
+      const externalId = String(entry.sessionId || fallbackSession || 'unknown');
+      const dbSessionId = `${prefix}:${externalId}`;
+      const entryCwd = entry.cwd ?? fallbackCwd;
+      const normalizedCwd = entryCwd
+        ? (fs.existsSync(entryCwd) ? normalizePath(entryCwd) : path.resolve(entryCwd))
+        : null;
+      let group = groups.get(dbSessionId);
+      if (!group) {
+        group = {
+          dbSessionId,
+          externalId,
+          cwd: normalizedCwd,
+          turns: [],
+          startedAt: null,
+          endedAt: null,
+          fallbackTs: 0,
+          title: null,
+        };
+        groups.set(dbSessionId, group);
+      } else if (!group.cwd && normalizedCwd) {
+        group.cwd = normalizedCwd;
+      }
+      const ts = entry.timestamp ?? group.fallbackTs ?? 0;
+      group.fallbackTs = ts;
+      if (group.startedAt == null || ts < group.startedAt) group.startedAt = ts;
+      if (group.endedAt == null || ts > group.endedAt) group.endedAt = ts;
+      if (entry.role === 'user' && !group.title) group.title = entry.text;
+      group.turns.push({ role: entry.role, text: entry.text, ts });
+    }
+
+    if (dryRun) {
+      sessions += groups.size;
+      turns += [...groups.values()].reduce((sum, group) => sum + group.turns.length, 0);
+      continue;
+    }
+
     for (const group of groups.values()) {
-      const project = memoryDb && group.cwd ? findProjectByPath(memoryDb, group.cwd) : null;
-      const projectId = project?.id ?? null;
-      upsertSession(historyDb, {
-        id: group.dbSessionId,
-        agent: 'claude-code',
-        projectId,
-        externalId: group.externalId,
-        cwd: group.cwd,
-        title: group.title ? truncate(redact(group.title), 80) : `claude-code: ${group.externalId}`,
-        model: null,
-        startedAt: group.startedAt,
-        endedAt: group.endedAt,
-        sourcePath,
-        createdAt: now(),
-      });
-      sessions += 1;
-      for (const turn of group.turns) {
-        if (insertTurn(historyDb, {
-          sessionId: group.dbSessionId,
-          agent: 'claude-code',
-          projectId,
-          role: turn.role,
-          text: turn.text,
-          ts: turn.ts,
-          sourcePath,
-        })) turns += 1;
+      try {
+        const addedTurns = transaction(historyDb, () => {
+          const project = memoryDb && group.cwd ? findProjectByPath(memoryDb, group.cwd) : null;
+          const projectId = project?.id ?? null;
+          upsertSession(historyDb, {
+            id: group.dbSessionId,
+            agent,
+            projectId,
+            externalId: group.externalId,
+            cwd: group.cwd,
+            title: group.title ? truncate(redact(group.title), 80) : `${agent}: ${group.externalId}`,
+            model: null,
+            startedAt: group.startedAt,
+            endedAt: group.endedAt,
+            sourcePath: input,
+            createdAt: now(),
+          });
+          let localTurns = 0;
+          for (const turn of group.turns) {
+            if (insertTurn(historyDb, {
+              sessionId: group.dbSessionId,
+              agent,
+              projectId,
+              role: turn.role,
+              text: turn.text,
+              ts: turn.ts,
+              sourcePath: input,
+            })) localTurns += 1;
+          }
+          return localTurns;
+        });
+        sessions += 1;
+        turns += addedTurns;
+      } catch (error) {
+        errors.push({ file: input, session: group.dbSessionId, error: error.message });
       }
     }
-  });
-  metaSet(historyDb, 'ingest.claude-code.last', String(now()));
-  return { source: sourcePath, sessions, turns, dryRun: false };
+  }
+
+  if (!dryRun) metaSet(historyDb, `ingest.${agent}.last`, String(now()));
+  const result = {
+    source: inputs.length === 1 ? inputs[0] : source,
+    files: inputs.length,
+    sessions,
+    turns,
+    dryRun: Boolean(dryRun),
+  };
+  if (errors.length) result.errors = errors;
+  return result;
+}
+
+export function ingestClaudeCode(historyDb, memoryDb, options = {}) {
+  return ingestTranscripts(historyDb, memoryDb, { ...options, agent: 'claude-code' });
+}
+
+export function ingestCodex(historyDb, memoryDb, options = {}) {
+  return ingestTranscripts(historyDb, memoryDb, { ...options, agent: 'codex' });
+}
+
+export function ingestPi(historyDb, memoryDb, options = {}) {
+  return ingestTranscripts(historyDb, memoryDb, { ...options, agent: 'pi' });
 }
 
 function stripProjectName(value) {
