@@ -12,6 +12,12 @@ const MANAGED_END = '<!-- aks:managed:end -->';
 
 const MARKETPLACE_ROOT = repoRoot;
 const PLUGIN_ROOT = path.join(repoRoot, 'plugin', 'claude-code');
+const RUNTIME_REQUIRED_FILES = [
+  'plugin/claude-code/runtime/bin/aks',
+  'plugin/claude-code/runtime/src/aks/cli.mjs',
+  'plugin/claude-code/runtime/vendor/yaml/dist/index.js',
+  'plugin/claude-code/runtime/vendor/yaml/package.json',
+];
 
 function readPackageVersion() {
   try {
@@ -598,7 +604,87 @@ export function disableClaudeMemPlugins({ home = os.homedir(), dryRun = false } 
   };
 }
 
-export function claudeCodeDoctorChecks(home = os.homedir()) {
+function runtimeVersionProbe(cp, records, { env = process.env } = {}) {
+  const expected = pluginVersion();
+  const candidates = [...new Set(
+    [...records.map((record) => record?.installPath), pluginInstallPath(cp, expected)]
+      .filter(Boolean)
+      .map((dir) => path.resolve(String(dir))),
+  )];
+  const root = candidates.find((dir) => fs.existsSync(path.join(dir, 'runtime', 'bin', 'aks')));
+  if (!root) return null;
+  const runtimeBin = path.join(root, 'runtime', 'bin', 'aks');
+  const result = spawnSync(process.execPath, [runtimeBin, 'version'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  if (result.error) {
+    return { status: 'error', detail: `runtime version probe failed: ${result.error.message}` };
+  }
+  if (result.status !== 0) {
+    const output = `${result.stderr ?? ''}${result.stdout ?? ''}`.trim();
+    const reason = output.split(/\r?\n/).find(Boolean) ?? `exit ${result.status}`;
+    return { status: 'error', detail: `runtime version probe failed: ${reason.slice(0, 300)}` };
+  }
+  let payload = null;
+  try {
+    payload = JSON.parse(String(result.stdout ?? '').trim());
+  } catch {
+    payload = null;
+  }
+  if (!payload?.version) {
+    return { status: 'error', detail: 'runtime version probe returned invalid JSON' };
+  }
+  if (String(payload.version) !== String(expected)) {
+    return { status: 'error', detail: `runtime version ${payload.version} does not match plugin ${expected}` };
+  }
+  return { status: 'ok', detail: `runtime ${payload.version} (node ${payload.node ?? '?'}) at ${root}` };
+}
+
+export function claudePluginArchiveCheck({ root = repoRoot, env = process.env } = {}) {
+  if (fs.existsSync(path.join(root, '.git'))) {
+    const result = spawnSync('git', ['ls-files', '--', ...RUNTIME_REQUIRED_FILES], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    if (result.error || result.status !== 0) {
+      const reason = result.error?.message ?? (String(result.stderr ?? '').trim().split(/\r?\n/)[0]) ?? `exit ${result.status}`;
+      return { name: 'claude-archive', status: 'warn', detail: `cannot verify git archive: ${reason || `git exit ${result.status}`}` };
+    }
+    const tracked = new Set(String(result.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+    const missing = RUNTIME_REQUIRED_FILES.filter((file) => !tracked.has(file));
+    if (missing.length) {
+      return { name: 'claude-archive', status: 'error', detail: `clean clone incomplete: missing from git archive/ls-files: ${missing.join(', ')}` };
+    }
+    const missingDisk = RUNTIME_REQUIRED_FILES.filter((file) => !fs.existsSync(path.join(root, file)));
+    if (missingDisk.length) {
+      return { name: 'claude-archive', status: 'error', detail: `runtime files missing on disk: ${missingDisk.join(', ')}` };
+    }
+    return { name: 'claude-archive', status: 'ok', detail: `git archive ready: ${RUNTIME_REQUIRED_FILES.length} runtime files tracked` };
+  }
+
+  const layouts = [
+    { base: path.join(root, 'plugin', 'claude-code'), prefix: 'runtime/' },
+    { base: root, prefix: 'runtime/' },
+    { base: root, prefix: '' },
+  ];
+  const candidates = layouts.map(({ base, prefix }) => ({
+    base,
+    files: ['bin/aks', 'src/aks/cli.mjs', 'vendor/yaml/dist/index.js', 'vendor/yaml/package.json'].map((file) => `${prefix}${file}`),
+  }));
+  const chosen = candidates.find(({ base, files }) => fs.existsSync(path.join(base, files[0]))) ?? candidates[0];
+  const missing = chosen.files.filter((file) => !fs.existsSync(path.join(chosen.base, file)));
+  if (missing.length) {
+    return { name: 'claude-archive', status: 'warn', detail: `runtime incomplete outside git checkout: missing ${missing.join(', ')}` };
+  }
+  return { name: 'claude-archive', status: 'ok', detail: `runtime files present (not a git checkout, ${chosen.files.length} files)` };
+}
+
+export function claudeCodeDoctorChecks(home = os.homedir(), { env = process.env } = {}) {
   const cp = claudePaths(home);
   if (!fs.existsSync(cp.claudeDir)) return [];
   const marketplaces = readJson(cp.marketplacesFile, null);
@@ -610,13 +696,35 @@ export function claudeCodeDoctorChecks(home = os.homedir()) {
   const expectedPath = pluginInstallPath(cp, pluginVersion());
   const hasRecord = records.some((record) => recordMatches(record, pluginVersion(), expectedPath));
   const pluginOk = enabled && hasRecord && hasMarketplace;
+  const installedRoots = [...new Set(
+    [...records.map((record) => record?.installPath), expectedPath]
+      .filter(Boolean)
+      .map((dir) => path.resolve(String(dir))),
+  )];
+  const probe = runtimeVersionProbe(cp, records, { env });
+  let runtimeCheck;
+  if (probe) {
+    runtimeCheck = { name: 'claude-runtime', status: probe.status, detail: probe.detail };
+  } else {
+    const hasInstalledPlugin = installedRoots.some((dir) => fs.existsSync(path.join(dir, '.claude-plugin', 'plugin.json')));
+    runtimeCheck = {
+      name: 'claude-runtime',
+      status: (pluginOk || hasInstalledPlugin) ? 'error' : 'warn',
+      detail: (pluginOk || hasInstalledPlugin)
+        ? `plugin runtime missing in ${installedRoots.find((dir) => fs.existsSync(path.join(dir, '.claude-plugin', 'plugin.json'))) ?? expectedPath}`
+        : 'plugin runtime not installed',
+    };
+  }
+  const pluginHealthy = pluginOk && runtimeCheck.status === 'ok';
   const checks = [
     {
       name: 'claude-plugin',
-      status: pluginOk ? 'ok' : 'warn',
-      detail: pluginOk
+      status: pluginHealthy ? 'ok' : (pluginOk ? runtimeCheck.status : 'warn'),
+      detail: pluginHealthy
         ? `enabled ${cp.pluginId}`
-        : `not active (marketplace=${hasMarketplace}, installed=${hasRecord}, enabled=${enabled})`,
+        : (pluginOk
+          ? `enabled ${cp.pluginId} but ${runtimeCheck.detail}`
+          : `not active (marketplace=${hasMarketplace}, installed=${hasRecord}, enabled=${enabled})`),
     },
   ];
 
@@ -657,5 +765,7 @@ export function claudeCodeDoctorChecks(home = os.homedir()) {
       detail: pluginOk && mcpValid ? mcpDetail : (mcpValid ? mcpDetail : 'claude-plugin is not active'),
     });
   }
+
+  checks.push(runtimeCheck);
   return checks;
 }

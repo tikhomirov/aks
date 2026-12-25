@@ -197,6 +197,7 @@ aks session ses_...
 - A failing source or session is reported in the result (`error` / `errors`) and makes the command exit non-zero, while healthy sources and sessions still import. Re-running is idempotent.
 - Claude Code import stores human text as `role=user`, keeps `tool_result`/`tool_use` output as `role=tool` for search, and skips `isMeta` entries plus synthetic service lines (`<wake ...>`, `[Request interrupted...]`, `<local-command-...>`, `<system-reminder>`). `aks reflect` applies the same filters to legacy `role=user` rows, including old tool-output turns.
 - History agents are `opencode`, `claude-code`, `codex`, `pi` and `claude-mem`.
+- The last clean import time and last error for each agent are stored in the existing `meta` table of `history.db` (`ingest.<agent>.last`, `ingest.<agent>.error`). A successful import clears the agent's last error; error text is redacted before storing. `aks doctor` prints an `ingest-<agent>` check for every agent: `ok` with the last success time, `warn` when there was no import yet or the last success is stale (> 24 hours), and `error` with the redacted failure and last success time when the latest import failed.
 
 Raw history lives in `history.db`. Memory (`aks.db`) stays small and fast.
 
@@ -220,8 +221,13 @@ Hooks in the plugin (`plugin/claude-code/hooks/hooks.json`):
 aks hook claude session-start      # prints SessionStart hook JSON
 aks ingest --claude-code --file <transcript.jsonl>
 aks uninstall                      # removes aks marketplace/plugin/enabledPlugins/hooks and CLAUDE.md block, keeps data
-aks doctor                         # checks claude-plugin and claude-mcp (missing ~/.claude is not an error)
+aks doctor                         # checks plugin, runtime probe, archive readiness, imports and policies
 ```
+
+- `claude-plugin` verifies enabled state in `settings.json`, marketplace and installation records; if the plugin is active but its installed runtime fails, the check is not `ok`.
+- `claude-runtime` runs the installed plugin's `runtime/bin/aks version` and compares it with the package version. A failed probe or version mismatch is an `error`.
+- `claude-archive` verifies clean-clone/archive readiness: inside a git checkout the required runtime files (including `plugin/claude-code/runtime/vendor/yaml/dist/index.js`) must exist on disk and be listed by `git ls-files`, otherwise the check is `error` (or `warn` when git cannot be queried). Outside a git checkout the available runtime files are inspected and reported as `ok` or `warn`.
+- Missing `~/.claude` is not an error.
 
 ### Project
 
@@ -367,6 +373,7 @@ aks timers status
 
 - `retentionDays` — positive number of days. During `aks maintain` (the scheduled maintenance operation) memories older than the limit (`updated_at`, falling back to `created_at`) in `active`/`proposed`/`disputed`/`stale` state are archived, and history turns older than the limit (`ts`) are deleted from `turns` (the FTS index is kept in sync by triggers). Projects, tasks, sessions, skills and memory history are not deleted by retention. If `retentionDays` is absent or `<= 0`, retention is disabled and behavior stays as before; `--dry-run` only reports `retainedMemories`/`retainedTurns`.
 - `privatePatterns` — array of strings applied after the built-in secret redaction. A string is treated as a regular expression and/or literal substring; `/pattern/flags` regex literals are also accepted. Matches are replaced with `[REDACTED]` before writing memory (`remember`, Markdown import, reflect candidates, API/MCP writes), history (`ingest` for OpenCode, Claude Code, Codex, Pi, claude-mem and hook imports), and before reflect returns dry-run candidates. An empty array adds nothing beyond built-in redaction. Existing rows in old databases are not rewritten automatically.
+- `aks doctor` reports `retention` as `effective <N> days` or `disabled`, and `private-patterns` as the number of active custom patterns or `none configured`. Doctor never prints pattern sources or secrets. Warning checks keep exit code 0; error checks exit 1. Doctor is read-only and does not fix state.
 
 ### MCP (optional)
 

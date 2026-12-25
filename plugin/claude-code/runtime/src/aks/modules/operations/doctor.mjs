@@ -2,17 +2,62 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { dbSize, openHistory, openMemory } from '../../db.mjs';
+import { configuredPrivatePatterns, configuredRetentionDays, dbSize, metaGet, openHistory, openMemory } from '../../db.mjs';
 import { agentDefinitions } from '../agent-adapters/index.mjs';
-import { claudeCodeDoctorChecks } from '../agent-adapters/claude-plugin.mjs';
+import { claudeCodeDoctorChecks, claudePluginArchiveCheck } from '../agent-adapters/claude-plugin.mjs';
 import { bootstrapTokens } from '../context/policy.mjs';
 import { SKILL_LIMITS } from '../skills/index.mjs';
 import { activeJobs, timerStatus } from './timers.mjs';
 import { currentProject, projectSummary } from '../projects/index.mjs';
-import { now } from '../../util.mjs';
+import { now, redact } from '../../util.mjs';
+
+const INGEST_AGENTS = ['opencode', 'claude-code', 'claude-mem', 'codex', 'pi'];
+const INGEST_STALE_MS = 24 * 60 * 60 * 1000;
 
 function check(name, status, detail = '') {
   return { name, status, detail };
+}
+
+function formatImportTime(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return 'never';
+  try {
+    return new Date(ms).toISOString();
+  } catch {
+    return String(value);
+  }
+}
+
+function ingestCheck(agent, lastValue, rawError, privatePatterns) {
+  const last = Number(lastValue) || 0;
+  let error = null;
+  if (rawError) {
+    try {
+      const parsed = JSON.parse(rawError);
+      error = parsed && typeof parsed === 'object' ? parsed : { at: 0, message: String(rawError) };
+    } catch {
+      error = { at: 0, message: String(rawError) };
+    }
+  }
+  const activeError = error?.message && (!Number(error.at) || Number(error.at) >= last);
+  if (activeError) {
+    const message = redact(String(error.message), privatePatterns).slice(0, 500);
+    return check(
+      `ingest-${agent}`,
+      'error',
+      `last success: ${formatImportTime(last)}; last error at ${formatImportTime(error.at)}: ${message}`,
+    );
+  }
+  if (!last) return check(`ingest-${agent}`, 'warn', 'no successful import recorded');
+  const age = Date.now() - last;
+  if (age > INGEST_STALE_MS) {
+    return check(
+      `ingest-${agent}`,
+      'warn',
+      `last success: ${formatImportTime(last)} (stale: ${Math.floor(age / 3600000)}h > ${INGEST_STALE_MS / 3600000}h)`,
+    );
+  }
+  return check(`ingest-${agent}`, 'ok', `last success: ${formatImportTime(last)}`);
 }
 
 export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {}) {
@@ -32,6 +77,8 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
   const config = fs.existsSync(p.configFile);
   checks.push(check('config', config ? 'ok' : 'error', p.configFile));
 
+  const privatePatterns = config ? configuredPrivatePatterns(p) : [];
+
   if (config) {
     try {
       const memoryDb = openMemory({ readOnly: true, p });
@@ -45,11 +92,32 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       checks.push(check('db-memory', memOk === 'ok' ? 'ok' : 'error', `${memories} entries, ${proposed} proposed, ${Math.round(dbSize(p.memoryDb) / 1024)} KB`));
       checks.push(check('db-history', hisOk === 'ok' ? 'ok' : 'error', `${turns} entries, ${Math.round(dbSize(p.historyDb) / 1024)} KB`));
       checks.push(check('skills-active', activeSkills <= SKILL_LIMITS.active ? 'ok' : 'warn', `${activeSkills}/${SKILL_LIMITS.active}`));
+      for (const agent of INGEST_AGENTS) {
+        let lastValue = metaGet(historyDb, `ingest.${agent}.last`, null);
+        if ((!lastValue || !Number(lastValue)) && agent === 'claude-mem') {
+          const migration = metaGet(historyDb, 'claudeMem.migration', null);
+          if (migration) {
+            try { lastValue = JSON.parse(migration)?.at ?? null; } catch { lastValue = null; }
+          }
+        }
+        checks.push(ingestCheck(agent, lastValue, metaGet(historyDb, `ingest.${agent}.error`, null), privatePatterns));
+      }
       memoryDb.close();
       historyDb.close();
     } catch (error) {
       checks.push(check('db', 'error', error.message));
     }
+
+    const retentionDays = configuredRetentionDays(p);
+    checks.push(check('retention', 'ok', retentionDays ? `effective ${retentionDays} days` : 'disabled'));
+    const patternCount = privatePatterns.filter((value) => (typeof value === 'string' ? value.trim().length > 0 : value instanceof RegExp)).length;
+    checks.push(check(
+      'private-patterns',
+      'ok',
+      patternCount > 0
+        ? `${patternCount} custom pattern${patternCount === 1 ? '' : 's'} applied (built-in redaction always on)`
+        : 'none configured (built-in redaction only)',
+    ));
 
     const tokens = bootstrapTokens(p);
     checks.push(check('bootstrap', tokens <= 500 ? 'ok' : 'warn', `${tokens} tokens (limit 500)`));
@@ -78,6 +146,12 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       }
     } catch (error) {
       checks.push(check('claude-plugin', 'warn', `check failed: ${error.message}`));
+    }
+    try {
+      const archive = claudePluginArchiveCheck();
+      checks.push(check(archive.name, archive.status, archive.detail));
+    } catch (error) {
+      checks.push(check('claude-archive', 'warn', `check failed: ${error.message}`));
     }
   }
 

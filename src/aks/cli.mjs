@@ -7,7 +7,7 @@ import { backupDatabases, restoreBackupSet } from './modules/operations/backup.m
 import { doctor } from './modules/operations/doctor.mjs';
 import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
-import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, showSession } from './modules/history/index.mjs';
+import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, recordIngestFailure, showSession } from './modules/history/index.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -1170,20 +1170,27 @@ export async function run(argv = process.argv.slice(2)) {
     try {
       const result = {};
       let failed = false;
+      const dryRun = flags['dry-run'] === true;
+      const sourceAgents = { opencode: 'opencode', claudeMem: 'claude-mem', claudeCode: 'claude-code', codex: 'codex', pi: 'pi' };
       const runSource = (key, fn) => {
+        const agent = sourceAgents[key] ?? key;
         try {
           const value = fn();
           result[key] = value;
           if (value?.error || value?.status === 'error' || value?.status === 'unsupported'
             || (Array.isArray(value?.errors) && value.errors.length > 0)) {
             failed = true;
+            if (!dryRun) {
+              if (Array.isArray(value?.errors) && value.errors.length > 0) recordIngestFailure(historyDb, agent, value.errors);
+              else recordIngestFailure(historyDb, agent, value?.error ?? value?.reason ?? 'import failed');
+            }
           }
         } catch (error) {
           result[key] = { source: null, error: error.message };
           failed = true;
+          if (!dryRun) recordIngestFailure(historyDb, agent, error.message);
         }
       };
-      const dryRun = flags['dry-run'] === true;
       if (all || flags.opencode === true) runSource('opencode', () => ingestOpencode(historyDb, memoryDb, { file: flags.file, session: flags.session, dryRun }));
       if (all || flags['claude-mem'] === true) runSource('claudeMem', () => ingestClaudeMem(historyDb, memoryDb, { file: flags['claude-mem-file'], limit: flags.limit ? Number(flags.limit) : 0, dryRun }));
       if (all || flags['claude-code'] === true) runSource('claudeCode', () => ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun }));

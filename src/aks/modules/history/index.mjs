@@ -31,6 +31,35 @@ function openReadOnly(file) {
   }
 }
 
+function ingestErrorSummary(error) {
+  const first = Array.isArray(error) ? error[0] : error;
+  if (!first) return 'import failed';
+  if (typeof first === 'string') return first;
+  const message = first.error ?? first.message ?? first.reason ?? JSON.stringify(first);
+  const location = first.file ?? first.session ?? first.source;
+  return location ? `${location}: ${message}` : String(message);
+}
+
+export function recordIngestSuccess(historyDb, agent, at = now()) {
+  metaSet(historyDb, `ingest.${agent}.last`, String(at));
+  historyDb.prepare('DELETE FROM meta WHERE k = ?').run(`ingest.${agent}.error`);
+}
+
+export function recordIngestFailure(historyDb, agent, error, { at = now(), privatePatterns } = {}) {
+  let message;
+  try {
+    const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
+    message = truncate(redact(ingestErrorSummary(error), patterns), 500);
+  } catch {
+    message = 'import failed';
+  }
+  try {
+    metaSet(historyDb, `ingest.${agent}.error`, JSON.stringify({ at, message }));
+  } catch {
+    // Recording diagnostics must not hide the original import failure.
+  }
+}
+
 function upsertSession(historyDb, session, privatePatterns = []) {
   historyDb.prepare(`
     INSERT INTO sessions(id, agent, project_id, external_id, cwd, title, model, started_at, ended_at,
@@ -206,11 +235,17 @@ export function ingestOpencode(historyDb, memoryDb, { file, session, since = 0, 
           errors.push({ session: row.id, error: error.message });
         }
       }
-      if (!session) metaSet(historyDb, 'ingest.opencode.last', String(now()));
+      if (!session) {
+        if (errors.length) recordIngestFailure(historyDb, 'opencode', errors, { privatePatterns: patterns });
+        else recordIngestSuccess(historyDb, 'opencode');
+      }
     }
     const result = { source: sourcePath, sessions, turns, dryRun };
     if (errors.length) result.errors = errors;
     return result;
+  } catch (error) {
+    if (!dryRun) recordIngestFailure(historyDb, 'opencode', error, { privatePatterns: patterns });
+    throw error;
   } finally {
     source.close();
   }
@@ -664,7 +699,10 @@ function ingestTranscripts(historyDb, memoryDb, { agent, file, files, home = nul
     }
   }
 
-  if (!dryRun) metaSet(historyDb, `ingest.${agent}.last`, String(now()));
+  if (!dryRun) {
+    if (errors.length) recordIngestFailure(historyDb, agent, errors, { privatePatterns: patterns });
+    else recordIngestSuccess(historyDb, agent);
+  }
   const result = {
     source: inputs.length === 1 ? inputs[0] : source,
     files: inputs.length,
@@ -1156,7 +1194,11 @@ export function ingestClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun =
       };
     }
     const result = importClaudeMemPlan(historyDb, memoryDb, plan, { privatePatterns: patterns });
+    recordIngestSuccess(historyDb, 'claude-mem');
     return { source: sourcePath, observations: result.observations, summaries: result.summaries, prompts: result.prompts, remapped: result.remapped, sessions: result.sessions, dryRun: false };
+  } catch (error) {
+    if (!dryRun) recordIngestFailure(historyDb, 'claude-mem', error, { privatePatterns: patterns });
+    throw error;
   } finally {
     source.close();
   }
@@ -1211,6 +1253,7 @@ export function migrateClaudeMem(historyDb, memoryDb, { file, limit = 0, dryRun 
     };
     if (dryRun) return base;
     const result = importClaudeMemPlan(historyDb, memoryDb, plan, { remap, privatePatterns: patterns });
+    if (!dryRun) recordIngestSuccess(historyDb, 'claude-mem');
     if (memoryDb) {
       metaSet(memoryDb, 'claudeMem.imported', '1');
       metaSet(memoryDb, 'claudeMem.migration', JSON.stringify({
