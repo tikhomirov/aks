@@ -21,3 +21,10 @@ test('redact without privatePatterns keeps built-in behavior and leaves custom t
   assert.doesNotMatch(result, /sk-1234567890/);
   assert.match(result, /\[REDACTED\]/);
 });
+
+test('redact supports RegExp objects and literal-only patterns with regex metacharacters', () => {
+  const result = redact('token A+B and acme-42', [new RegExp('acme-\\d+', 'i'), 'A+B']);
+  assert.doesNotMatch(result, /A\+B/);
+  assert.doesNotMatch(result, /acme-42/i);
+  assert.match(result, /\[REDACTED\]/);
+});
