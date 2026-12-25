@@ -79,3 +79,8 @@ tmp/
 .claude/settings.local.json
 .claude/worktrees/
 # bb-project-folders:gitignore:end
+
+# Vendored yaml runtime for the Claude Code plugin must ship in git archives
+# so marketplace installs from a clean clone remain self-contained.
+!plugin/claude-code/runtime/vendor/yaml/dist/
+!plugin/claude-code/runtime/vendor/yaml/dist/**
