@@ -53,3 +53,5 @@ Generated from AKS. Do not edit manually.
 | AKS-47 | T2: Hook-рантайм и ingest истории Claude Code в AKS (AKS-45) | cancelled |
 | AKS-48 | T3: aks init: автоустановка плагина Claude и отключение claude-mem (AKS-45) | cancelled |
 | AKS-49 | T4: uninstall/doctor/docs для плагина Claude Code (AKS-45) | cancelled |
+| AKS-50 | Верификация фактов документа «Верификация AKS» на копиях БД, без правок | blocked |
+| AKS-51 | В5 передача задачи между агентами | in progress |
