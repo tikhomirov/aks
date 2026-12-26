@@ -55,6 +55,10 @@ export function paths({ home: explicitHome } = {}) {
     archiveSkillsDir: path.join(configDir, 'skills', 'archive'),
     memoryDb: path.join(dataDir, 'aks.db'),
     historyDb: path.join(dataDir, 'history.db'),
+    // Separate DB for agents without their own session logs (AKS-62). Created
+    // only when at least one such agent has a readable source; never a copy of
+    // logs an agent already keeps itself.
+    captureDb: path.join(dataDir, 'capture.db'),
     backupDir: path.join(dataDir, 'backups'),
     exportDir: path.join(dataDir, 'export'),
     archiveDir: path.join(dataDir, 'archive'),

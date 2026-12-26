@@ -5,6 +5,7 @@ import { now, readJson, writeJson } from './util.mjs';
 
 const memorySchema = new URL('./schema.sql', import.meta.url);
 const historySchema = new URL('./history-schema.sql', import.meta.url);
+const captureSchema = new URL('./capture-schema.sql', import.meta.url);
 
 export const DEFAULT_CONFIG = {
   version: 1,
@@ -246,6 +247,27 @@ export function openMemory({ readOnly = false, p = paths() } = {}) {
 export function openHistory({ readOnly = false, p = paths() } = {}) {
   if (!readOnly) ensureDirs(p);
   return open(p.historyDb, historySchema, { readOnly });
+}
+
+// Separate database for captured history of agents without own logs (AKS-62).
+// Kept apart from history.db on purpose: agents that write their own logs are
+// never duplicated here.
+export function openCapture({ readOnly = false, p = paths() } = {}) {
+  if (readOnly && !fs.existsSync(p.captureDb)) throw new Error(`Capture database does not exist: ${p.captureDb}`);
+  if (!readOnly) ensureDirs(p);
+  const db = new DatabaseSync(p.captureDb, { readOnly });
+  if (readOnly) {
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;');
+    return db;
+  }
+  if (process.platform !== 'win32') {
+    try { fs.chmodSync(p.captureDb, 0o600); } catch { /* best effort */ }
+  }
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(fs.readFileSync(captureSchema, 'utf8'));
+  return db;
 }
 
 export function metaGet(db, key, fallback = null) {

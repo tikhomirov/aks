@@ -140,7 +140,7 @@ test('every CLI command is owned uniquely by a module or the explicit core list'
     strategy: ['decision', 'drift', 'plan', 'strategy'],
     cycles: ['cycle'],
     analytics: ['graph', 'stats'],
-    history: ['history', 'ingest', 'session'],
+    history: ['capture', 'history', 'ingest', 'session'],
     integrations: ['docs', 'tracker'],
   };
   const declared = new Map();

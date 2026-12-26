@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { configuredPrivatePatterns, configuredRetentionDays, dbSize, metaGet, openHistory, openMemory } from '../../db.mjs';
 import { agentDefinitions } from '../agent-adapters/index.mjs';
+import { agentLogsCheck } from '../history/capture.mjs';
 import { claudeCodeDoctorChecks, claudePluginArchiveCheck } from '../agent-adapters/claude-plugin.mjs';
 import { bootstrapTokens } from '../context/policy.mjs';
 import { SKILL_LIMITS } from '../skills/index.mjs';
@@ -152,6 +153,12 @@ export function doctor(p = paths(), { project = false, cwd = process.cwd() } = {
       checks.push(check(archive.name, archive.status, archive.detail));
     } catch (error) {
       checks.push(check('claude-archive', 'warn', `check failed: ${error.message}`));
+    }
+    try {
+      const agentLogs = agentLogsCheck(p, { home, cwd });
+      checks.push(check(agentLogs.name, agentLogs.status, agentLogs.detail));
+    } catch (error) {
+      checks.push(check('agent-logs', 'warn', `check failed: ${error.message}`));
     }
   }
 

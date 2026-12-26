@@ -616,6 +616,7 @@
     "  aks history \"question\" [--brief] [--agent opencode] [--role R] [--include-tool] [--days N] [--limit N] [--json]",
     "  aks session <id>",
     "  aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]",
+    "  aks capture [--dry-run] [--json]  # collect history of agents without their own logs into a separate DB",
     "  aks import markdown [files...] [--project id] [--dry-run]",
     "  aks import claude-mem [--dry-run] [--apply] [--json]",
     "  aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum] [--archive-auto-proposed] [--proposed-older-days N]",
