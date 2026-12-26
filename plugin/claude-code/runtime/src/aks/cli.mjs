@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import { backupDatabases, restoreBackupSet } from './modules/operations/backup.mjs';
 import { doctor } from './modules/operations/doctor.mjs';
-import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
+import { configuredPrivatePatterns, configuredSummaries, dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
 import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, recordIngestFailure, showSession } from './modules/history/index.mjs';
+import { summarizeSessions } from './modules/history/summaries.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -15,6 +16,8 @@ import { assertModuleAvailable, configureModules, moduleStatus } from './modules
 import { registry } from './registry.mjs';
 import { applySkillsModuleState } from './modules/skills/lifecycle.mjs';
 import { startMcp } from './mcp.mjs';
+import { startServe } from './serve.mjs';
+import { startUi } from './ui.mjs';
 import { feedbackMemory, forgetMemory, formatMemory, getMemory, listConflicts, memoryStats, recall, remember, resolveMemory, claimMemory, releaseMemory } from './modules/memory/index.mjs';
 import { handoff as createHandoff, taskBoard } from './modules/orchestrator/board.mjs';
 import { listAgents, registerAgent, revokeAgentPermission, setAgentPermission } from './modules/access/index.mjs';
@@ -151,7 +154,7 @@ Main:
   aks graph [--project ID|CODE] [--projects A,B] [--scope S] [--type T] [--status S] [--channel C] [--agent ID] [--days N] [--pinned] [--conflicts] [--search Q] [--limit N] [--json]
   aks get <id> [--full] [--json]
   aks forget <id> | aks resolve <id> [--reject] | aks feedback <id> --helpful|--wrong
-  aks history "question" [--brief] [--agent opencode] [--role R] [--include-tool] [--days N] [--limit N] [--json]
+  aks history "question" [--brief] [--agent opencode] [--days N] [--limit N] [--json]
   aks session <id>
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
   aks import markdown [files...] [--project id] [--dry-run]
@@ -200,7 +203,7 @@ Main:
   aks doctor [--project] [--quiet] [--json]
   aks backup [--dry-run] [--keep N] | aks backup restore <stamp> [--dry-run] | aks timers install|remove|status | aks stats
   aks eval list | aks eval run --cmd "..." [--runs 3] [--only id]
-  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks version
+  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks ui [--port N] [--host 127.0.0.1] [--embed] | aks serve [--port N] [--host 127.0.0.1] [--token T] | aks version
 
 Memory is not loaded by default: short bootstrap first, the rest on demand.
 Data: ~/.local/share/aks/aks.db and history.db. Config: ~/.config/aks/config.json.
@@ -490,6 +493,45 @@ export async function run(argv = process.argv.slice(2)) {
   }
   if (command === 'mcp') {
     startMcp();
+    return 0;
+  }
+  if (command === 'serve') {
+    ensureConfig(p);
+    const servePromise = startServe({
+      paths: p,
+      port: flags.port ?? flags.p,
+      host: flags.host,
+      token: flags.token,
+      allowNetwork: flags['allow-network'] === true || flags.allowNetwork === true,
+    });
+    const info = await servePromise;
+    // keep process alive until signal
+    await new Promise((resolve) => {
+      const stop = () => resolve();
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+    });
+    try { await info.close(); } catch {}
+    return 0;
+  }
+  if (command === 'ui') {
+    const info = await startUi({
+      paths: p,
+      cwd,
+      port: flags.port ?? flags.p,
+      host: flags.host,
+      embed: flags.embed === true,
+      quiet: json || flags.quiet === true,
+    });
+    if (json) {
+      output({ ok: true, host: info.host, port: info.port, url: info.url, baseUrl: info.baseUrl }, { json: true });
+    }
+    await new Promise((resolve) => {
+      const stop = () => resolve();
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+    });
+    try { await info.close(); } catch {}
     return 0;
   }
   if (command === CLAUDE_HOOK_COMMAND) {
@@ -1133,7 +1175,6 @@ export async function run(argv = process.argv.slice(2)) {
         agent: flags.agent,
         project,
         role: flags.role,
-        includeTool: flags['include-tool'] === true,
         days: numberFlag(flags, 'days'),
         limit: numberFlag(flags, 'limit'),
         maxTokens: numberFlag(flags, 'max-tokens'),
@@ -1197,6 +1238,14 @@ export async function run(argv = process.argv.slice(2)) {
       if (all || flags['claude-code'] === true) runSource('claudeCode', () => ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun }));
       if (all || flags.codex === true) runSource('codex', () => ingestCodex(historyDb, memoryDb, { file: flags.codex === true ? flags.file : undefined, dryRun }));
       if (all || flags.pi === true) runSource('pi', () => ingestPi(historyDb, memoryDb, { file: flags.pi === true ? flags.file : undefined, dryRun }));
+      const summariesConfig = configuredSummaries(p);
+      if (summariesConfig.enabled) {
+        result.summaries = summarizeSessions(historyDb, {
+          config: summariesConfig,
+          privatePatterns: configuredPrivatePatterns(p),
+          dryRun,
+        });
+      }
       output(result, {
         json,
         text: Object.entries(result).map(([key, value]) => {
@@ -1290,7 +1339,11 @@ export async function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
-      const result = reflect(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, limit: flags.limit ? Number(flags.limit) : undefined });
+      const result = reflect(memoryDb, historyDb, {
+        dryRun: flags['dry-run'] === true,
+        limit: flags.limit ? Number(flags.limit) : undefined,
+        p,
+      });
       output(result, { json, text: `Reviewed ${result.processed}, candidates created ${result.created}${result.dryRun ? ' (dry-run)' : ''}` });
       return 0;
     } finally {

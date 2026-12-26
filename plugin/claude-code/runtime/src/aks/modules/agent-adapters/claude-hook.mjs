@@ -1,9 +1,10 @@
 import fs from 'node:fs';
-import { configuredPrivatePatterns, openHistory, openMemory } from '../../db.mjs';
+import { configuredPrivatePatterns, configuredSummaries, openHistory, openMemory } from '../../db.mjs';
 import { paths } from '../../paths.mjs';
 import { truncate } from '../../util.mjs';
 import { readBootstrap } from '../context/policy.mjs';
 import { ingestClaudeCode } from '../history/index.mjs';
+import { BOOTSTRAP_TOKEN_BUDGET, composeBootstrap, recentWorkPointer, summarizeSessions } from '../history/summaries.mjs';
 
 const EVENT_ALIASES = {
   'session-start': 'session-start',
@@ -34,8 +35,20 @@ export function handleClaudeHook(event, stdin = '', { p = paths(), cwd = process
   try {
     const normalized = EVENT_ALIASES[event] ?? null;
     const payload = parsePayload(stdin);
+    const config = configuredSummaries(p);
     if (normalized === 'session-start') {
-      const context = truncate(readBootstrap(p), 2000);
+      let pointerText = '';
+      if (config.enabled) {
+        const historyDb = openHistory({ readOnly: true, p });
+        try {
+          pointerText = recentWorkPointer(historyDb, { config, maxTokens: 160 }).text;
+        } finally {
+          historyDb.close();
+        }
+      }
+      const context = pointerText
+        ? composeBootstrap(readBootstrap(p), pointerText, BOOTSTRAP_TOKEN_BUDGET)
+        : truncate(readBootstrap(p), 2000);
       return {
         event: normalized,
         output: {
@@ -56,12 +69,18 @@ export function handleClaudeHook(event, stdin = '', { p = paths(), cwd = process
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
+      const privatePatterns = configuredPrivatePatterns(p);
       const result = ingestClaudeCode(historyDb, memoryDb, {
         file: String(transcriptPath),
         sessionId,
         cwd: projectCwd,
-        privatePatterns: configuredPrivatePatterns(p),
+        privatePatterns,
       });
+      if (config.enabled) {
+        result.summaries = summarizeSessions(historyDb, {
+          config, privatePatterns, sessionId: sessionId ?? undefined,
+        });
+      }
       return { event: normalized, output: null, result };
     } finally {
       memoryDb.close();

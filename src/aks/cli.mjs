@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
 import { backupDatabases, restoreBackupSet } from './modules/operations/backup.mjs';
 import { doctor } from './modules/operations/doctor.mjs';
-import { dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
+import { configuredPrivatePatterns, configuredSummaries, dbSize, ensureConfig, loadConfig, metaGet, openHistory, openMemory, recordJob } from './db.mjs';
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
 import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, recordIngestFailure, showSession } from './modules/history/index.mjs';
+import { summarizeSessions } from './modules/history/summaries.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -1238,6 +1239,14 @@ export async function run(argv = process.argv.slice(2)) {
       if (all || flags['claude-code'] === true) runSource('claudeCode', () => ingestClaudeCode(historyDb, memoryDb, { file: flags.file, dryRun }));
       if (all || flags.codex === true) runSource('codex', () => ingestCodex(historyDb, memoryDb, { file: flags.codex === true ? flags.file : undefined, dryRun }));
       if (all || flags.pi === true) runSource('pi', () => ingestPi(historyDb, memoryDb, { file: flags.pi === true ? flags.file : undefined, dryRun }));
+      const summariesConfig = configuredSummaries(p);
+      if (summariesConfig.enabled) {
+        result.summaries = summarizeSessions(historyDb, {
+          config: summariesConfig,
+          privatePatterns: configuredPrivatePatterns(p),
+          dryRun,
+        });
+      }
       output(result, {
         json,
         text: Object.entries(result).map(([key, value]) => {
@@ -1331,7 +1340,11 @@ export async function run(argv = process.argv.slice(2)) {
     const memoryDb = openMemory({ p });
     const historyDb = openHistory({ p });
     try {
-      const result = reflect(memoryDb, historyDb, { dryRun: flags['dry-run'] === true, limit: flags.limit ? Number(flags.limit) : undefined });
+      const result = reflect(memoryDb, historyDb, {
+        dryRun: flags['dry-run'] === true,
+        limit: flags.limit ? Number(flags.limit) : undefined,
+        p,
+      });
       output(result, { json, text: `Reviewed ${result.processed}, candidates created ${result.created}${result.dryRun ? ' (dry-run)' : ''}` });
       return 0;
     } finally {

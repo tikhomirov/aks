@@ -196,7 +196,6 @@ aks session ses_...
 - `ingest --all` auto-discovers Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`, `~/.codex/archived_sessions`) and Pi (`~/.pi/agent/sessions`) transcripts without `--file`.
 - A failing source or session is reported in the result (`error` / `errors`) and makes the command exit non-zero, while healthy sources and sessions still import. Re-running is idempotent.
 - Claude Code import stores human text as `role=user`, keeps `tool_result`/`tool_use` output as `role=tool` for search, and skips `isMeta` entries plus synthetic service lines (`<wake ...>`, `[Request interrupted...]`, `<local-command-...>`, `<system-reminder>`). `aks reflect` applies the same filters to legacy `role=user` rows, including old tool-output turns.
-- `aks history` and `history_search` exclude `role=tool` turns from results by default so tool output does not crowd out human dialog; `--include-tool` (or `includeTool: true` in API/MCP) brings them back, and an explicit `--role tool` also works. Tool rows stay in `history.db`, only the search output is filtered.
 - Metadata-only Claude Code transcripts (only `last-prompt`, `mode`, `permission-mode`, `attachment`, metadata `system` and `cost-state` records, 0 turns) import as empty successfully: the agent's last success is updated, no source error is recorded, and `ingest --all` continues. Unknown formats with substantive records still report `unsupported <agent> transcript format`.
 - History agents are `opencode`, `claude-code`, `codex`, `pi` and `claude-mem`.
 - The last clean import time and last error for each agent are stored in the existing `meta` table of `history.db` (`ingest.<agent>.last`, `ingest.<agent>.error`). A successful import clears the agent's last error; error text is redacted before storing. `aks doctor` prints an `ingest-<agent>` check for every agent: `ok` with the last success time, `warn` when there was no import yet or the last success is stale (> 24 hours), and `error` with the redacted failure and last success time when the latest import failed.
@@ -376,6 +375,20 @@ aks timers status
 - `retentionDays` — positive number of days. During `aks maintain` (the scheduled maintenance operation) memories older than the limit (`updated_at`, falling back to `created_at`) in `active`/`proposed`/`disputed`/`stale` state are archived, and history turns older than the limit (`ts`) are deleted from `turns` (the FTS index is kept in sync by triggers). Projects, tasks, sessions, skills and memory history are not deleted by retention. If `retentionDays` is absent or `<= 0`, retention is disabled and behavior stays as before; `--dry-run` only reports `retainedMemories`/`retainedTurns`.
 - `privatePatterns` — array of strings applied after the built-in secret redaction. A string is treated as a regular expression and/or literal substring; `/pattern/flags` regex literals are also accepted. Matches are replaced with `[REDACTED]` before writing memory (`remember`, Markdown import, reflect candidates, API/MCP writes), history (`ingest` for OpenCode, Claude Code, Codex, Pi, claude-mem and hook imports), and before reflect returns dry-run candidates. An empty array adds nothing beyond built-in redaction. Existing rows in old databases are not rewritten automatically.
 - `aks doctor` reports `retention` as `effective <N> days` or `disabled`, and `private-patterns` as the number of active custom patterns or `none configured`. Doctor never prints pattern sources or secrets. Warning checks keep exit code 0; error checks exit 1. Doctor is read-only and does not fix state.
+
+### Session summaries and recent-work pointer
+
+`summaries` in `config.json` is **off by default**; no network or LLM is required:
+
+```json
+"summaries": { "enabled": true, "maxTokens": 200, "provider": "none", "cmd": "" }
+```
+
+- Without `"enabled": true`, `sessions.summary` is not written, `SessionStart` returns only the static bootstrap, and `aks reflect` keeps its deterministic turn-based behavior.
+- With `"enabled": true`, `ingest`, Claude Code hooks and `aks reflect` build `sessions.summary` from redacted human/assistant turns only (`tool`/meta turns and synthetic service lines are excluded). Empty or tool-only sessions get no summary. Summaries are clamped to `maxTokens` (`approxTokens`, default 200).
+- If `cmd` is set (an optional local or external LLM command), redacted human/assistant text is passed on stdin and its stdout becomes the summary (also redacted and clamped); when the command fails or returns nothing, the deterministic summary is used.
+- `SessionStart` appends a compact recent-work pointer built from summaries inside the 500-token bootstrap budget; full summaries are not copied into the pointer.
+- With summaries enabled, `aks reflect` takes proposed-memory candidates from redacted summaries with `source: reflect:summary:<session-id>`, deduplicated on repeat.
 
 ### MCP (optional)
 

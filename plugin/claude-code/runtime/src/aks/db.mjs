@@ -14,6 +14,7 @@ export const DEFAULT_CONFIG = {
   recall: { limit: 5, maxTokens: 600 },
   history: { limit: 5, maxTokens: 800 },
   reflect: { provider: 'none', cmd: '' },
+  summaries: { enabled: false, maxTokens: 200, provider: 'none', cmd: '' },
   semantic: { enabled: false, provider: 'command', cmd: '', model: '', dimensions: 0, minScore: 0.25 },
   activeSkills: [],
   privatePatterns: [],
@@ -44,6 +45,20 @@ export function loadConfig(p = paths()) {
 export function configuredPrivatePatterns(p = paths()) {
   const patterns = loadConfig(p).privatePatterns;
   return Array.isArray(patterns) ? patterns : [];
+}
+
+export function configuredSummaries(p = paths()) {
+  const stored = readJson(p.configFile, {});
+  const raw = stored && typeof stored === 'object' && !Array.isArray(stored)
+    && stored.summaries && typeof stored.summaries === 'object' && !Array.isArray(stored.summaries)
+    ? stored.summaries : {};
+  const max = Number(raw.maxTokens);
+  return {
+    enabled: raw.enabled === true,
+    maxTokens: Number.isFinite(max) && max > 0 ? Math.floor(max) : 200,
+    provider: typeof raw.provider === 'string' && raw.provider.trim() ? raw.provider.trim() : 'none',
+    cmd: typeof raw.cmd === 'string' ? raw.cmd.trim() : '',
+  };
 }
 
 export function configuredRetentionDays(p = paths()) {

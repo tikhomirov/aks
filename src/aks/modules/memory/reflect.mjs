@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { configuredPrivatePatterns, metaGet, metaSet } from '../../db.mjs';
+import { configuredPrivatePatterns, configuredSummaries, metaGet, metaSet } from '../../db.mjs';
 import { remember } from './index.mjs';
 import { humanTurnText } from '../history/index.mjs';
+import { summarizeSessions, summaryTurnText } from '../history/summaries.mjs';
 import { hashText, normalizeText, redact, writeFileAtomic } from '../../util.mjs';
 
 const PATTERNS = [
@@ -49,8 +50,78 @@ function sentences(text) {
     .filter((line) => line.length >= 12 && line.length <= 1200);
 }
 
-export function reflect(memoryDb, historyDb, { dryRun = false, limit = 500, privatePatterns } = {}) {
+function reflectFromSummaries(memoryDb, historyDb, { dryRun, limit, patterns, config }) {
+  const summaries = summarizeSessions(historyDb, {
+    config, privatePatterns: patterns, dryRun, limit: 100,
+  });
+  const cursor = Number(metaGet(historyDb, 'reflect.summary.cursor', '0')) || 0;
+  const rows = historyDb.prepare(
+    "SELECT rowid, * FROM sessions WHERE rowid > ? AND summary IS NOT NULL AND TRIM(summary) != '' ORDER BY rowid LIMIT ?",
+  ).all(cursor, limit);
+
+  const candidates = [];
+  for (const session of rows) {
+    const text = redact(summaryTurnText({ role: 'assistant', text: session.summary }), patterns);
+    if (!text) continue;
+    if (!PATTERNS.some((pattern) => pattern.test(text))) continue;
+    for (const sentence of sentences(text)) {
+      if (!PATTERNS.some((pattern) => pattern.test(sentence))) continue;
+      const clean = redact(sentence, patterns);
+      candidates.push({
+        key: `auto.${hashText(clean).slice(0, 12)}`,
+        scope: session.project_id ? 'project' : 'global',
+        project: session.project_id || null,
+        type: classify(clean),
+        title: clean.slice(0, 90),
+        text: clean,
+        source: `reflect:summary:${session.id}`,
+        sourceKind: 'summary',
+        sourceRef: session.id,
+      });
+    }
+  }
+
+  let created = 0;
+  if (!dryRun) {
+    for (const candidate of candidates) {
+      const existing = memoryDb.prepare('SELECT id FROM memories WHERE hash = ? LIMIT 1').get(hashText(candidate.text));
+      if (existing) continue;
+      const result = remember(memoryDb, {
+        scope: candidate.scope,
+        project: candidate.project || undefined,
+        type: candidate.type,
+        key: candidate.key,
+        title: candidate.title,
+        text: candidate.text,
+        status: 'proposed',
+        confidence: 0.45,
+        source: candidate.source,
+        sourceRef: candidate.sourceRef,
+        actor: 'reflect',
+        privatePatterns: patterns,
+      });
+      if (result.action === 'created') created += 1;
+    }
+    if (rows.length) metaSet(historyDb, 'reflect.summary.cursor', String(rows[rows.length - 1].rowid));
+  }
+
+  return {
+    processed: rows.length,
+    created,
+    candidates: candidates.slice(0, 50),
+    cursor: dryRun ? cursor : Number(metaGet(historyDb, 'reflect.summary.cursor', String(cursor))),
+    dryRun,
+    source: 'summary',
+    summaries,
+  };
+}
+
+export function reflect(memoryDb, historyDb, {
+  dryRun = false, limit = 500, privatePatterns, p, summaries: summariesConfig,
+} = {}) {
   const patterns = privatePatterns !== undefined ? privatePatterns : configuredPrivatePatterns();
+  const config = summariesConfig ?? configuredSummaries(p);
+  if (config.enabled) return reflectFromSummaries(memoryDb, historyDb, { dryRun, limit, patterns, config });
   const cursor = Number(metaGet(historyDb, 'reflect.cursor', '0')) || 0;
   const rows = historyDb.prepare("SELECT * FROM turns WHERE id > ? AND role = 'user' ORDER BY id LIMIT ?").all(cursor, limit);
   if (rows.length === 0) return { processed: 0, created: 0, candidates: [], cursor };
