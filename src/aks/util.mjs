@@ -61,7 +61,7 @@ export function parseArgs(argv) {
   const flags = {};
   const aliases = { '-n': '--limit', '-p': '--project', '-h': '--help', '-j': '--json' };
   const booleanFlags = new Set([
-    'help', 'json', 'brief', 'dry-run', 'apply', 'all', 'all-projects', 'pin', 'replace', 'force',
+    'help', 'json', 'brief', 'dry-run', 'apply', 'all', 'all-projects', 'pin', 'replace', 'force', 'include-tool',
     'offline', 'update', 'upgrade', 'vacuum', 'archive-auto-proposed', 'include-proposed', 'pinned',
     'conflicts', 'read', 'write', 'admin', 'blocking', 'accept', 'reject', 'opencode', 'claude-mem', 'claude-code',
     'purge', 'yes', 'quiet', 'full', 'helpful', 'wrong', 'require-failing-test', 'require-dor',

@@ -71,6 +71,7 @@ const TOOLS = [
         limit: { type: 'number' },
         days: { type: 'number' },
         project: { type: 'string' },
+        includeTool: { type: 'boolean', description: 'Include role=tool output turns; excluded from results by default' },
       },
       required: [],
     },

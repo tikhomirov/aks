@@ -151,7 +151,7 @@ Main:
   aks graph [--project ID|CODE] [--projects A,B] [--scope S] [--type T] [--status S] [--channel C] [--agent ID] [--days N] [--pinned] [--conflicts] [--search Q] [--limit N] [--json]
   aks get <id> [--full] [--json]
   aks forget <id> | aks resolve <id> [--reject] | aks feedback <id> --helpful|--wrong
-  aks history "question" [--brief] [--agent opencode] [--days N] [--limit N] [--json]
+  aks history "question" [--brief] [--agent opencode] [--role R] [--include-tool] [--days N] [--limit N] [--json]
   aks session <id>
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
   aks import markdown [files...] [--project id] [--dry-run]
@@ -1133,6 +1133,7 @@ export async function run(argv = process.argv.slice(2)) {
         agent: flags.agent,
         project,
         role: flags.role,
+        includeTool: flags['include-tool'] === true,
         days: numberFlag(flags, 'days'),
         limit: numberFlag(flags, 'limit'),
         maxTokens: numberFlag(flags, 'max-tokens'),

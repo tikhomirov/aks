@@ -1311,6 +1311,7 @@ export function historySearch(historyDb, input = {}) {
   if (input.agent) { filters.push('t.agent = ?'); args.push(input.agent); }
   if (input.project) { filters.push('t.project_id = ?'); args.push(input.project); }
   if (input.role) { filters.push('t.role = ?'); args.push(input.role); }
+  else if (input.includeTool !== true) { filters.push("t.role != 'tool'"); }
   if (input.days) { filters.push('t.ts >= ?'); args.push(now() - Number(input.days) * 86400000); }
   const fts = toFtsQuery(input.query);
   const limit = Math.max(1, Math.min(50, Number(input.limit ?? 5)));

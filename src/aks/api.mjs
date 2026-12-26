@@ -415,7 +415,7 @@ export function createKnowledgeStore({ home } = {}) {
       return buildGraph(db, input);
     },
     history(context, input = {}) {
-      allowKeys(input, ['query', 'brief', 'limit', 'maxTokens', 'days']);
+      allowKeys(input, ['query', 'brief', 'limit', 'maxTokens', 'days', 'includeTool']);
       validateBounds(input);
       const own = project(context);
       history ??= openHistory({ p });

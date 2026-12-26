@@ -150,6 +150,7 @@ function handleSearch(historyDb, params, cwd) {
     limit: params.limit ? Number(params.limit) : undefined,
     days: params.days ? Number(params.days) : undefined,
     project: params.project || params.projectId || params.project_id,
+    includeTool: params.includeTool === true || params.includeTool === 'true',
     cwd,
   };
   const result = historySearch(historyDb, input);

@@ -345,12 +345,14 @@ function queryHistory(p, params) {
     const days = daysRaw ? Number(daysRaw) : undefined;
     const limit = Math.max(1, Math.min(50, Number(params.get('limit') || 25)));
     const maxTokens = Number(params.get('maxTokens') || 8000);
+    const includeTool = params.get('includeTool') === 'true';
 
     const searchResult = historySearch(historyDb, {
       query,
       agent,
       project: projectId,
       role,
+      includeTool,
       days,
       limit,
       maxTokens,
