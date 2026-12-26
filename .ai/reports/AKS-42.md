@@ -106,9 +106,9 @@ Targeted-прогон `node --test --experimental-test-coverage tests/aks/archit
 - Исходный исполнитель: thr_dbfdtvrzsh (21–22.12.2026).
 - Запись доказательств и отчёт: thr_d8s3hi85n5 (текущий поток thr_d8s3hi85n5, родитель thr_gd7cwiid9v).
 - Ссылки: docs/architecture/BASELINE.md, docs/ux/ACCEPTANCE.md, docs/ux/AKS-42-REVIEW.md, tests/aks/contracts-v1.json.
-- Финальный коммит отчёта: 2b9775b (будет перезаписан фиксом фактов).
-- Arifact_id TDD: 999d855b90a838c39282c9c948943ec71ad8e8e9361a7a3bf78ba778cb4015d4 (текущий; обновится после фикс-коммита).
-- Run_id (task_runs,最終 артефакт):
+- Отчёт AKS-42: .ai/reports/AKS-42.md (коммит с фиксом фактов 7ed6d91).
+- Artifact_id TDD: 999d855b90a838c39282c9c948943ec71ad8e8e9361a7a3bf78ba778cb4015d4 (на момент фиксации; финальный — в task_runs).
+- Run_id (task_runs, финальный артефакт):
   - RED: run_my504jgw_89e9dfad — «AKS-42 report .ai/reports/AKS-42.md missing», failed, exit 1.
   - GREEN (a): run_my5085mh_ddc4132a — отчёт существует, pass.
   - GREEN (b): run_my508j1d_9d8a6eb9 — контракт модулей, pass.
