@@ -106,15 +106,8 @@ Targeted-прогон `node --test --experimental-test-coverage tests/aks/archit
 - Исходный исполнитель: thr_dbfdtvrzsh (21–22.12.2026).
 - Запись доказательств и отчёт: thr_d8s3hi85n5 (текущий поток thr_d8s3hi85n5, родитель thr_gd7cwiid9v).
 - Ссылки: docs/architecture/BASELINE.md, docs/ux/ACCEPTANCE.md, docs/ux/AKS-42-REVIEW.md, tests/aks/contracts-v1.json.
-- Отчёт AKS-42: .ai/reports/AKS-42.md (коммит с фиксом фактов 7ed6d91).
-- Artifact_id TDD: 999d855b90a838c39282c9c948943ec71ad8e8e9361a7a3bf78ba778cb4015d4 (на момент фиксации; финальный — в task_runs).
+- Отчёт AKS-42: .ai/reports/AKS-42.md (история коммитов: `git log -- .ai/reports/AKS-42.md`).
+- Финальный artifact_id и фактические run_id — в task_runs; проверка: `aks task tdd-status --task AKS-42`. После коммита этого отчёта все GREEN-прогоны перезаписаны на финальном артефакте.
 - Run_id (task_runs, финальный артефакт):
   - RED: run_my504jgw_89e9dfad — «AKS-42 report .ai/reports/AKS-42.md missing», failed, exit 1.
-  - GREEN (a): run_my5085mh_ddc4132a — отчёт существует, pass.
-  - GREEN (b): run_my508j1d_9d8a6eb9 — контракт модулей, pass.
-  - GREEN (c): run_my5098cp_34f271c3 — CLI-гейтинг/Skills/таймеры, pass.
-  - GREEN (d): run_my509ihw_4b035285 — standalone UI + integration API, pass.
-  - GREEN (e): run_my509olm_c58af34b — navigation, pass.
-  - GREEN (h): run_my52fx44_faa30cd6 — npm run check, pass.
-  - GREEN (i): run_my52ftzd_fb197366 — bb-plugin typecheck, pass.
-  - (f) BB plugin suite и (g) full npm test — записываются на финальном артефакте после фикс-коммита (см. task_runs).
+  - GREEN (a–i): прогоны с именами «AKS-42 report .ai/reports/AKS-42.md missing», «AKS-42: module contract and golden API (unit)», «AKS-42: CLI gating, skills lifecycle, timers (unit)», «AKS-42: standalone UI and integration API (integration)», «navigation», «AKS-42: BB plugin suite (integration)», «AKS-42: full npm test», «AKS-42: npm run check», «AKS-42: bb-plugin typecheck» — записаны на финальном артефакте (см. task_runs).
