@@ -1,21 +1,43 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureConfig, openHistory, openMemory } from './db.mjs';
 import { historySearch, historyStats, showSession } from './modules/history/index.mjs';
 import { listConflicts, memoryStats, resolveMemory } from './modules/memory/index.mjs';
 import { doctor } from './modules/operations/doctor.mjs';
 import { currentProject, listProjects, projectById, projectSummary } from './modules/projects/index.mjs';
-import { listTasks } from './modules/tasks/index.mjs';
+import { listTasks, getTask, listTaskComments, listTaskArtifacts } from './modules/tasks/index.mjs';
+import { listStrategies, listPlans } from './modules/strategy/index.mjs';
+import { SKILL_CATEGORIES } from './modules/skills/categories.mjs';
+import { listSkillsWithCategory } from './modules/skills/index.mjs';
+import { readUiModules, changeUiModules } from './ui-modules.mjs';
+import { queryIntegrations } from './ui-integrations.mjs';
+import { queryGraph } from './ui-graph.mjs';
+import { assertModuleAvailable } from './modules.mjs';
+import { queryOverview } from './ui-overview.mjs';
+import { createUiMemory, createUiTask, updateUiTask, editUiTask } from './ui-actions.mjs';
 import { paths } from './paths.mjs';
 import { now, toFtsQuery } from './util.mjs';
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 8788;
+const UI_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'ui-dist');
+function readBuiltIndex() {
+  try {
+    const html = fs.readFileSync(path.join(UI_DIST, 'index.html'), 'utf8');
+    if (html.includes('data-aks-ui')) return html;
+    return html.replace('<body', '<body data-aks-ui="2"');
+  } catch {
+    return null;
+  }
+}
 const MAX_BODY = 256 * 1024;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 const HTML_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "connect-src 'self'",
   "img-src 'self' data:",
@@ -29,6 +51,10 @@ export function isLoopbackHost(host) {
 
 function originAllowed(req) {
   const origin = req.headers.origin;
+  if (origin === 'null') return false;
+  try {
+    if (!isLoopbackHost(new URL('http://' + req.headers.host).hostname)) return false;
+  } catch { return false; }
   if (origin && origin !== 'null') {
     try {
       const parsed = new URL(origin);
@@ -160,7 +186,7 @@ function queryProposed(p, projectParam) {
     if (projectParam && projectParam !== 'all' && !project) {
       return { items: [], conflicts: [], skillDrafts: [], project: null };
     }
-    const filters = ["m.status = 'proposed'"];
+    const filters = ["m.status = 'proposed'", "m.channel <> 'private'"];
     const args = [];
     if (project) {
       filters.push('m.project_id = ?');
@@ -170,12 +196,14 @@ function queryProposed(p, projectParam) {
       SELECT m.*, p.code AS project_code, p.name AS project_name, s.title AS supersedes_title
       FROM memories m
       LEFT JOIN projects p ON p.id = m.project_id
-      LEFT JOIN memories s ON s.id = m.supersedes_id
+      LEFT JOIN memories s ON s.id = m.supersedes_id AND s.channel <> 'private'
       WHERE ${filters.join(' AND ')}
       ORDER BY m.updated_at DESC, m.id DESC
       LIMIT 200
     `).all(...args);
-    const conflicts = listConflicts(memoryDb, { projectId: project?.id ?? null });
+    const visible = memoryDb.prepare("SELECT id FROM memories WHERE id = ? AND channel <> 'private'");
+    const conflicts = listConflicts(memoryDb, { projectId: project?.id ?? null })
+      .filter(c => visible.get(c.left_id) && visible.get(c.right_id));
     let skillDrafts = [];
     try {
       skillDrafts = memoryDb.prepare("SELECT id, name, scope, description, updated_at FROM skills WHERE status = 'draft' ORDER BY updated_at DESC LIMIT 50").all();
@@ -202,7 +230,7 @@ function queryMemory(p, params) {
     if (!isAll && !project) {
       return { items: [], project: null, total: 0 };
     }
-    const filters = [];
+    const filters = ["m.channel <> 'private'"];
     const args = [];
     if (project) {
       filters.push('m.project_id = ?');
@@ -226,36 +254,28 @@ function queryMemory(p, params) {
     const query = (params.get('query') || params.get('q') || '').trim();
     const limit = Math.max(1, Math.min(200, Number(params.get('limit') || 50)));
     const fts = toFtsQuery(query);
-    let rows;
+    const offset = Math.max(0, Math.trunc(Number(params.get('offset')) || 0));
     if (fts) {
-      rows = memoryDb.prepare(`
-        SELECT m.*, p.code AS project_code, p.name AS project_name
-        FROM memory_fts
-        JOIN memories m ON m.id = memory_fts.rowid
-        LEFT JOIN projects p ON p.id = m.project_id
-        WHERE memory_fts MATCH ?
-          ${filters.length ? `AND ${filters.join(' AND ')}` : ''}
-        ORDER BY bm25(memory_fts), m.updated_at DESC
-        LIMIT ?
-      `).all(fts, ...args, limit);
-    } else {
-      if (query) {
-        filters.push('(m.title LIKE ? OR m.body LIKE ? OR m.key LIKE ?)');
-        const pattern = `%${query}%`;
-        args.push(pattern, pattern, pattern);
-      }
-      rows = memoryDb.prepare(`
-        SELECT m.*, p.code AS project_code, p.name AS project_name
-        FROM memories m
-        LEFT JOIN projects p ON p.id = m.project_id
-        ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
-        ORDER BY m.pinned DESC, m.updated_at DESC, m.id DESC
-        LIMIT ?
-      `).all(...args, limit);
+      filters.push('memory_fts MATCH ?');
+      args.push(fts);
+    } else if (query) {
+      filters.push('(m.title LIKE ? OR m.body LIKE ? OR m.key LIKE ?)');
+      const pattern = `%${query}%`;
+      args.push(pattern, pattern, pattern);
     }
+    const source = `FROM memories m ${fts ? 'JOIN memory_fts ON m.id = memory_fts.rowid' : ''}`;
+    const where = `WHERE ${filters.join(' AND ')}`;
+    const order = fts ? 'bm25(memory_fts)' : 'm.pinned DESC';
+    const rows = memoryDb.prepare(`
+      SELECT m.*, p.code AS project_code, p.name AS project_name
+      ${source} LEFT JOIN projects p ON p.id = m.project_id
+      ${where} ORDER BY ${order}, m.updated_at DESC, m.id DESC
+      LIMIT ? OFFSET ?
+    `).all(...args, limit, offset);
+    const { total } = memoryDb.prepare(`SELECT COUNT(*) AS total ${source} ${where}`).get(...args);
     return {
       items: rows,
-      total: rows.length,
+      total,
       project: project ? projectSummary(memoryDb, project) : null,
     };
   } finally {
@@ -273,6 +293,85 @@ function queryProjects(p) {
   }
 }
 
+function queryTasks(p, params, cwd) {
+  const memoryDb = openMemory({ readOnly: true, p });
+  try {
+    const projectParam = params.get('project') || '';
+    const project = projectParam && projectParam !== 'all' ? projectById(memoryDb, projectParam) : null;
+    if (projectParam && projectParam !== 'all' && !project) return { items: [], project: null };
+    let target = project;
+    if (!target && !projectParam) {
+      try { target = currentProject(memoryDb, { cwd, create: false, touch: false }); } catch { target = null; }
+    }
+    if (!target) {
+      // all projects
+      const projects = listProjects(memoryDb);
+      const items = projects.flatMap((proj) => listTasks(memoryDb, proj).map((task) => ({ ...task, project_code: proj.code, project_name: proj.name })));
+      return { items, project: null };
+    }
+    const rows = listTasks(memoryDb, target);
+    return { items: rows.map((t) => ({ ...t, project_code: target.code, project_name: target.name })), project: projectSummary(memoryDb, target) };
+  } finally {
+    memoryDb.close();
+  }
+}
+
+function queryTask(p, idParam, params, cwd) {
+  const memoryDb = openMemory({ readOnly: true, p });
+  try {
+    const projectParam = params.get('project') || '';
+    const project = projectParam && projectParam !== 'all' ? projectById(memoryDb, projectParam) : null;
+    if (projectParam && projectParam !== 'all' && !project) return null;
+    const target = project || (!projectParam && currentProject(memoryDb, { cwd, create: false, touch: false }))
+      || projectById(memoryDb, idParam.split('-')[0]);
+    if (!target || target.archived_at) return null;
+    const task = memoryDb.prepare('SELECT id FROM tasks WHERE id = ? AND project_id = ?').get(idParam.toUpperCase(), target.id);
+    if (!task) return null;
+    const scope = { project: target, taskId: task.id };
+    return {
+      task: { ...getTask(memoryDb, target, task.id), project_code: target.code, project_name: target.name,
+        comments: listTaskComments(memoryDb, scope), artifacts: listTaskArtifacts(memoryDb, scope) },
+      project: projectSummary(memoryDb, target),
+    };
+  } finally {
+    memoryDb.close();
+  }
+}
+
+function queryStrategy(p, params) {
+  const memoryDb = openMemory({ readOnly: true, p });
+  try {
+    const projectParam = params.get('project') || '';
+    const project = projectParam && projectParam !== 'all' ? projectById(memoryDb, projectParam) : null;
+    if (projectParam && projectParam !== 'all' && !project) return { strategies: [], plans: [], project: null };
+    const projectId = project?.id ?? null;
+    const strategies = listStrategies(memoryDb, { projectId });
+    const plans = listPlans(memoryDb, { projectId });
+    return { strategies, plans, project: project ? projectSummary(memoryDb, project) : null };
+  } finally {
+    memoryDb.close();
+  }
+}
+
+function querySkills(p, params) {
+  const memoryDb = openMemory({ readOnly: true, p });
+  try {
+    const rows = listSkillsWithCategory(memoryDb, {});
+    const requested = params.get('project');
+    const project = resolveProjectFilter(memoryDb, requested);
+    if (requested && requested !== 'all' && !project) return { items: [] };
+    const local = memoryDb.prepare(`
+      SELECT s.*, p.name AS project_name, p.code AS project_code, 'project' AS scope
+      FROM project_skills s JOIN projects p ON p.id = s.project_id
+      WHERE p.archived_at IS NULL ${project ? 'AND s.project_id = ?' : ''}
+      ORDER BY s.name
+    `).all(...(project ? [project.id] : []));
+    return { items: [...local, ...rows], categories: Object.fromEntries(SKILL_CATEGORIES.map(c => [c.id, c.title])) };
+  } finally {
+    memoryDb.close();
+  }
+}
+
 function queryProjectTimeline(p, idParam) {
   const memoryDb = openMemory({ readOnly: true, p });
   const historyDb = openHistory({ readOnly: true, p });
@@ -281,12 +380,12 @@ function queryProjectTimeline(p, idParam) {
     if (!project) return null;
     const memories = memoryDb.prepare(`
       SELECT id, scope, type, key, title, status, confidence, created_at, updated_at
-      FROM memories WHERE project_id = ?
+      FROM memories WHERE project_id = ? AND channel <> 'private'
       ORDER BY updated_at DESC LIMIT 50
     `).all(project.id);
     let tasks = [];
     try {
-      tasks = listTasks(memoryDb, project).slice(0, 30);
+      tasks = listTasks(memoryDb, project).sort((a, b) => b.updated_at - a.updated_at).slice(0, 30);
     } catch {
       tasks = [];
     }
@@ -297,19 +396,19 @@ function queryProjectTimeline(p, idParam) {
     `).all(project.id);
     const events = [
       ...memories.map((m) => ({
-        kind: 'memory',
+        kind: 'memory', id: m.id,
         at: m.updated_at,
         title: `m_${m.id} [${m.status}] ${m.title}`,
         detail: `${m.scope}/${m.type} · key=${m.key}`,
       })),
       ...tasks.map((t) => ({
-        kind: 'task',
+        kind: 'task', id: t.id,
         at: t.updated_at ?? t.created_at,
         title: `${t.id} [${t.status}] ${t.description}`,
         detail: [t.role, t.assignee].filter(Boolean).join(' · '),
       })),
       ...sessions.map((s) => ({
-        kind: 'session',
+        kind: 'session', id: s.id,
         at: s.started_at ?? 0,
         title: `${s.agent}: ${s.title || s.id}`,
         detail: s.model || s.id,
@@ -347,7 +446,7 @@ function queryHistory(p, params) {
     const maxTokens = Number(params.get('maxTokens') || 8000);
     const includeTool = params.get('includeTool') === 'true';
 
-    const searchResult = historySearch(historyDb, {
+    const searchResult = params.get('view') === 'sessions' ? { items: [] } : historySearch(historyDb, {
       query,
       agent,
       project: projectId,
@@ -363,17 +462,22 @@ function queryHistory(p, params) {
     const sessionArgs = [];
     if (agent) { sessionFilters.push('agent = ?'); sessionArgs.push(agent); }
     if (projectId) { sessionFilters.push('project_id = ?'); sessionArgs.push(projectId); }
+    const agents = historyDb.prepare(`SELECT DISTINCT agent FROM sessions ${projectId ? 'WHERE project_id = ?' : ''} ORDER BY agent`)
+      .all(...(projectId ? [projectId] : [])).map(row => row.agent);
+    const offset = Math.max(0, Math.trunc(Number(params.get('offset')) || 0));
     const sessions = historyDb.prepare(`
       SELECT id, agent, project_id, title, model, started_at, ended_at, created_at
       FROM sessions
       ${sessionFilters.length ? `WHERE ${sessionFilters.join(' AND ')}` : ''}
       ORDER BY COALESCE(started_at, created_at) DESC
-      LIMIT 30
-    `).all(...sessionArgs);
+      LIMIT 30 OFFSET ?
+    `).all(...sessionArgs, offset);
+    const { total } = historyDb.prepare(`SELECT COUNT(*) AS total FROM sessions
+      ${sessionFilters.length ? 'WHERE ' + sessionFilters.join(' AND ') : ''}`).get(...sessionArgs);
 
     return {
       ...searchResult,
-      sessions,
+      sessions, agents, total,
     };
   } finally {
     historyDb.close();
@@ -381,482 +485,10 @@ function queryHistory(p, params) {
   }
 }
 
-function renderHtml() {
-  return `<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AKS UI — Локальная панель памяти и истории</title>
-<style>
-  :root {
-    --bg: #f6f7f9;
-    --surface: #ffffff;
-    --border: #dfe3ea;
-    --text: #17202b;
-    --muted: #5a6577;
-    --accent: #0f62fe;
-    --accent-soft: #e8f0ff;
-    --ok: #137333;
-    --ok-soft: #e6f4ea;
-    --warn: #b06000;
-    --warn-soft: #fef7e0;
-    --err: #c5221f;
-    --err-soft: #fce8e6;
-    --radius: 10px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f141b;
-      --surface: #171e28;
-      --border: #2a3444;
-      --text: #e6edf3;
-      --muted: #8b98a9;
-      --accent: #58a6ff;
-      --accent-soft: #1a2d47;
-      --ok: #3fb950;
-      --ok-soft: #142f1e;
-      --warn: #d29922;
-      --warn-soft: #312511;
-      --err: #f85149;
-      --err-soft: #3a1618;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.45; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 16px; }
-  body.embed .wrap { max-width: 100%; padding: 10px; }
-  body.embed header { margin-bottom: 10px; padding-bottom: 8px; }
-  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand h1 { margin: 0; font-size: 18px; font-weight: 650; }
-  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
-  .badge.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-  .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
-  .badge.error { background: var(--err-soft); color: var(--err); border-color: transparent; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  select, input, button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
-  button { cursor: pointer; font-weight: 500; }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  button.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
-  button.danger { background: var(--err); color: #fff; border-color: var(--err); }
-  nav.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
-  nav.tabs button { padding: 7px 14px; border-radius: 8px; background: var(--surface); }
-  nav.tabs button.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
-  .stat-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
-  .muted { color: var(--muted); font-size: 12px; }
-  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-  .list { display: flex; flex-direction: column; gap: 10px; }
-  .item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
-  .item-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-  .item-title { font-weight: 600; }
-  .item-body { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--text); }
-  .actions { display: flex; gap: 8px; margin-top: 10px; }
-  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  .filter-bar input[type="search"] { flex: 1 1 240px; }
-  .split { display: grid; grid-template-columns: 320px 1fr; gap: 12px; }
-  @media (max-width: 780px) { .split { grid-template-columns: 1fr; } }
-  .empty { padding: 24px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: var(--radius); }
-  .toast { position: fixed; right: 16px; bottom: 16px; background: var(--surface); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.16); display: none; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-</style>
-</head>
-<body data-aks-ui="1">
-<div class="wrap">
-  <header>
-    <div class="brand">
-      <h1>AKS UI</h1>
-      <span id="health-pill" class="badge">Загрузка...</span>
-    </div>
-    <div class="controls">
-      <label class="muted">Проект:
-        <select id="project-select">
-          <option value="all">Все проекты</option>
-        </select>
-      </label>
-      <button id="refresh-btn" type="button">Обновить</button>
-    </div>
-  </header>
-
-  <nav class="tabs" role="tablist">
-    <button type="button" data-tab="health" class="active">Здоровье</button>
-    <button type="button" data-tab="queue">Очередь <span id="queue-count" class="badge">0</span></button>
-    <button type="button" data-tab="history">История и поиск</button>
-    <button type="button" data-tab="projects">Память по проектам</button>
-  </nav>
-
-  <main id="view"></main>
-</div>
-<div id="toast" class="toast"></div>
-<script>
-(() => {
-  const qs = new URLSearchParams(location.search);
-  if (qs.get('embed') === '1' || location.pathname === '/embed') document.body.classList.add('embed');
-
-  const state = {
-    tab: ['health', 'queue', 'history', 'projects'].includes(qs.get('tab')) ? qs.get('tab') : 'health',
-    project: qs.get('project') || 'all',
-    health: null,
-    projects: [],
-    proposed: { items: [], conflicts: [], skillDrafts: [] },
-    history: { items: [], sessions: [] },
-    selectedSession: null,
-    projectMemory: { items: [] },
-    projectTimeline: null,
-    memoryStatus: 'active',
-    memoryQuery: '',
-    historyQuery: '',
-    historyAgent: '',
-    historyDays: '30',
-  };
-
-  const view = document.getElementById('view');
-  const projectSelect = document.getElementById('project-select');
-  const healthPill = document.getElementById('health-pill');
-  const queueCount = document.getElementById('queue-count');
-  const toastEl = document.getElementById('toast');
-
-  function esc(v) {
-    return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-  function fmtTime(ms) {
-    if (!ms) return '—';
-    const d = new Date(Number(ms));
-    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('ru-RU');
-  }
-  function notify(msg) {
-    toastEl.textContent = msg;
-    toastEl.style.display = 'block';
-    clearTimeout(notify._t);
-    notify._t = setTimeout(() => { toastEl.style.display = 'none'; }, 2800);
-  }
-  async function api(url, opts) {
-    const res = await fetch(url, opts);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    return data;
-  }
-
-  async function loadMeta() {
-    const [health, projData] = await Promise.all([
-      api('/api/health' + (state.project !== 'all' ? '?project=' + encodeURIComponent(state.project) : '')),
-      api('/api/projects'),
-    ]);
-    state.health = health;
-    state.projects = projData.projects || [];
-    const currentVal = state.project;
-    projectSelect.innerHTML = '<option value="all">Все проекты</option>' +
-      state.projects.map((p) => '<option value="' + esc(p.code || p.id) + '">' + esc((p.code ? p.code + ' — ' : '') + p.name) + '</option>').join('');
-    if ([...projectSelect.options].some((o) => o.value === currentVal)) projectSelect.value = currentVal;
-    healthPill.textContent = health.ok ? ('OK · warn: ' + health.warnings) : ('Ошибки: ' + health.errors);
-    healthPill.className = 'badge ' + (health.errors > 0 ? 'error' : (health.warnings > 0 ? 'warn' : 'ok'));
-    queueCount.textContent = String(health.queue?.proposed ?? 0);
-  }
-
-  async function loadTab() {
-    if (state.tab === 'health') {
-      await loadMeta();
-    } else if (state.tab === 'queue') {
-      const q = state.project !== 'all' ? ('?project=' + encodeURIComponent(state.project)) : '';
-      state.proposed = await api('/api/proposed' + q);
-    } else if (state.tab === 'history') {
-      const sp = new URLSearchParams();
-      if (state.historyQuery) sp.set('query', state.historyQuery);
-      if (state.historyAgent) sp.set('agent', state.historyAgent);
-      if (state.historyDays) sp.set('days', state.historyDays);
-      if (state.project !== 'all') sp.set('project', state.project);
-      sp.set('limit', '30');
-      state.history = await api('/api/history?' + sp.toString());
-    } else if (state.tab === 'projects') {
-      const sp = new URLSearchParams();
-      sp.set('project', state.project || 'all');
-      sp.set('status', state.memoryStatus || 'active');
-      if (state.memoryQuery) sp.set('query', state.memoryQuery);
-      sp.set('limit', '80');
-      state.projectMemory = await api('/api/memory?' + sp.toString());
-      state.projectTimeline = state.project && state.project !== 'all'
-        ? await api('/api/projects/' + encodeURIComponent(state.project) + '/timeline')
-        : null;
-    }
-    render();
-  }
-
-  function renderHealth() {
-    const h = state.health;
-    if (!h) return '<div class="empty">Нет данных</div>';
-    return \`
-      <div class="grid">
-        <div class="card"><div class="muted">Всего записей памяти</div><div class="stat-val">\${esc(h.memoryStats?.total ?? 0)}</div></div>
-        <div class="card"><div class="muted">В очереди proposed</div><div class="stat-val">\${esc(h.queue?.proposed ?? 0)}</div></div>
-        <div class="card"><div class="muted">Сессий / ходов истории</div><div class="stat-val">\${esc(h.historyStats?.sessions ?? 0)} / \${esc(h.historyStats?.turns ?? 0)}</div></div>
-        <div class="card"><div class="muted">Проектов / конфликтов</div><div class="stat-val">\${esc(h.projects ?? 0)} / \${esc(h.queue?.conflicts ?? 0)}</div></div>
-      </div>
-      <div class="card">
-        <h3>Здоровье импорта по агентам</h3>
-        <div class="list">
-          \${(h.import || []).map((row) => \`
-            <div class="row">
-              <div><b>\${esc(row.agent)}</b> <span class="muted">\${esc(row.detail)}</span></div>
-              <span class="badge \${esc(row.status)}">\${esc(row.status)}</span>
-            </div>
-          \`).join('') || '<div class="muted">Нет данных импорта</div>'}
-        </div>
-      </div>
-      <div class="card">
-        <h3>Диагностика doctor</h3>
-        <div class="list">
-          \${(h.checks || []).map((c) => \`
-            <div class="row">
-              <div><code>\${esc(c.name)}</code> <span class="muted">\${esc(c.detail)}</span></div>
-              <span class="badge \${esc(c.status)}">\${esc(c.status)}</span>
-            </div>
-          \`).join('')}
-        </div>
-      </div>
-    \`;
-  }
-
-  function renderQueue() {
-    const items = state.proposed.items || [];
-    const conflicts = state.proposed.conflicts || [];
-    return \`
-      <div class="card">
-        <div class="row">
-          <div><b>Очередь proposed</b> <span class="muted">(\${items.length})</span></div>
-          <div class="muted">Открытых конфликтов: \${conflicts.length} · Черновиков навыков: \${(state.proposed.skillDrafts || []).length}</div>
-        </div>
-      </div>
-      <div class="list">
-        \${items.length ? items.map((m) => \`
-          <div class="item" data-memory-id="\${esc(m.id)}">
-            <div class="item-head">
-              <div>
-                <span class="badge">\${esc(m.scope)}/\${esc(m.type)}</span>
-                \${m.project_code ? '<span class="badge">' + esc(m.project_code) + '</span>' : ''}
-                <span class="item-title">m_\${esc(m.id)} — \${esc(m.title)}</span>
-              </div>
-              <span class="muted">\${fmtTime(m.updated_at)} · key=\${esc(m.key)}</span>
-            </div>
-            <div class="item-body">\${esc(m.body)}</div>
-            \${m.supersedes_title ? '<div class="muted">Заменяет: ' + esc(m.supersedes_title) + '</div>' : ''}
-            <div class="actions">
-              <button type="button" class="ok" data-action="accept" data-id="\${esc(m.id)}">Принять (accept)</button>
-              <button type="button" class="danger" data-action="reject" data-id="\${esc(m.id)}">Отклонить (reject)</button>
-            </div>
-          </div>
-        \`).join('') : '<div class="empty">Очередь proposed пуста</div>'}
-      </div>
-    \`;
-  }
-
-  function renderHistory() {
-    const items = state.history.items || [];
-    const sessions = state.history.sessions || [];
-    return \`
-      <form id="history-form" class="filter-bar">
-        <input type="search" id="history-q" placeholder="Поиск по диалогам (FTS5)..." value="\${esc(state.historyQuery)}">
-        <select id="history-agent">
-          <option value="">Все агенты</option>
-          \${['opencode', 'claude-code', 'codex', 'pi', 'claude-mem'].map((a) => '<option value="' + a + '"' + (state.historyAgent === a ? ' selected' : '') + '>' + a + '</option>').join('')}
-        </select>
-        <input type="number" id="history-days" min="1" max="3650" value="\${esc(state.historyDays)}" style="width:90px" title="Дней">
-        <button type="submit" class="primary">Найти</button>
-      </form>
-      <div class="split">
-        <div class="card">
-          <h3>Сессии (\${sessions.length})</h3>
-          <div class="list">
-            \${sessions.map((s) => \`
-              <button type="button" data-session-id="\${esc(s.id)}" style="text-align:left">
-                <div><b>\${esc(s.agent)}</b> · \${esc(s.title || s.id)}</div>
-                <div class="muted">\${fmtTime(s.started_at || s.created_at)}</div>
-              </button>
-            \`).join('') || '<div class="muted">Сессий нет</div>'}
-          </div>
-        </div>
-        <div>
-          \${state.selectedSession ? \`
-            <div class="card">
-              <div class="row">
-                <b>Сессия \${esc(state.selectedSession.session.id)} (\${esc(state.selectedSession.session.agent)})</b>
-                <button type="button" id="close-session">Закрыть</button>
-              </div>
-              <div class="list" style="margin-top:10px">
-                \${(state.selectedSession.turns || []).map((t) => \`
-                  <div class="item"><div class="muted">[\${esc(t.role)}] \${fmtTime(t.ts)}</div><div class="item-body">\${esc(t.text)}</div></div>
-                \`).join('')}
-              </div>
-            </div>
-          \` : ''}
-          <div class="list">
-            \${items.length ? items.map((row) => \`
-              <div class="item">
-                <div class="item-head">
-                  <span><b>\${esc(row.agent)}</b> · \${esc(row.role)}</span>
-                  <span class="muted">\${fmtTime(row.ts)} · <a href="#" data-session-id="\${esc(row.session_id)}">\${esc(row.session_id)}</a></span>
-                </div>
-                <div class="item-body">\${esc(row.text)}</div>
-              </div>
-            \`).join('') : '<div class="empty">Совпадений в истории не найдено</div>'}
-          </div>
-        </div>
-      </div>
-    \`;
-  }
-
-  function renderProjects() {
-    const items = state.projectMemory.items || [];
-    const tl = state.projectTimeline;
-    return \`
-      <form id="memory-form" class="filter-bar">
-        <input type="search" id="memory-q" placeholder="Фильтр памяти..." value="\${esc(state.memoryQuery)}">
-        <select id="memory-status">
-          \${['active', 'proposed', 'disputed', 'archived', 'all'].map((s) => '<option value="' + s + '"' + (state.memoryStatus === s ? ' selected' : '') + '>' + s + '</option>').join('')}
-        </select>
-        <button type="submit" class="primary">Фильтр</button>
-      </form>
-      <div class="split">
-        <div class="card">
-          <h3>Проекты (\${state.projects.length})</h3>
-          <div class="list">
-            \${state.projects.map((p) => \`
-              <button type="button" data-pick-project="\${esc(p.code || p.id)}" style="text-align:left">
-                <div><b>\${esc(p.code || p.id)}</b> — \${esc(p.name)}</div>
-                <div class="muted">память: \${esc(JSON.stringify(p.memory || {}))} · задач: \${esc(p.tasks?.total ?? 0)}</div>
-              </button>
-            \`).join('') || '<div class="muted">Проекты не зарегистрированы</div>'}
-          </div>
-        </div>
-        <div>
-          \${tl ? \`
-            <div class="card">
-              <h3>Хронология проекта \${esc(tl.project.code || tl.project.name)}</h3>
-              <div class="list">
-                \${(tl.events || []).slice(0, 15).map((ev) => \`
-                  <div class="row"><div><span class="badge">\${esc(ev.kind)}</span> \${esc(ev.title)}</div><span class="muted">\${fmtTime(ev.at)}</span></div>
-                \`).join('') || '<div class="muted">Событий нет</div>'}
-              </div>
-            </div>
-          \` : ''}
-          <div class="list">
-            \${items.length ? items.map((m) => \`
-              <div class="item">
-                <div class="item-head">
-                  <div>
-                    <span class="badge">\${esc(m.scope)}/\${esc(m.type)}</span>
-                    <span class="badge">\${esc(m.status)}</span>
-                    \${m.project_code ? '<span class="badge">' + esc(m.project_code) + '</span>' : ''}
-                    <span class="item-title">m_\${esc(m.id)} — \${esc(m.title)}</span>
-                  </div>
-                  <span class="muted">\${fmtTime(m.updated_at)}</span>
-                </div>
-                <div class="item-body">\${esc(m.body)}</div>
-              </div>
-            \`).join('') : '<div class="empty">Записей памяти не найдено</div>'}
-          </div>
-        </div>
-      </div>
-    \`;
-  }
-
-  function render() {
-    document.querySelectorAll('nav.tabs button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.tab === state.tab);
-    });
-    if (state.tab === 'health') view.innerHTML = renderHealth();
-    else if (state.tab === 'queue') view.innerHTML = renderQueue();
-    else if (state.tab === 'history') view.innerHTML = renderHistory();
-    else view.innerHTML = renderProjects();
-  }
-
-  document.querySelectorAll('nav.tabs button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.tab = btn.dataset.tab;
-      loadTab().catch((e) => notify(e.message));
-    });
-  });
-
-  projectSelect.addEventListener('change', () => {
-    state.project = projectSelect.value;
-    state.selectedSession = null;
-    loadMeta().then(loadTab).catch((e) => notify(e.message));
-  });
-
-  document.getElementById('refresh-btn').addEventListener('click', () => {
-    loadMeta().then(loadTab).catch((e) => notify(e.message));
-  });
-
-  view.addEventListener('click', async (event) => {
-    const actionBtn = event.target.closest('button[data-action]');
-    if (actionBtn) {
-      const id = actionBtn.dataset.id;
-      const action = actionBtn.dataset.action;
-      try {
-        await api('/api/proposed/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
-        notify(action === 'accept' ? 'Запись принята' : 'Запись отклонена');
-        await loadMeta();
-        await loadTab();
-      } catch (e) {
-        notify(e.message);
-      }
-      return;
-    }
-    const sessEl = event.target.closest('[data-session-id]');
-    if (sessEl) {
-      event.preventDefault();
-      try {
-        state.selectedSession = await api('/api/sessions/' + encodeURIComponent(sessEl.dataset.sessionId));
-        render();
-      } catch (e) {
-        notify(e.message);
-      }
-      return;
-    }
-    if (event.target.id === 'close-session') {
-      state.selectedSession = null;
-      render();
-      return;
-    }
-    const projBtn = event.target.closest('[data-pick-project]');
-    if (projBtn) {
-      state.project = projBtn.dataset.pickProject;
-      projectSelect.value = state.project;
-      loadMeta().then(loadTab).catch((e) => notify(e.message));
-    }
-  });
-
-  view.addEventListener('submit', (event) => {
-    if (event.target.id === 'history-form') {
-      event.preventDefault();
-      state.historyQuery = document.getElementById('history-q').value;
-      state.historyAgent = document.getElementById('history-agent').value;
-      state.historyDays = document.getElementById('history-days').value;
-      loadTab().catch((e) => notify(e.message));
-    } else if (event.target.id === 'memory-form') {
-      event.preventDefault();
-      state.memoryQuery = document.getElementById('memory-q').value;
-      state.memoryStatus = document.getElementById('memory-status').value;
-      loadTab().catch((e) => notify(e.message));
-    }
-  });
-
-  loadMeta().then(loadTab).catch((e) => {
-    view.innerHTML = '<div class="empty">Ошибка загрузки: ' + esc(e.message) + '</div>';
-  });
-})();
-</script>
-</body>
-</html>`;
-}
-
 export function createUiHandler(options = {}) {
   const p = options.p || options.paths || paths();
   const cwd = options.cwd || process.cwd();
-  const html = renderHtml();
+  const html = readBuiltIndex();
 
   return async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
@@ -869,6 +501,7 @@ export function createUiHandler(options = {}) {
 
     try {
       if (req.method === 'GET' && (pathname === '/' || pathname === '/embed' || pathname === '/ui')) {
+        if (!html) return sendError(res, 503, 'Сборка интерфейса отсутствует. Выполните npm --prefix ui run build.');
         sendHtml(res, 200, html);
         return;
       }
@@ -876,6 +509,48 @@ export function createUiHandler(options = {}) {
       if (req.method === 'GET' && (pathname === '/api/health' || pathname === '/health')) {
         sendJson(res, 200, queryHealth(p, cwd, url.searchParams.get('project')));
         return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/overview') {
+        return sendJson(res, 200, queryOverview(p, url.searchParams));
+      }
+
+      if (req.method === 'GET' && pathname === '/api/modules') return sendJson(res, 200, readUiModules(p, url.searchParams));
+      if (req.method === 'GET' && pathname === '/api/integrations') return sendJson(res, 200, queryIntegrations(p, url.searchParams));
+      if (req.method === 'GET' && pathname === '/api/graph') return sendJson(res, 200, queryGraph(p, url.searchParams));
+
+      const changeStatus = pathname.match(/^\/api\/tasks\/([^/]+)\/(status|assign|comments)$/);
+      if (req.method === 'POST' && (changeStatus || pathname === '/api/modules' || pathname === '/api/tasks' || pathname === '/api/memory')) {
+        if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+          return sendError(res, 415, 'Ожидается application/json');
+        }
+        const body = await readJsonBody(req);
+        if (pathname === '/api/modules') return sendJson(res, 200, changeUiModules(p, body));
+        if (changeStatus) {
+          const id = decodeURIComponent(changeStatus[1]);
+          const op = changeStatus[2];
+          const result = op === 'status' ? updateUiTask(p, id, body) : editUiTask(p, id, op, body);
+          return sendJson(res, 200, result);
+        }
+        if (pathname === '/api/tasks') return sendJson(res, 201, createUiTask(p, body));
+        return sendJson(res, 201, createUiMemory(p, body));
+      }
+
+      const memoryMatch = pathname.match(/^\/api\/memory\/(\d+)$/);
+      if (req.method === 'GET' && memoryMatch) {
+        const db = openMemory({ readOnly: true, p });
+        try {
+          const memory = db.prepare(`
+            SELECT m.*, p.code AS project_code, p.name AS project_name, s.title AS supersedes_title
+            FROM memories m LEFT JOIN projects p ON p.id = m.project_id
+            LEFT JOIN memories s ON s.id = m.supersedes_id AND s.channel <> 'private'
+            WHERE m.id = ? AND m.channel <> 'private'
+          `).get(Number(memoryMatch[1]));
+          if (!memory) return sendError(res, 404, 'Запись не найдена.');
+          return sendJson(res, 200, { memory });
+        } finally {
+          db.close();
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/proposed') {
@@ -892,6 +567,10 @@ export function createUiHandler(options = {}) {
         const actor = String(body.actor || 'ui');
         const memoryDb = openMemory({ p });
         try {
+          const current = memoryDb.prepare("SELECT status, project_id FROM memories WHERE id = ? AND channel <> 'private'").get(id);
+          if (!current) return sendError(res, 404, 'Запись не найдена.');
+          if (current.status !== 'proposed') return sendError(res, 409, 'Запись уже рассмотрена. Обновите список.');
+          assertModuleAvailable(p, 'memory', current.project_id);
           const memory = resolveMemory(memoryDb, id, { accept, actor });
           if (!memory) {
             sendError(res, 404, `Memory not found: m_${id}`);
@@ -921,7 +600,11 @@ export function createUiHandler(options = {}) {
             sendError(res, 404, `Session not found: ${sessionId}`);
             return;
           }
-          sendJson(res, 200, session);
+          const { total } = historyDb.prepare('SELECT COUNT(*) AS total FROM turns WHERE session_id = ?').get(sessionId);
+          const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset')) || 0));
+          if (offset > 0) session.turns = historyDb.prepare('SELECT * FROM turns WHERE session_id = ? ORDER BY ts, id LIMIT ? OFFSET ?')
+            .all(sessionId, session.turns.length, offset);
+          sendJson(res, 200, { ...session, total });
         } finally {
           historyDb.close();
         }
@@ -950,6 +633,48 @@ export function createUiHandler(options = {}) {
         return;
       }
 
+      if (req.method === 'GET' && (pathname === '/api/tasks' || pathname === '/api/tasks/list')) {
+        sendJson(res, 200, queryTasks(p, url.searchParams, cwd));
+        return;
+      }
+
+      const taskDetailMatch = pathname.match(/^\/api\/tasks\/(.+)$/);
+      if (req.method === 'GET' && taskDetailMatch && taskDetailMatch[1] !== 'list') {
+        const taskId = decodeURIComponent(taskDetailMatch[1]);
+        const result = queryTask(p, taskId, url.searchParams, cwd);
+        if (!result) { sendError(res, 404, `Task not found: ${taskId}`); return; }
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/strategy') {
+        sendJson(res, 200, queryStrategy(p, url.searchParams));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/skills') {
+        sendJson(res, 200, querySkills(p, url.searchParams));
+        return;
+      }
+
+      // Only local files emitted by Vite are served.
+      if (req.method === 'GET' && pathname.startsWith('/assets/')) {
+        const rel = pathname.replace(/^\/+/, '');
+        const filePath = path.join(UI_DIST, rel);
+        if (filePath.startsWith(UI_DIST) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          const ext = path.extname(filePath).toLowerCase();
+          const type = ext === '.js' ? 'application/javascript; charset=utf-8'
+            : ext === '.css' ? 'text/css; charset=utf-8'
+            : ext === '.woff2' ? 'font/woff2'
+            : ext === '.svg' ? 'image/svg+xml'
+            : ext === '.map' ? 'application/json; charset=utf-8'
+            : 'application/octet-stream';
+          res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+          fs.createReadStream(filePath).pipe(res);
+          return;
+        }
+      }
+
       sendError(res, 404, `Not found: ${pathname}`);
     } catch (error) {
       const status = error?.message === 'Request body too large' ? 413 : 400;
@@ -965,6 +690,8 @@ export async function startUi(options = {}) {
   }
   const p = options.p || options.paths || paths();
   ensureConfig(p);
+  if (!fs.existsSync(p.memoryDb)) openMemory({ p }).close();
+  if (!fs.existsSync(p.historyDb)) openHistory({ p }).close();
   const rawPort = options.port !== undefined && options.port !== null ? Number(options.port) : DEFAULT_PORT;
   const port = Number.isFinite(rawPort) ? rawPort : DEFAULT_PORT;
 
