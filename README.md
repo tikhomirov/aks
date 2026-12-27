@@ -2,7 +2,7 @@
 
 # AKS — Agent Knowledge System
 
-[Standalone MCP profiles and compatibility](docs/architecture/BASELINE.md) · `aks modules`
+CLI, integrations and `aks modules`
 
 > [!NOTE]
 > **Beta · Active development.** Features and interfaces may change.
@@ -72,7 +72,7 @@ With `--agents claude`, `aks init` registers the local marketplace and installs/
 
 ### Codex and ChatGPT desktop
 
-The same plugin folder includes a Codex manifest (`.codex-plugin/plugin.json`), shared icons (`assets/logo.png`, `assets/composer-icon.png`) and a Codex repository marketplace (`.agents/plugins/marketplace.json`). Add it with `codex plugin marketplace add /path/to/aks` or `codex plugin marketplace add tikhomirov/aks`, then install `aks@aks`. The plugin is also discoverable from a checkout opened in ChatGPT/Codex desktop; restart the app after updating. Codex rollout transcripts are parsed by `aks ingest --claude-code` as well.
+The same plugin folder includes a Codex manifest (`.codex-plugin/plugin.json`), shared icons (`assets/logo.png`, `assets/composer-icon.png`) and a Codex repository marketplace (`.agents/plugins/marketplace.json` in a local checkout). Add it with `codex plugin marketplace add /path/to/aks` or `codex plugin marketplace add tikhomirov/aks`, then install `aks@aks`. The plugin is also discoverable from a checkout opened in ChatGPT/Codex desktop; restart the app after updating. Codex rollout transcripts are parsed by `aks ingest --claude-code` as well.
 
 For the OpenAI/ChatGPT public directory, `npm run plugin:package:openai` builds `dist/aks-openai-plugin-<version>.zip` (portable root `plugin.json`, `mcp.json`, skill, icons, bundled runtime, no lifecycle hooks). See [plugin README](plugin/claude-code/README.md) for details.
 
@@ -98,6 +98,13 @@ Use the [CLI guide](docs/aks.md) for commands, [roles and workflows](docs/aks-wo
 | You need managed multi-user storage, a remote vector index at scale, or a ready-made RAG service | Use a service built for that purpose. AKS is not a drop-in replacement. |
 
 Local SQLite does not mean your agent stays offline. A configured remote model or integration may receive the context you send to it. Try AKS with non-sensitive data first and do not store credentials in memory.
+
+## Repository access
+
+Only the public surface is tracked in git and shipped in the npm package:
+
+- Public: `README.md`, `LICENSE`, `AGENTS.md`, `bin/`, `src/`, `tests/check.mjs`, `install.sh`, `Makefile`, `docs/` (user docs and assets), `skills/catalog.json`, `skills/sources.json`, `.claude-plugin/`, `plugin/` (plugin manifests, hooks, assets, scripts and the vendored plugin runtime), `package.json`.
+- Local-only (gitignored, not part of the npm package): `.ai/`, `docs/architecture/`, `.github/`, `skills/internal/`, `.agents/`.
 
 ## Development
 

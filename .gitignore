@@ -18,6 +18,15 @@ coverage/
 tmp/
 .tmp/
 
+# Local-only AKS state and internal development files.
+# These are not part of the public access: they stay on disk but are
+# not tracked in git and are excluded from the npm package.
+.ai/
+docs/architecture/
+.github/
+skills/internal/
+.agents/
+
 # bb-project-folders:gitignore:start
 # OS & editors
 .DS_Store

@@ -44,7 +44,7 @@ Manual marketplace route: `/plugin marketplace add tikhomirov/aks` then `/plugin
 
 ### Codex / ChatGPT desktop
 
-The plugin ships a Codex compatibility manifest (`.codex-plugin/plugin.json`), the AKS logo (`assets/logo.png`, `assets/composer-icon.png`) and a repository marketplace (`.agents/plugins/marketplace.json`).
+The plugin ships a Codex compatibility manifest (`.codex-plugin/plugin.json`), the AKS logo (`assets/logo.png`, `assets/composer-icon.png`) and a repository marketplace (`.agents/plugins/marketplace.json` in a local checkout).
 
 From the repository checkout:
 
@@ -55,7 +55,7 @@ codex plugin add aks@aks
 
 Or add from GitHub after pushing: `codex plugin marketplace add tikhomirov/aks`.
 
-ChatGPT/Codex desktop can also discover the repository marketplace at `.agents/plugins/marketplace.json` (or the legacy `.claude-plugin/marketplace.json`) when the project is opened. Restart the desktop app after updating the plugin files.
+ChatGPT/Codex desktop can also discover the repository marketplace at `.agents/plugins/marketplace.json` in a local checkout (or the legacy `.claude-plugin/marketplace.json`) when the project is opened. Restart the desktop app after updating the plugin files.
 
 ### ChatGPT / OpenAI public directory
 

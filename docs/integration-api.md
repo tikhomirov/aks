@@ -46,9 +46,8 @@ files (`paths`, `util`, `db`, `registry`, `modules`) do not import domain
 modules. Integrations remain in `src/aks/integrations/` and are owned by the
 `integrations` module (CLI `tracker`/`docs`, tracker tables and
 `tracker_cloud_read`). Profiles (`aks modules ...`) gate module-owned CLI
-commands, MCP tools and timers without deleting data. See
-`docs/architecture/BASELINE.md` and `docs/architecture/FILE-MAP.md` for the
-module contract and migration state.
+commands, MCP tools and timers without deleting data. See the module layout
+under `src/aks/modules/` for the module contract and migration state.
 
 ## Two independent binding layers
 

@@ -214,9 +214,10 @@ aks project skills sync
 
 ### Встроенные и внешние источники
 
-- `skills/internal/` — системные навыки AKS, включая `grill-me`, `tdd-protocol`,
-  `tdd-test-writer`, `tdd-implementer`, `verifier`, `quality-gate`, `task-protocol`,
-  `skills-protocol`, `memory-protocol`, `ai-docs-setup`.
+- `skills/internal/` — системные навыки AKS (локальный каталог, не публикуется),
+  включая `grill-me`, `tdd-protocol`, `tdd-test-writer`, `tdd-implementer`,
+  `verifier`, `quality-gate`, `task-protocol`, `skills-protocol`,
+  `memory-protocol`, `ai-docs-setup`.
 - `skills/sources.json` содержит источник `mattpocock/skills`
   (`https://github.com/mattpocock/skills.git`, ref `main`, `origin: external`) с
   `include`/`exclude`: подключаются инженерные и продуктовые навыки, но исключаются
