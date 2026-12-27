@@ -4,7 +4,7 @@ Generated from AKS. Do not edit manually.
 
 | ID | Description | Status |
 |---|---|---|
-| AKS-1 | TDD: интеграция AKS с BB через отдельный плагин | in progress |
+| AKS-1 | TDD: интеграция AKS с BB через отдельный плагин | done |
 | AKS-2 | Единая айдентика AKS: баннер и иконка в стиле плагина, первый релиз v1.1.0 | done |
 | AKS-3 | Полностью перерисовать баннер AKS с нуля | done |
 | AKS-4 | TDD hooks, DoR/DoD gates and BB integration | done |
@@ -53,5 +53,18 @@ Generated from AKS. Do not edit manually.
 | AKS-47 | T2: Hook-рантайм и ingest истории Claude Code в AKS (AKS-45) | cancelled |
 | AKS-48 | T3: aks init: автоустановка плагина Claude и отключение claude-mem (AKS-45) | cancelled |
 | AKS-49 | T4: uninstall/doctor/docs для плагина Claude Code (AKS-45) | cancelled |
-| AKS-50 | Верификация фактов документа «Верификация AKS» на копиях БД, без правок | blocked |
-| AKS-51 | В5 передача задачи между агентами | in progress |
+| AKS-50 | Верификация фактов документа «Верификация AKS» на копиях БД, без правок | done |
+| AKS-51 | P0: надёжный ingest --all — Д1 изоляция сбоев, Д6 Claude Code без --file, Д7 Codex/Pi | done |
+| AKS-52 | P0: Д2 — плагин Claude Code из чистого клона (yaml dist) + archive-тест | done |
+| AKS-53 | P0: Д3–Д5 — tool_result и isMeta не считаются словами человека в reflect | done |
+| AKS-54 | P1: применение retentionDays и privatePatterns в ядре AKS | done |
+| AKS-55 | P0: doctor показывает здоровье импорта, плагина и политик | done |
+| AKS-56 | Backfill: импорт пропущенных сессий в живую БД исправленным ingest + doctor ok | done |
+| AKS-57 | bb-plugin-aks: синхронизация вендорного ядра AKS до текущего HEAD + тесты | done |
+| AKS-58 | P1: сводки сессий, стартовый указатель, reflect из сводок (без обязательной LLM) | done |
+| AKS-59 | P1: поиск по истории без tool-шума по умолчанию | done |
+| AKS-60 | Закрытие пробелов верификации В2,В4–В13, §4/§5 вживую где возможно | done |
+| AKS-61 | P2: aks ui — отдельный локальный веб-интерфейс AKS | done |
+| AKS-62 | P2: агенты без собственных логов — сбор AKS отдельной БД только в этом случае | done |
+| AKS-63 | P2: сервер AKS с API+токеном, локальная БД по умолчанию | done |
+| AKS-64 | P0: пустые/metadata-only транскрипты Claude Code не должны ронять ingest-источник | done |
