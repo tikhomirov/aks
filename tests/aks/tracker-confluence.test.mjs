@@ -15,7 +15,7 @@ import { bindDocProject, docsPush, docsStatus } from '../../src/aks/integrations
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const bin = fileURLToPath(new URL('../../bin/aks', import.meta.url));
-const AKS22_REPORT = path.join(REPO_ROOT, '.ai', 'reports', 'AKS-22.md');
+const AKS22_REPORT = path.join(REPO_ROOT, 'tests', 'fixtures', 'aks-22-report.md');
 const TOKEN = 'confluence-pat-secret-1234567890';
 const BASIC_SECRET = 'confluence-basic-secret-0987654321';
 const BASE = 'http://127.0.0.1:4010';
@@ -516,7 +516,7 @@ test('unit confluence converter renders safe storage xhtml for markdown fixtures
   assert.match(storage, /&lt;script&gt;/);
 });
 
-test('unit confluence converter converts real AKS-22 report deterministically', () => {
+test('unit confluence converter converts AKS-22 report fixture deterministically', () => {
   const markdown = fs.readFileSync(AKS22_REPORT, 'utf8');
   const first = markdownToStorage(markdown);
   const second = markdownToStorage(markdown);
@@ -1434,7 +1434,7 @@ test('integration docs binding does not break tracker status and doctor', async 
   }
 });
 
-test('integration loopback confluence pushes real AKS-22 report updates and detects conflict', async () => {
+test('integration loopback confluence pushes AKS-22 report fixture updates and detects conflict', async () => {
   const s = makeSandbox({ accountBase: 'http://127.0.0.1:4010', taskId: null });
   const loopbackSecret = 'confluence-loopback-secret-abcdef123456';
   let server = null;
