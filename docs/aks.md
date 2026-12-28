@@ -451,7 +451,7 @@ aks serve [--port N] [--host 127.0.0.1] [--token T]
 ```bash
 TOKEN=$(node -e "console.log(require('./config.json')?.server?.token)" 2>/dev/null || echo serve-local-token)
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/health
-# {"ok":true,"status":"ok","version":"1.3.0","service":"aks","time":...}
+# {"ok":true,"status":"ok","version":"1.4.0","service":"aks","time":...}
 ```
 
 ## Areas and isolation

@@ -128,7 +128,7 @@ import { importFromTracker, runQueuedTrackerSyncJob, runQueuedTrackerSyncJobs, s
 import { listTrackerConflicts, resolveTrackerConflict } from './integrations/conflicts.mjs';
 import { bindDocProject, docsPull, docsPush, docsStatus } from './integrations/docs.mjs';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CLAUDE_HOOK_COMMAND = 'hook';
 
 const HELP = `aks — Agent Knowledge System

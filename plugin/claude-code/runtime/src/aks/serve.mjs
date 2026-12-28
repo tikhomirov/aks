@@ -243,7 +243,7 @@ export function startServe(options = {}) {
     try {
       // health
       if (['/health', '/healthz', '/status', '/api/health', '/api/healthz', '/api/status'].includes(pathname)) {
-        sendJson(res, 200, { ok: true, status: 'ok', version: '1.3.0', service: 'aks', time: Date.now() });
+        sendJson(res, 200, { ok: true, status: 'ok', version: '1.4.0', service: 'aks', time: Date.now() });
         return;
       }
 
