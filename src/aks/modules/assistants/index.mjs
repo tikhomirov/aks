@@ -15,7 +15,8 @@ const base = Object.fromEntries(Object.entries(defaults.roles).map(([id, role]) 
   return [id, { ...role, profile: id, operations: operationsFor(id),
     instructions: mode.replace('{{hierarchy}}', hierarchy)
       .replace('{{delegation}}', read('common/delegation')).replace('{{supervision}}', read('common/supervision')),
-    handoff: section('spawn') ?? mode }];
+    handoff: section('spawn') ?? mode,
+    standalone: section('standalone') ?? mode }];
 }));
 
 // Local configuration may specialize duties but never widen its base profile's authority.
@@ -53,11 +54,15 @@ export function assertAssistantOperation(roles, id, operation) {
 export function assistantPrompt(roles, id = defaults.defaultRole, { host = 'standalone', handoff = false } = {}) {
   const role = roles[id];
   if (!role) throw Error('Unknown assistant role: ' + id);
+  // Assembly glue, not instructions: the Role/Caste header joins the catalog
+  // boundaries, and the strategist text names the host (BB -> host) so the
+  // same template serves standalone and BB deliveries. Instruction bodies stay
+  // in prompts/ templates.
   const header = 'Role: ' + id + ' | Caste: ' + role.caste + '\n' + role.boundaries;
   if (role.profile === 'strategist') return header + '\n\n' + role.instructions.replace('Режим BB', 'Режим хоста');
   if (host === 'bb' && role.profile === 'orchestrator') return header + '\n\n' + role.instructions;
   const duties = role.profile === 'orchestrator'
-    ? 'Уточни цель и критерии приёмки, согласуй план и распределение работы. Передавай поручения доступным исполнителям, собирай доказательства, контролируй цикл до проверки результата и отчёта.'
+    ? role.standalone
     : (handoff ? role.handoff : role.instructions);
   return [header, hierarchy, duties].join('\n\n');
 }
@@ -65,6 +70,8 @@ export function assistantPrompt(roles, id = defaults.defaultRole, { host = 'stan
 // Serializable contract for hosts whose configuration hook is synchronous.
 export function assistantDelivery(roles = resolveAssistants()) {
   return Object.fromEntries(Object.entries(roles).map(([id, role]) => {
+    // Header glue only (Role/Caste + catalog boundaries); instruction text is
+    // assembled from prompts/ templates above.
     const header = 'Role: ' + id + ' | Caste: ' + role.caste + '\n' + role.boundaries;
     const mode = ['strategist', 'orchestrator'].includes(role.profile)
       ? assistantPrompt(roles, id, { host: 'bb' })
