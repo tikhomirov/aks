@@ -24,6 +24,7 @@ import {
   getStrategy,
   listPlans,
   listStrategies,
+  writeStrategyFile,
 } from './modules/strategy/index.mjs';
 import {
   closeCycle,
@@ -480,6 +481,11 @@ export function createKnowledgeStore({ home } = {}) {
       const row = getStrategy(db, requiredPositiveInt(input.id, 'Strategy ID'));
       if (!row || row.project_id !== own.id) throw new Error(`Strategy not found: ${input.id}`);
       return row;
+    },
+    strategyFileWrite(context, input = {}) {
+      allowKeys(input, ['content']);
+      const own = project(context);
+      return writeStrategyFile(own, { content: input.content });
     },
     planCreate(context, input = {}) {
       allowKeys(input, ['strategyId', 'title', 'goal', 'scope', 'assumptions', 'risks', 'rollbackPlan', 'status']);

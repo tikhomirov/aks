@@ -23,9 +23,10 @@
         "aks_get",
         "aks_history",
         "aks_project_status",
-        "aks_tracker_status"
+        "aks_tracker_status",
+        "aks_strategy_file"
       ],
-      "readOnlyCode": false,
+      "readOnlyCode": true,
       "readOnlyMemory": true
     },
     "orchestrator": {

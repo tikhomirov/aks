@@ -403,6 +403,11 @@ aks assistants prompt [role]     # системный промпт роли (п�
 
 - Базовые роли: `strategist` (elite), `orchestrator`, `planner`, `architect` (management),
   `test-writer`, `implementer`, `verifier`, `researcher` (workers).
+- `strategist` работает в принудительном режиме только чтения (`readOnlyCode: true`):
+  прямые правки файлов блокируются хостом (Plan-режим провайдера). Единственная
+  разрешённая запись — корневой `STRATEGY.md` через операцию `strategy_file_write`
+  (в BB — инструмент `aks_strategy_file`, принимает только `content`; путь всегда
+  `<корень проекта>/STRATEGY.md`, симлинки отвергаются).
 - Пользовательские роли: `assistants.json` в каталоге конфигурации AKS
   (`~/.config/aks/assistants.json`; при `AKS_HOME` — `<AKS_HOME>/config/assistants.json`) —
   объект по ID роли с полями `profile`, `caste`, `boundaries`; ID должен подходить под

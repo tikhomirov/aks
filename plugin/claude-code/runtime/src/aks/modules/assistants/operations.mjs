@@ -20,7 +20,7 @@ const ORCHESTRATOR_OPERATIONS = new Set([
   'tracker_sync', 'tracker_resolve',
 ]);
 const ROLE_OPERATION_POLICY = {
-  strategist: new Set(ROLE_READ_OPERATIONS),
+  strategist: new Set([...ROLE_READ_OPERATIONS, 'strategy_file_write']),
   orchestrator: ORCHESTRATOR_OPERATIONS,
   planner: new Set([
     ...ROLE_READ_OPERATIONS,

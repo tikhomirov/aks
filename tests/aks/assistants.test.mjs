@@ -31,3 +31,37 @@ test('standalone and BB resolve the same custom role and mandatory boundaries', 
   } finally { store.close(); }
   assert.equal(assistantPrompt(catalog, 'strategist').match(/^## [1-5]\./gm).length, 5);
 });
+
+test('strategist writes only the root STRATEGY.md through strategy_file_write', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-strategist-'));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'aks-strategist-project-'));
+  t.after(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+  const store = createKnowledgeStore({ home });
+  t.after(() => store.close());
+  const project = store.bindProject({ serverId: 'server', externalProjectId: 'strat', name: 'Strat', path: workspace, code: 'STR' });
+  const context = { projectId: project.id, agentId: 'astra', role: 'strategist' };
+  const catalog = assistantCatalog(paths({ home }));
+  assert.equal(catalog.strategist.readOnlyCode, true);
+  assert.equal(catalog.strategist.readOnlyMemory, true);
+  assert.ok(catalog.strategist.tools.includes('aks_strategy_file'));
+  const content = '# STRATEGY.md — Мастер-стратегия проекта\n\n**Текущий этап — 1.**\n';
+  const result = store.strategyFileWrite(context, { content });
+  assert.deepEqual(result, { path: 'STRATEGY.md', bytes: Buffer.byteLength(content, 'utf8') });
+  assert.equal(fs.readFileSync(path.join(workspace, 'STRATEGY.md'), 'utf8'), content);
+  assert.deepEqual(fs.readdirSync(workspace), ['STRATEGY.md']);
+  assert.throws(() => store.strategyFileWrite(context, { content, path: '/tmp/evil.md' }), /Unsupported parameter: path/);
+  assert.throws(() => store.strategyFileWrite(context, { content: '   ' }), /content is required/i);
+  for (const role of ['orchestrator', 'planner', 'architect', 'test-writer', 'implementer', 'verifier', 'researcher']) {
+    assert.throws(() => store.strategyFileWrite({ ...context, role }, { content }),
+      /not allowed to perform operation strategy_file_write/);
+  }
+  const outside = path.join(home, 'outside.md');
+  fs.writeFileSync(outside, 'untouched');
+  fs.rmSync(path.join(workspace, 'STRATEGY.md'));
+  fs.symlinkSync(outside, path.join(workspace, 'STRATEGY.md'));
+  assert.throws(() => store.strategyFileWrite(context, { content }), /symlink/i);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'untouched');
+});

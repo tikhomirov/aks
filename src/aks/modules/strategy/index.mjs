@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { now } from '../../util.mjs';
 import { transaction } from '../../db.mjs';
 
@@ -129,4 +131,24 @@ export function listPlans(db, { projectId = null, status = null, strategyId = nu
 export function getPlan(db, id) {
   const row = db.prepare('SELECT * FROM plans WHERE id = ?').get(Number(id));
   return row ?? null;
+}
+
+
+// Strategist's only permitted write: the project root STRATEGY.md. The path is
+// derived from the trusted project/workspace context, never from model input,
+// so callers can supply content only.
+export function writeStrategyFile(project, { content } = {}) {
+  if (!project?.path) throw new Error('Project path is required to write STRATEGY.md');
+  if (typeof content !== 'string' || !content.trim()) throw new Error('STRATEGY.md content is required');
+  if (content.length > 200000) throw new Error('STRATEGY.md content is too large (max 200000 characters)');
+  const root = path.resolve(project.path);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`Project root does not exist: ${root}`);
+  const target = path.join(root, 'STRATEGY.md');
+  let existing = null;
+  try { existing = fs.lstatSync(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (existing?.isSymbolicLink()) throw new Error('Refusing to write STRATEGY.md through a symlink');
+  if (existing && !existing.isFile()) throw new Error('STRATEGY.md is not a regular file');
+  const body = content.endsWith('\n') ? content : content + '\n';
+  fs.writeFileSync(target, body, 'utf8');
+  return { path: 'STRATEGY.md', bytes: Buffer.byteLength(body, 'utf8') };
 }

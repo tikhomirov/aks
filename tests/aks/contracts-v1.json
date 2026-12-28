@@ -42,6 +42,7 @@
     "semanticStatus",
     "semanticUpdate",
     "strategyCreate",
+    "strategyFileWrite",
     "strategyGet",
     "strategyList",
     "taskArtifactAdd",
