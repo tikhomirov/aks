@@ -181,9 +181,10 @@ test('skills module disable hides CLI and MCP surfaces, re-enable restores them 
   assert.equal(catalog.tools.some(tool => tool.name.startsWith('skills_')), false);
   assert.equal(direct.isError, true);
   assert.match(direct.content[0].text, /disabled/);
-  const help = cli(['help']);
-  assert.equal(/^  aks (?:project )?skills(?:\s|$)/m.test(help), false);
-  assert.equal(/^  aks selftest \| aks uninstall/m.test(help), true);
+  const help = cli(['help', '--all']);
+  assert.equal(/^\s+skills\s+/m.test(help), false);
+  assert.match(help, /\bselftest\b/);
+  assert.match(help, /\buninstall\b/);
   assert.equal(skillCount(), 1);
   assert.equal(fs.existsSync(learned.path), true);
 
@@ -198,7 +199,7 @@ test('skills module disable hides CLI and MCP surfaces, re-enable restores them 
   );
   assert.equal(call.isError, undefined);
   assert.match(call.content[0].text, /pilot-skill/);
-  assert.equal(/^  aks skills /m.test(cli(['help'])), true);
+  assert.equal(/^\s+skills\s+/m.test(cli(['help', '--all'])), true);
   assert.equal(skillCount(), 1);
   assert.equal(fs.existsSync(learned.path), true);
 });

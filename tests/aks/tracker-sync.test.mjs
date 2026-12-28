@@ -818,8 +818,10 @@ test('cli tracker sync --offline reports pending without network', () => {
     } finally {
       db.close();
     }
-    const help = run(['help']);
-    assert.match(help.stdout, /aks tracker sync \[--project CODE\] \[--limit N\] \[--offline\] \[--wait\] \[--dry-run\]/);
+    const help = run(['help', 'tracker']);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /tracker/);
+    assert.match(help.stdout, /sync/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

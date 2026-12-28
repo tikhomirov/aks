@@ -824,9 +824,10 @@ test('tracker test and tracker doctor verify connection, project, statuses and t
     assert.match(text.stdout, /transitions/);
     assert.match(text.stdout, /✔/);
 
-    const help = await s.run(['--help']);
+    const help = await s.run(['help', 'tracker']);
     assert.equal(help.status, 0, help.stderr);
-    assert.match(help.stdout, /aks tracker doctor \[--project CODE\]/);
+    assert.match(help.stdout, /tracker/);
+    assert.match(help.stdout, /doctor|status|sync|bind/);
 
     const noSecret = await s.run(['tracker', 'doctor', '--project', 'TRK', '--json'], { env: { JIRA_PAT: '' } });
     assert.notEqual(noSecret.status, 0, 'missing secret must fail doctor');

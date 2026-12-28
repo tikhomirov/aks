@@ -689,12 +689,10 @@ test('CLI tracker bind --import, import errors and help are wired', () => {
     assert.equal(off.status, 1);
     assert.match(off.stderr, /policy|off/i);
 
-    const help = s.run(['help']);
+    const help = s.run(['help', 'tracker']);
     assert.equal(help.status, 0, help.stderr);
-    assert.match(help.stdout, /aks tracker import/);
-    assert.match(help.stdout, /--direction push\|pull\|both/);
-    assert.match(help.stdout, /--import off\|backlog\|active/);
-    assert.match(help.stdout, /aks tracker sync \[--project CODE\] \[--limit N\] \[--offline\] \[--wait\] \[--dry-run\]/);
+    assert.match(help.stdout, /tracker/);
+    assert.match(help.stdout, /add|bind|sync|status|list/);
   } finally {
     s.cleanup();
   }

@@ -421,7 +421,7 @@ test('CLI comments and artifacts support JSON, text, delete confirmation and hel
   fs.mkdirSync(path.join(s.project, 'Reports'), { recursive: true });
   fs.writeFileSync(path.join(s.project, 'Reports', 'cli.txt'), 'CLI artifact\n');
 
-  const help = s.run(['--help']);
+  const help = s.run(['help', 'task']);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /task comment add/);
   assert.match(help.stdout, /task artifact add/);

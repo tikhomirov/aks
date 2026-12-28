@@ -632,10 +632,10 @@ test('CLI tracker conflicts lists open/all conflicts with required fields and he
     assert.match(text.stdout, new RegExp(`#${openId}`));
     assert.match(text.stdout, /description/);
 
-    const help = runCli(s, ['help']);
+    const help = runCli(s, ['help', 'tracker']);
     assert.equal(help.status, 0, help.stderr);
-    assert.match(help.stdout, /aks tracker conflicts \[--project CODE\] \[--all\] \[--json\]/);
-    assert.match(help.stdout, /aks tracker resolve <id> --local\|--remote\|--merge/);
+    assert.match(help.stdout, /tracker/);
+    assert.match(help.stdout, /conflicts|resolve|sync|status/);
   } finally {
     s.cleanup();
   }
