@@ -307,7 +307,7 @@ CREATE INDEX IF NOT EXISTS memory_claims_expires_idx ON memory_claims(status, ex
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
   name TEXT,
-  role TEXT NOT NULL CHECK (role IN ('human', 'strategist', 'planner', 'orchestrator', 'test-writer', 'implementer', 'verifier', 'worker')),
+  role TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL

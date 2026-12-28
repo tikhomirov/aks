@@ -6,6 +6,7 @@ import { approxTokens, writeFileAtomic } from '../../util.mjs';
 export const BOOTSTRAP = `# AKS: memory and work
 
 - Memory is local: \`aks\`. Do not invent the past: empty search — honestly say «not found».
+- In an AKS assistant session load the assigned contract with \`aks assistants prompt <role>\` (default: orchestrator).
 - Solve simple tasks right away. Do not load memory without a request.
 - Prefer AKS tools available in this session (\`aks_*\` in BB; \`memory_recall\`, \`memory_remember\`, \`history_search\` in OpenCode MCP). Use the \`aks\` CLI only when no AKS tools are available.
 - Past decision or preference: recall AKS memory with \`query\` and \`brief\`.

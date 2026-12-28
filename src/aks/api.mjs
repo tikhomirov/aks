@@ -1,3 +1,4 @@
+import { assistantCatalog, assertAssistantOperation } from './modules/assistants/index.mjs';
 import { loadConfig, openMemory, openHistory, updateConfig } from './db.mjs';
 import { canMemory } from './modules/access/index.mjs';
 import { memoryMetrics as computeMemoryMetrics, reindexEmbeddings, semanticConfig } from './modules/models/semantic.mjs';
@@ -178,7 +179,7 @@ export function createKnowledgeStore({ home } = {}) {
     memory.links = memory.links.filter((link) => visible(context, getMemory(db, link.id)));
     return memory;
   };
-  return {
+  const store = {
     version: API_VERSION,
     close() { history?.close(); db.close(); },
     resolveProject({ serverId, externalProjectId }) {
@@ -927,4 +928,17 @@ export function createKnowledgeStore({ home } = {}) {
       });
     },
   };
+  // These API methods accept a trusted actor context as their first argument.
+  // Infrastructure and human-facing methods have different signatures.
+  const roles = assistantCatalog(p);
+  for (const name of Object.keys(store)) {
+    if (!/^(task|strategy|plan|cycle|decision|projectSkill|handoff$|claim$|release$)/.test(name)) continue;
+    const dispatch = store[name];
+    const operation = name.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase());
+    store[name] = (context, ...args) => {
+      if (context?.role && context.role !== 'worker') assertAssistantOperation(roles, context.role, operation);
+      return dispatch(context, ...args);
+    };
+  }
+  return store;
 }

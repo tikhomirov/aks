@@ -56,16 +56,16 @@ test('read global rule does not grant replace or forget; unauthorized writes lea
 
 test('agent proposes global and domain drafts; active changes stay with human or explicit grant', (t) => {
   const { home, store, contextA, a } = fixture(t);
-  const strategist = { ...contextA, role: 'strategist', agentId: 'agent-strategist' };
-  const draft = store.remember(strategist, { scope: 'global', key: 'proposal.rule', text: 'Proposed global rule', type: 'rule' });
+  const coordinator = { ...contextA, role: 'orchestrator', agentId: 'agent-orchestrator' };
+  const draft = store.remember(coordinator, { scope: 'global', key: 'proposal.rule', text: 'Proposed global rule', type: 'rule' });
   assert.equal(draft.memory.status, 'proposed', 'agent global remember without active grant becomes a draft proposal');
-  assert.throws(() => store.remember(strategist, {
+  assert.throws(() => store.remember(coordinator, {
     scope: 'global', key: 'active.rule', text: 'Active global rule', type: 'rule', status: 'active',
   }), /access denied/i);
 
-  const draftDomain = store.remember(strategist, { scope: 'domain', domain: 'php', key: 'proposal.domain', text: 'Proposed php rule', type: 'rule' });
+  const draftDomain = store.remember(coordinator, { scope: 'domain', domain: 'php', key: 'proposal.domain', text: 'Proposed php rule', type: 'rule' });
   assert.equal(draftDomain.memory.status, 'proposed');
-  assert.throws(() => store.remember({ ...contextA, role: 'strategist' }, {
+  assert.throws(() => store.remember({ ...contextA, role: 'orchestrator' }, {
     scope: 'domain', domain: 'js', key: 'wrong.domain', text: 'Domain not in project', type: 'rule',
   }), /domain/i, 'domain membership comes from the trusted project context');
 

@@ -1,11 +1,13 @@
-export const AGENT_ROLES = ['human', 'strategist', 'planner', 'orchestrator', 'test-writer', 'implementer', 'verifier', 'worker'];
+import { defaults, assistantCatalog } from '../assistants/index.mjs';
+export const AGENT_ROLES = ['human', 'worker', ...Object.keys(defaults.roles)];
 export const MEMORY_ACTIONS = ['read', 'create', 'draft', 'promote', 'replace', 'forget', 'write', 'admin'];
 export const MEMORY_SCOPES = ['global', 'domain', 'project', 'task', 'agent'];
 
 const ALL_SCOPES = [...MEMORY_SCOPES];
 const WRITE_SCOPES = {
   human: ALL_SCOPES,
-  strategist: ['project', 'task'],
+  strategist: [],
+  architect: ['project', 'task'],
   planner: ['project', 'task'],
   orchestrator: ['project', 'task', 'agent'],
   'test-writer': ['project', 'task', 'agent'],
@@ -18,7 +20,8 @@ const WRITE_SCOPES = {
 // domain rules without an explicit human grant.
 const DRAFT_SCOPES = {
   human: ALL_SCOPES,
-  strategist: ['global', 'domain', 'project', 'task'],
+  strategist: [],
+  architect: ['project', 'task'],
   planner: ['project', 'task'],
   orchestrator: ['global', 'domain', 'project', 'task', 'agent'],
   'test-writer': ['project', 'task', 'agent'],
@@ -37,6 +40,7 @@ function normalizeAction(action) {
 }
 
 export function defaultPermission(role, scope, action) {
+  if (!AGENT_ROLES.includes(role)) role = assistantCatalog()[role]?.profile;
   const actionName = normalizeAction(action);
   if (role === 'human') return true;
   if (actionName === 'read') return true;
@@ -105,6 +109,7 @@ export function canMemory(db, { agentId, role = null, projectId = null, scope, c
   }
   if (agent.status !== 'active') return false;
   const effectiveRole = role || agent.role;
+  if ((effectiveRole === 'strategist' || (!AGENT_ROLES.includes(effectiveRole) && assistantCatalog()[effectiveRole]?.profile === 'strategist')) && actionName !== 'read') return false;
   const row = permissionRow(db, agent.id, projectId ?? '', scope, channel);
   if (row) return rowAllows(row, actionName);
   return defaultPermission(effectiveRole, scope, actionName);
@@ -113,7 +118,7 @@ export function canMemory(db, { agentId, role = null, projectId = null, scope, c
 export function registerAgent(db, { id, role, name = null } = {}) {
   const agentId = String(id ?? '').trim();
   if (!agentId) throw new Error('Agent ID is required');
-  if (!AGENT_ROLES.includes(role)) throw new Error(`Unknown role: ${role}. Allowed: ${AGENT_ROLES.join(', ')}`);
+  if (!AGENT_ROLES.includes(role) && !assistantCatalog()[role]) throw new Error(`Unknown role: ${role}. Allowed: ${AGENT_ROLES.join(', ')}`);
   const ts = Date.now();
   db.prepare(`
     INSERT INTO agents(id, name, role, status, created_at, updated_at)

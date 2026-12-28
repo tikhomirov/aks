@@ -601,6 +601,7 @@
     "  aks conflicts [--all] [--json]",
     "  aks claim <id> --agent-id A [--ttl-minutes N] [--json]",
     "  aks release <id> --agent-id A [--force] [--json]",
+    "  aks assistants list|prompt [role] [--json]",
     "  aks agent list|register <id> --role R [--name N]|grant <id> --namespace NS [--project P] [--read] [--write] [--admin]|revoke <id> --namespace NS [--project P]",
     "  aks decision create --key K --title T --context C --options \"A|B\" [--scope project|global] [--blocking] | list [--status S] | resolve <id> --choice N --rationale R | reopen <id>",
     "  aks drift flag --memory <id> --observation \"code vs rule\" [--evidence E] [--task ID] | list [--all] | resolve <id> --accept|--reject --role human [--rule \"new rule\"] [--note N]",
@@ -666,7 +667,7 @@
     "  aks selftest | aks uninstall [--purge] [--yes] | aks mcp | aks ui [--port N] [--host 127.0.0.1] [--embed] | aks serve [--port N] [--host 127.0.0.1] [--token T] | aks version"
   ],
   "schemas": [
-    "3ed769418e94bf5fb8cf9301446b250a101dec5150257450c72368255d6d352e",
+    "26cc59b83c84ef923fb742ed50774966313f1ba791916f39a1869f605a420a41",
     "a22dc87cd02e2221d818575e868571cd1abcbe9175a48ef93a216a9d4cf72151"
   ]
 }

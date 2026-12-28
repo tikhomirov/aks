@@ -63,7 +63,7 @@ export const coreOwnership = Object.freeze({
   tables: Object.freeze(['meta', 'jobs']),
   operations: Object.freeze(['status', 'module_catalog', 'modules']),
   commands: Object.freeze([
-    'help', 'version', 'modules', 'mcp', 'ui', 'init', 'project', 'agent', 'doctor',
+    'help', 'version', 'modules', 'mcp', 'ui', 'init', 'project', 'agent', 'assistants', 'doctor',
     'backup', 'timers', 'export', 'eval', 'selftest', 'uninstall', 'maintain', 'serve',
   ]),
 });

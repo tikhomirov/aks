@@ -178,6 +178,22 @@ function migrateTasksStatus(db) {
 
 function migrate(db) {
   migrateTasksStatus(db);
+  const oldAgents = db.prepare("SELECT sql FROM sqlite_master WHERE name='agents'").get()?.sql;
+  if (oldAgents?.includes('CHECK (role IN')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      transaction(db, () => {
+        db.exec(`CREATE TABLE agents_upgrade (
+          id TEXT PRIMARY KEY, name TEXT, role TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        );
+        INSERT INTO agents_upgrade SELECT id,name,role,status,created_at,updated_at FROM agents;
+        DROP TABLE agents;
+        ALTER TABLE agents_upgrade RENAME TO agents;`);
+      });
+    } finally { db.exec('PRAGMA foreign_keys = ON'); }
+  }
   const columns = [
     ['projects', 'code', 'TEXT'],
     ['projects', 'archived_at', 'INTEGER'],
