@@ -2,7 +2,7 @@ name: AKS CI
 on:
   pull_request:
   push:
-    branches: [main, 'rc/**']
+    branches: [master, 'rc/**']
 permissions:
   contents: read
 jobs:
