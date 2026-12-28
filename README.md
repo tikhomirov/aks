@@ -44,6 +44,17 @@ Requires Git, npm and Node.js **22.13+**. This demo uses [AKS v1.2.0](https://gi
 
 The recall command should return the CSV decision from SQLite. The fact is written and read by separate CLI invocations, so it survives a session boundary. The demo leaves the directory printed on the last line for inspection; it does not install a global `aks` command.
 
+## Run admin UI
+
+```bash
+aks ui
+# or install as a user service (Linux: systemd --user, Windows: Task Scheduler)
+aks ui install
+aks ui status
+```
+
+The UI binds to localhost by default (`http://127.0.0.1:8788`).
+
 ## Install for daily use
 
 ```bash

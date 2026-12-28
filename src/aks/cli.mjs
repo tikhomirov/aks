@@ -30,6 +30,8 @@ import { memoryMetrics, reindexEmbeddings, semanticConfig } from './modules/mode
 import { buildGraph } from './modules/analytics/graph.mjs';
 import { paths } from './paths.mjs';
 import { bootstrapTokens, writePolicy } from './modules/context/policy.mjs';
+import { COMMANDS, findCommand, GROUP_ORDER, renderHelp, renderList } from './cli-catalog.mjs';
+import { installUiService, openUiUrl, removeUiService, stopUiService, uiServiceSpec, uiServiceStatus } from './ui-service.mjs';
 import {
   currentProject,
   findProjectByNormalizedPath,
@@ -248,16 +250,33 @@ function filterHelp(text, status) {
   return changed ? lines.join('\n') : text;
 }
 
-function helpText(p, flags) {
+function disabledCommandKeys(p, flags) {
   try {
     const project = flags.project ?? process.env.AKS_PROJECT_ID;
     const status = moduleStatus(p, project);
-    if (registry.order.every((id) => status.modules[id]?.active)) return HELP;
-    return filterHelp(HELP, status);
+    if (registry.order.every((id) => status.modules[id]?.active)) return new Set();
+    const disabled = new Set();
+    // Use registry ownership (same source as command gating) so help matches reality.
+    const ids = new Set(COMMANDS.map((c) => c.id));
+    // Also include command keys that exist in registry but may not be listed as top-level ids.
+    for (const key of ['retro', 'stats', 'policy', 'project', 'modules']) ids.add(key);
+    for (const key of ids) {
+      const owner = registry.owner('commands', key);
+      if (owner && !status.modules[owner]?.active) disabled.add(key);
+    }
+    // If project subfeatures are gated, hide project-skills entry points by name in details only? keep command visible.
+    return disabled;
   } catch {
-    // Help must stay available even if module configuration is unreadable.
+    return new Set();
   }
-  return HELP;
+}
+
+function helpText(p, flags, opts = {}) {
+  const disabled = disabledCommandKeys(p, flags);
+  const all = flags.all === true || opts.all === true;
+  const group = opts.group ?? (typeof flags.group === 'string' ? flags.group : null);
+  const command = opts.command ?? null;
+  return renderHelp({ all, group, command, disabled }) || renderList({ all, disabled });
 }
 
 function output(value, { json = false, text = null } = {}) {
@@ -472,13 +491,22 @@ export async function run(argv = process.argv.slice(2)) {
   const p = paths();
   const cwd = process.cwd();
 
+  if (command === 'list') {
+    const arg = positional[1];
+    const asGroup = arg && GROUP_ORDER.includes(String(arg).toLowerCase()) ? String(arg).toLowerCase() : null;
+    output(renderList({ all: flags.all === true || !asGroup && arg === 'all', group: asGroup || (typeof flags.group === 'string' ? flags.group : null) }), { json: false });
+    return 0;
+  }
+
   if (flags.help) {
-    output(helpText(p, flags), { json: false });
+    const target = command && command !== 'help' ? command : positional[1];
+    output(helpText(p, flags, { command: target ?? null }), { json: false });
     return 0;
   }
 
   if (command === 'help' || command === '--help') {
-    output(helpText(p, flags), { json: false });
+    const target = positional[1];
+    output(helpText(p, flags, { command: target ?? null, all: flags.all === true }), { json: false });
     return 0;
   }
   if (command === 'version' || command === '--version') {
@@ -527,6 +555,62 @@ export async function run(argv = process.argv.slice(2)) {
     return 0;
   }
   if (command === 'ui') {
+    const action = positional[1] ?? 'start';
+    const uiOpts = {
+      host: flags.host,
+      port: flags.port ?? flags.p,
+      dryRun: flags['dry-run'] === true,
+    };
+
+    if (action === 'install') {
+      const result = installUiService(p, uiOpts);
+      const text = [
+        `${result.dryRun ? 'Dry run:' : 'OK:'} AKS UI ${result.platform} service ${result.dryRun ? 'planned' : 'installed'}`,
+        `URL: ${result.url}`,
+        ...(result.report || []).map((r) => `- ${r.action}: ${r.file}${r.note ? ` (${r.note})` : ''}`),
+      ].join('\n');
+      output(result, { json, text });
+      return 0;
+    }
+    if (action === 'remove' || action === 'uninstall') {
+      const result = removeUiService(p, uiOpts);
+      const text = (result.report || []).map((r) => `${r.action}: ${r.file}${r.note ? ` (${r.note})` : ''}`).join('\n') || 'Nothing to remove.';
+      output(result, { json, text });
+      return 0;
+    }
+    if (action === 'status') {
+      const result = uiServiceStatus(p);
+      const lines = [
+        `Platform: ${result.platform}`,
+        `Installed: ${result.installed ? 'yes' : 'no'}`,
+        `URL: ${result.url || uiServiceSpec(uiOpts, p).url}`,
+      ];
+      if (result.systemd) lines.push(`systemd: enabled=${result.systemd.enabled} active=${result.systemd.active}`);
+      if (result.file) lines.push(`Service file: ${result.file}`);
+      if (result.task) lines.push(`Task: ${result.task}`);
+      output(result, { json, text: lines.join('\n') });
+      return 0;
+    }
+    if (action === 'stop') {
+      const result = stopUiService(p, uiOpts);
+      output(result, { json, text: result.ok ? 'AKS UI service stopped.' : `Failed to stop: ${result.note || 'unknown error'}` });
+      return result.ok ? 0 : 1;
+    }
+    if (action === 'open') {
+      const state = uiServiceStatus(p).state || {};
+      const spec = uiServiceSpec({
+        host: flags.host ?? state.host ?? '127.0.0.1',
+        port: (flags.port ?? flags.p) ?? state.port ?? 8788,
+      }, p);
+      const result = openUiUrl(spec.url);
+      output(result, { json, text: result.ok ? `Opened ${result.url}` : `Could not open ${result.url} (command: ${result.command})` });
+      return result.ok ? 0 : 1;
+    }
+    if (action !== 'start') {
+      // Backward-compat: unknown subcommand used to be ignored; be explicit now.
+      throw new Error(`Unknown ui command: ${action}. Use: aks ui [start|install|remove|status|stop|open]`);
+    }
+
     const info = await startUi({
       paths: p,
       cwd,

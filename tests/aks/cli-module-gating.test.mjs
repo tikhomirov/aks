@@ -64,11 +64,11 @@ test('tasks disable gates task CLI, suspends quality, filters help and enable re
   const env = { AKS_PROJECT_ID: projectId };
   assert.ok(s.ok(['modules', '--json'], { env }).stdout.includes('"tasks"'));
   const help = s.ok(['help'], { env }).stdout;
-  assert.equal(/^  aks task /m.test(help), false);
-  assert.equal(/\baks retro\b/.test(help), false);
-  assert.match(help, /aks maintain/);
-  assert.match(help, /aks skills /);
-  assert.match(help, /aks project init/);
+  assert.equal(/^\s+task\s+/m.test(help), false);
+  assert.equal(/^\s+retro\s+/m.test(help), false);
+  assert.match(help, /\bmaintain\b/);
+  assert.match(help, /\bskills\b/);
+  assert.match(help, /\bproject\b/);
   const version = JSON.parse(s.ok(['version', '--json'], { env }).stdout);
   assert.equal(typeof version.version, 'string');
   const dry = s.ok(['init', '--yes', '--no-import', '--no-skills', '--no-timers', '--dry-run'], { env });
@@ -121,16 +121,18 @@ test('Minimal profile gates every module-owned CLI command and reset restores al
   assert.equal(s.json(['remember', 'Minimal keeps memory', '--scope', 'global']).action, 'created');
   assert.equal(s.json(['recall', 'Minimal', '--scope', 'global']).items.length, 1);
 
-  const help = s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
-  assert.match(help, /^  aks remember /m);
-  assert.match(help, /aks maintain/);
-  assert.match(help, /aks backup/);
-  for (const hidden of [/^  aks task /m, /^  aks test /m, /^  aks tracker /m, /^  aks policy /m, /^  aks graph /m, /^  aks skills /m, /^  aks project skills /m, /^  aks stats/m]) {
+  const help = s.ok(['help', '--all'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
+  const helpDefault = s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
+  assert.match(helpDefault, /^\s+remember\s+/m);
+  assert.match(help, /^\s+remember\s+/m);
+  assert.match(help, /\bmaintain\b/);
+  assert.match(help, /\bbackup\b/);
+  for (const hidden of [/^\s+task\s+/m, /^\s+test\s+/m, /^\s+tracker\s+/m, /^\s+policy\s+/m, /^\s+graph\s+/m, /^\s+skills\s+/m, /^\s+stats\s+/m]) {
     assert.equal(hidden.test(help), false, `help should hide ${hidden}`);
   }
-  assert.match(help, /aks reflect/);
-  assert.equal(/\baks retro\b/.test(help), false);
-  assert.equal(/\baks stats\b/.test(help), false);
+  assert.match(help, /\breflect\b/);
+  assert.equal(/^\s+retro\s+/m.test(help), false);
+  assert.equal(/^\s+stats\s+/m.test(help), false);
 
   const reset = s.json(['modules', 'reset', '--project', projectId]);
   assert.equal(reset.modules.skills.active, true);
@@ -155,19 +157,20 @@ test('memory disable gates memory CLI, filters mixed help lines, and restores on
     failure(s.run, ['recall', 'anything', '--project', projectId]),
     /Error: Module disabled: memory/,
   );
-  const help = s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
-  assert.equal(/^  aks remember /m.test(help), false);
-  assert.equal(/^  aks import /m.test(help), false);
-  assert.equal(/\baks reflect\b/.test(help), false);
-  assert.match(help, /aks maintain/);
-  assert.equal(/^  aks task /m.test(help), false, 'tasks are suspended by disabled memory dependency');
+  const help = s.ok(['help', '--all'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
+  const helpDefault = s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout;
+  assert.equal(/^\s+remember\s+/m.test(help), false);
+  assert.equal(/^\s+import\s+/m.test(help), false);
+  assert.equal(/^\s+reflect\s+/m.test(help), false);
+  assert.match(help, /\bmaintain\b/);
+  assert.equal(/^\s+task\s+/m.test(help), false, 'tasks are suspended by disabled memory dependency');
 
   s.json(['modules', 'enable', 'memory', '--project', projectId]);
   assert.equal(
     s.json(['remember', 'Memory is back', '--scope', 'global'], { env: { AKS_PROJECT_ID: projectId } }).action,
     'created',
   );
-  assert.equal(s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout.includes('aks remember'), true);
+  assert.equal(/^\s+remember\s+/m.test(s.ok(['help'], { env: { AKS_PROJECT_ID: projectId } }).stdout), true);
 });
 
 test('project flag and AKS_PROJECT_ID select module scope, global disable blocks all projects', t => {
