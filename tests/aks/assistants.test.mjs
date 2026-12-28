@@ -46,7 +46,8 @@ test('strategist writes only the root STRATEGY.md through strategy_file_write', 
   const catalog = assistantCatalog(paths({ home }));
   assert.equal(catalog.strategist.readOnlyCode, true);
   assert.equal(catalog.strategist.readOnlyMemory, true);
-  assert.ok(catalog.strategist.tools.includes('aks_strategy_file'));
+  assert.ok(!catalog.strategist.tools.includes('aks_strategy_file'));
+  assert.match(assistantPrompt(catalog, 'strategist'), /aks:strategy-proposal:v1:start/);
   const content = '# STRATEGY.md — Мастер-стратегия проекта\n\n**Текущий этап — 1.**\n';
   const result = store.strategyFileWrite(context, { content });
   assert.deepEqual(result, { path: 'STRATEGY.md', bytes: Buffer.byteLength(content, 'utf8') });

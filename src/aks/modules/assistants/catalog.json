@@ -23,8 +23,7 @@
         "aks_get",
         "aks_history",
         "aks_project_status",
-        "aks_tracker_status",
-        "aks_strategy_file"
+        "aks_tracker_status"
       ],
       "readOnlyCode": true,
       "readOnlyMemory": true
