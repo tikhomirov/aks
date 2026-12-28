@@ -32,9 +32,10 @@ test('CI workflow is tracked in git', () => {
 });
 
 test('all skills/aks SKILL.md files are tracked in git', () => {
+  assert.ok(fs.existsSync(path.join(repoRoot, 'skills', 'aks')), 'skills/aks/ must exist on disk');
   const tracked = new Set(trackedFiles('skills/aks/**'));
   const onDisk = skillsAksDirs();
-  assert.ok(onDisk.length > 0, 'skills/aks/ must exist on disk with system skills');
+  assert.ok(onDisk.length > 0, 'skills/aks/ must contain system skills on disk');
   const missing = onDisk.filter((f) => !tracked.has(f));
   assert.deepEqual(missing, [], 'untracked skills/aks SKILL.md files');
 });
