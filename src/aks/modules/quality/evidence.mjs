@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hashText } from '../../util.mjs';
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.bb', '.cache']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.bb', '.cache', 'tmp', '.tmp']);
 const SKIP_PATHS = new Set([
   '.ai/TASKS.md',
   '.ai/handoff',
