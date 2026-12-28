@@ -137,18 +137,45 @@ export function getPlan(db, id) {
 // Strategist's only permitted write: the project root STRATEGY.md. The path is
 // derived from the trusted project/workspace context, never from model input,
 // so callers can supply content only.
+//
+// TOCTOU/hardlink defenses: the root is canonicalized (realpath), the target is
+// opened once with O_NOFOLLOW (a symlink, including one pointing outside the
+// root, fails with ELOOP) and the opened descriptor is validated with fstat
+// before any write. Refusing files with more than one link excludes hardlinks
+// to files outside the project; all writes go through the validated descriptor,
+// so swapping the path after open cannot redirect the write.
 export function writeStrategyFile(project, { content } = {}) {
   if (!project?.path) throw new Error('Project path is required to write STRATEGY.md');
   if (typeof content !== 'string' || !content.trim()) throw new Error('STRATEGY.md content is required');
   if (content.length > 200000) throw new Error('STRATEGY.md content is too large (max 200000 characters)');
-  const root = path.resolve(project.path);
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`Project root does not exist: ${root}`);
+  let root;
+  try {
+    root = fs.realpathSync(path.resolve(project.path));
+  } catch {
+    throw new Error(`Project root does not exist: ${project.path}`);
+  }
+  if (!fs.statSync(root).isDirectory()) throw new Error(`Project root does not exist: ${root}`);
   const target = path.join(root, 'STRATEGY.md');
-  let existing = null;
-  try { existing = fs.lstatSync(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (existing?.isSymbolicLink()) throw new Error('Refusing to write STRATEGY.md through a symlink');
-  if (existing && !existing.isFile()) throw new Error('STRATEGY.md is not a regular file');
-  const body = content.endsWith('\n') ? content : content + '\n';
-  fs.writeFileSync(target, body, 'utf8');
-  return { path: 'STRATEGY.md', bytes: Buffer.byteLength(body, 'utf8') };
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0);
+  let fd;
+  try {
+    fd = fs.openSync(target, flags, 0o644);
+  } catch (error) {
+    if (error.code === 'ELOOP') throw new Error('Refusing to write STRATEGY.md through a symlink');
+    throw error;
+  }
+  try {
+    const stats = fs.fstatSync(fd);
+    if (!stats.isFile()) throw new Error('STRATEGY.md is not a regular file');
+    if (stats.nlink !== 1) throw new Error('Refusing to write STRATEGY.md: hard links are not allowed');
+    const body = content.endsWith('\n') ? content : content + '\n';
+    fs.ftruncateSync(fd, 0);
+    const buffer = Buffer.from(body, 'utf8');
+    let offset = 0;
+    while (offset < buffer.length) offset += fs.writeSync(fd, buffer, offset, buffer.length - offset);
+    fs.fsyncSync(fd);
+    return { path: 'STRATEGY.md', bytes: buffer.length };
+  } finally {
+    fs.closeSync(fd);
+  }
 }

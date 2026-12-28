@@ -53,7 +53,11 @@ test('strategist writes only the root STRATEGY.md through strategy_file_write', 
   assert.equal(fs.readFileSync(path.join(workspace, 'STRATEGY.md'), 'utf8'), content);
   assert.deepEqual(fs.readdirSync(workspace), ['STRATEGY.md']);
   assert.throws(() => store.strategyFileWrite(context, { content, path: '/tmp/evil.md' }), /Unsupported parameter: path/);
+  assert.throws(() => store.strategyFileWrite(context, { content, projectId: 'p_forged' }), /Unsupported parameter: projectId/);
+  assert.throws(() => store.strategyFileWrite(context, { content, taskId: 'AKS-999' }), /Unsupported parameter: taskId/);
   assert.throws(() => store.strategyFileWrite(context, { content: '   ' }), /content is required/i);
+  assert.throws(() => store.strategyFileWrite({ role: 'strategist' }, { content }), /registered project context/i);
+  assert.throws(() => store.strategyFileWrite({ ...context, projectId: 'p_forged' }, { content }), /registered project context/i);
   for (const role of ['orchestrator', 'planner', 'architect', 'test-writer', 'implementer', 'verifier', 'researcher']) {
     assert.throws(() => store.strategyFileWrite({ ...context, role }, { content }),
       /not allowed to perform operation strategy_file_write/);
@@ -64,4 +68,12 @@ test('strategist writes only the root STRATEGY.md through strategy_file_write', 
   fs.symlinkSync(outside, path.join(workspace, 'STRATEGY.md'));
   assert.throws(() => store.strategyFileWrite(context, { content }), /symlink/i);
   assert.equal(fs.readFileSync(outside, 'utf8'), 'untouched');
+  fs.rmSync(path.join(workspace, 'STRATEGY.md'));
+  fs.linkSync(outside, path.join(workspace, 'STRATEGY.md'));
+  assert.throws(() => store.strategyFileWrite(context, { content }), /hard link/i);
+  assert.equal(fs.readFileSync(outside, 'utf8'), 'untouched');
+  fs.rmSync(path.join(workspace, 'STRATEGY.md'));
+  fs.mkdirSync(path.join(workspace, 'STRATEGY.md'));
+  assert.throws(() => store.strategyFileWrite(context, { content }), /EISDIR|regular file/i);
+  assert.equal(fs.statSync(path.join(workspace, 'STRATEGY.md')).isDirectory(), true);
 });
