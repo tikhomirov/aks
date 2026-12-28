@@ -50,6 +50,10 @@ export function paths({ home: explicitHome } = {}) {
     routingFile: path.join(configDir, 'policy', 'routing.md'),
     agentsDir: path.join(configDir, 'agents'),
     skillsDir: path.join(configDir, 'skills'),
+    // AKS system skills (synced from the repo's skills/aks/) live separately
+    // from skills installed on top (external sources, agent drafts); they
+    // never mix.
+    systemSkillsDir: path.join(configDir, 'skills', 'system'),
     activeSkillsDir: path.join(configDir, 'skills', 'active'),
     draftSkillsDir: path.join(configDir, 'skills', 'drafts'),
     archiveSkillsDir: path.join(configDir, 'skills', 'archive'),
@@ -82,6 +86,7 @@ export function ensureDirs(p = paths(), { dryRun = false } = {}) {
     p.policyDir,
     p.agentsDir,
     p.skillsDir,
+    p.systemSkillsDir,
     p.activeSkillsDir,
     p.draftSkillsDir,
     p.archiveSkillsDir,

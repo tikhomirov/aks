@@ -36,6 +36,25 @@ export function normalizePath(value) {
   }
 }
 
+// Directory trees that can never be an AKS project root, even when they happen
+// to hold project markers (stray AGENTS.md/.ai left by another tool in /tmp,
+// /var/tmp, /dev/shm, ...). os.tmpdir() is resolved once; the other candidates
+// are added only when they exist on the current system.
+const DEFAULT_TEMP_ROOTS = new Set([normalizePath(os.tmpdir())]);
+for (const candidate of ['/tmp', '/var/tmp', '/dev/shm']) {
+  try {
+    DEFAULT_TEMP_ROOTS.add(normalizePath(candidate));
+  } catch {
+    // Not available on this system.
+  }
+}
+
+export function isTempRootPath(dir, { tempRoots } = {}) {
+  const normalized = normalizePath(dir);
+  const roots = tempRoots ? new Set(tempRoots.map(normalizePath)) : DEFAULT_TEMP_ROOTS;
+  return roots.has(normalized);
+}
+
 export function normalizeCode(value) {
   return String(value ?? '').trim().toUpperCase();
 }
@@ -111,13 +130,15 @@ export function isTransientWorkspacePath(value) {
     || /(?:^|\/)workspaces\/thr_[^/]+(?:\/|$)/u.test(normalized);
 }
 
-export function detectProject(startDir) {
+export function detectProject(startDir, { tempRoots } = {}) {
   let dir = normalizePath(startDir);
   if (isTransientWorkspacePath(dir)) return null;
   const home = os.homedir();
   for (let i = 0; i < 8; i += 1) {
     const markers = ['.git', 'composer.json', 'package.json', 'pyproject.toml', 'go.mod', '.ai', 'AGENTS.md'];
-    if (markers.some((marker) => fs.existsSync(path.join(dir, marker)))) {
+    const hasMarker = markers.some((marker) => fs.existsSync(path.join(dir, marker)));
+    // Temp roots never count as project roots, even when they hold markers.
+    if (hasMarker && !isTempRootPath(dir, { tempRoots })) {
       return {
         path: dir,
         name: path.basename(dir),

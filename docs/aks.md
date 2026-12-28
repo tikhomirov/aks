@@ -146,7 +146,7 @@ aks cycle close 1 --evaluation "score=8;coverage=90" --verdict keep --note "impr
 aks cycle status --plan 1 --patience 2
 ```
 
-- Ключевые роли: `strategist` (CTO / Product Strategy) задаёт направление и ценность, `planner` (Product & Project Manager) превращает стратегию в план и задачи. Внутренние навыки: `skills/internal/strategist/SKILL.md`, `planner/SKILL.md` (локальный каталог `skills/internal/`, не публикуется).
+- Ключевые роли: `strategist` (CTO / Product Strategy) задаёт направление и ценность, `planner` (Product & Project Manager) превращает стратегию в план и задачи. Внутренние навыки: `skills/aks/strategist/SKILL.md`, `planner/SKILL.md` (каталог `skills/aks/`, входит в репозиторий и npm-пакет).
 - Cycle хранит гипотезу, baseline, оценку, дельту метрик, guardrail-нарушения, вердикт и причину остановки.
 - `cycle status` рекомендует `stop`, когда улучшения исчерпаны (`patience` циклов без прироста), guardrail нарушен или последний вердикт `revert`/`stop`. `cycle list|status` по умолчанию ограничены текущим проектом (`--all` снимает фильтр).
 - API: `store.strategyCreate|strategyList|strategyGet`, `store.planCreate|planList|planGet`, `store.cycleStart|cycleClose|cycleList|cycleGet|cycleStatus`; все операции строго привязаны к проекту из trusted context, чужие id не читаются и не изменяются.

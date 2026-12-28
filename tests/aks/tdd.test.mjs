@@ -369,11 +369,11 @@ test('role skills define the TDD order and verifier or human approval gates done
   try {
     s.init();
     for (const name of ['tdd-protocol', 'tdd-test-writer', 'tdd-implementer', 'verifier', 'quality-gate']) {
-      assert.ok(fs.existsSync(new URL(`../../skills/internal/${name}/SKILL.md`, import.meta.url)), `missing skill ${name}`);
-      const content = fs.readFileSync(new URL(`../../skills/internal/${name}/SKILL.md`, import.meta.url), 'utf8');
+      assert.ok(fs.existsSync(new URL(`../../skills/aks/${name}/SKILL.md`, import.meta.url)), `missing skill ${name}`);
+      const content = fs.readFileSync(new URL(`../../skills/aks/${name}/SKILL.md`, import.meta.url), 'utf8');
       assert.match(content, /Use when/);
     }
-    const protocol = fs.readFileSync(new URL('../../skills/internal/task-protocol/SKILL.md', import.meta.url), 'utf8');
+    const protocol = fs.readFileSync(new URL('../../skills/aks/task-protocol/SKILL.md', import.meta.url), 'utf8');
     assert.match(protocol, /tdd-test-writer.*→.*tdd-implementer.*→.*verifier/s);
 
     const id = startCodeTask(s, 'Role separated code task', ['security']);

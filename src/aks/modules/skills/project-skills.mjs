@@ -223,7 +223,9 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
     report.bbLinks = syncBbProjectSkillLinks(db, project, { dryRun, p });
     return report;
   }
-  const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
+  const managedRoots = [p?.activeSkillsDir, p?.systemSkillsDir]
+    .filter(Boolean)
+    .map((dir) => path.resolve(dir));
   const seen = new Set();
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
@@ -232,7 +234,7 @@ export function syncProjectSkills(db, project, { p = null, dryRun = false } = {}
       let target = null;
       try { target = fs.readlinkSync(full); } catch { /* ignore */ }
       const resolved = target ? path.resolve(path.dirname(full), target) : null;
-      if (resolved && activeRoot && (resolved === activeRoot || resolved.startsWith(`${activeRoot}${path.sep}`))) {
+      if (resolved && managedRoots.some((root) => root && (resolved === root || resolved.startsWith(`${root}${path.sep}`)))) {
         if (!dryRun) fs.unlinkSync(full);
         report.removedSymlinks.push(entry.name);
       }

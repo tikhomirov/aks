@@ -69,9 +69,11 @@ export function parseSkillFile(file) {
   return { meta, body, raw };
 }
 
-function skillDirFor(p, status, name) {
+function skillDirFor(p, status, name, { origin = null } = {}) {
   if (status === 'draft') return path.join(p.draftSkillsDir, name);
   if (status === 'archived' || status === 'deprecated' || status === 'inactive') return path.join(p.archiveSkillsDir, name);
+  // System skills are kept in their own directory, separate from installed skills.
+  if (origin === 'system') return path.join(p.systemSkillsDir, name);
   return path.join(p.activeSkillsDir, name);
 }
 
@@ -136,7 +138,8 @@ export function learnSkill(db, p, input = {}) {
     return result;
   }
 
-  const existingIn = ['active', 'draft'].map((s) => path.join(s === 'active' ? p.activeSkillsDir : p.draftSkillsDir, name)).find((dir) => fs.existsSync(dir));
+  const activeRoot = managed?.origin === 'system' ? p.systemSkillsDir : p.activeSkillsDir;
+  const existingIn = ['active', 'draft'].map((s) => path.join(s === 'active' ? activeRoot : p.draftSkillsDir, name)).find((dir) => fs.existsSync(dir));
   if (existingIn) {
     const file = path.join(existingIn, 'SKILL.md');
     const current = fs.readFileSync(file, 'utf8');
@@ -236,7 +239,7 @@ export function moveSkill(db, p, name, toStatus, { dryRun = false } = {}) {
     if (activeCount >= SKILL_LIMITS.active && row.status !== 'active') return { error: `active limit ${SKILL_LIMITS.active}` };
   }
   const fromDir = path.dirname(row.path);
-  const toDir = skillDirFor(p, toStatus, name);
+  const toDir = skillDirFor(p, toStatus, name, { origin: row.origin });
   const toFile = path.join(toDir, 'SKILL.md');
   const sourceFile = path.join(fromDir, 'SKILL.md');
   if (toStatus === 'active' && !fs.existsSync(sourceFile)) {
@@ -547,7 +550,9 @@ export function applySkillsRouter(db, p, targets, { enabled, dryRun = false } = 
 }
 
 export function detachManagedSkillLinks(p, targets, { dryRun = false } = {}) {
-  const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
+  const managedRoots = [p?.activeSkillsDir, p?.systemSkillsDir]
+    .filter(Boolean)
+    .map((dir) => path.resolve(dir));
   const routerRoot = p?.skillsDir ? path.resolve(routerSkillRoot(p)) : null;
   const dirs = [...new Set(targets.map((target) => (typeof target === 'string' ? target : target?.path)).filter(Boolean))];
   const report = [];
@@ -562,7 +567,7 @@ export function detachManagedSkillLinks(p, targets, { dryRun = false } = {}) {
       } catch {
         continue;
       }
-      if (!withinPath(resolved, activeRoot) && !withinPath(resolved, routerRoot)) continue;
+      if (!managedRoots.some((root) => withinPath(resolved, root)) && !withinPath(resolved, routerRoot)) continue;
       if (!dryRun) fs.unlinkSync(link);
       report.push({ target: link, source: resolved, action: dryRun ? 'would-remove' : 'removed' });
     }
@@ -599,7 +604,11 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
   const rows = db.prepare("SELECT * FROM skills WHERE status = 'active' AND origin IN ('agent', 'external', 'system')").all();
   const selected = names ? rows.filter((row) => names.includes(row.name)) : rows;
   const activeNames = new Set(rows.map((row) => row.name));
-  const activeRoot = p?.activeSkillsDir ? path.resolve(p.activeSkillsDir) : null;
+  // Both managed roots: system skills and skills installed on top are linked
+  // into agent dirs, but stay in separate directories on disk.
+  const managedRoots = [p?.activeSkillsDir, p?.systemSkillsDir]
+    .filter(Boolean)
+    .map((dir) => path.resolve(dir));
   const routerRootPath = p?.skillsDir ? path.resolve(routerSkillRoot(p)) : null;
   const routerEnabled = Boolean(p) && skillsRouterEnabled(p);
   const targetDirs = targets.map((target) => (typeof target === 'string' ? target : target.path));
@@ -620,7 +629,7 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
           if (!entry.isSymbolicLink() || entry.name === SKILL_ROUTER_NAME) continue;
           const link = path.join(dir, entry.name);
           const resolved = resolvedTarget(link, dir);
-          if (within(resolved, activeRoot)) {
+          if (managedRoots.some((root) => within(resolved, root))) {
             if (!dryRun) fs.unlinkSync(link);
             report.push({ target: link, action: 'removed' });
           }
@@ -677,12 +686,12 @@ export function linkSkillsToAgents(db, p, targets, { dryRun = false, names = nul
       }
       report.push({ target: link, action: 'linked' });
     }
-    if (!names && activeRoot && fs.existsSync(dir)) {
+    if (!names && managedRoots.length && fs.existsSync(dir)) {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isSymbolicLink() || activeNames.has(entry.name)) continue;
         const link = path.join(dir, entry.name);
         const resolved = resolvedTarget(link, dir);
-        if (!within(resolved, activeRoot)) continue;
+        if (!managedRoots.some((root) => within(resolved, root))) continue;
         if (!dryRun) fs.unlinkSync(link);
         report.push({ target: link, action: 'removed' });
       }

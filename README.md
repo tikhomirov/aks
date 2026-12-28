@@ -103,8 +103,8 @@ Local SQLite does not mean your agent stays offline. A configured remote model o
 
 Only the public surface is tracked in git and shipped in the npm package:
 
-- Public: `README.md`, `LICENSE`, `AGENTS.md`, `bin/`, `src/`, `tests/check.mjs`, `install.sh`, `Makefile`, `docs/` (user docs and assets), `skills/catalog.json`, `skills/sources.json`, `.claude-plugin/`, `plugin/` (plugin manifests, hooks, assets, scripts and the vendored plugin runtime), `package.json`.
-- Local-only (gitignored, not part of the npm package): `.ai/`, `docs/architecture/`, `.github/`, `skills/internal/`, `.agents/`.
+- Public: `README.md`, `LICENSE`, `AGENTS.md`, `bin/`, `src/`, `tests/check.mjs`, `install.sh`, `Makefile`, `docs/` (user docs and assets), `skills/catalog.json`, `skills/sources.json`, `skills/aks/` (system skills required for AKS to work), `.claude-plugin/`, `plugin/` (plugin manifests, hooks, assets, scripts and the vendored plugin runtime), `package.json`, `.github/workflows/ci.yml`.
+- Local-only (gitignored, not part of the npm package): `.ai/`, `docs/architecture/`, `.agents/`.
 
 ## Development
 

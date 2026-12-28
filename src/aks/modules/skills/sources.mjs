@@ -243,7 +243,10 @@ function writeSkillsJournal(p, journal) {
 }
 
 function applySkillAtomically(db, p, skill, { origin, locked, sourceUrl, version, hash, action, row }) {
-  const target = path.join(p.activeSkillsDir, skill.name);
+  // AKS system skills live in their own directory and never mix with skills
+  // installed on top from external sources or agent drafts.
+  const root = origin === 'system' ? p.systemSkillsDir : p.activeSkillsDir;
+  const target = path.join(root, skill.name);
   const stageRoot = path.join(p.cacheDir, 'skills-staging');
   fs.mkdirSync(stageRoot, { recursive: true, mode: 0o700 });
   const stage = path.join(stageRoot, `${skill.name}-${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
@@ -362,7 +365,8 @@ export function loadSkillSources(p, { manifest = null } = {}) {
 }
 
 function upsertManagedSkill(db, p, skill, { origin, locked, sourceUrl, version, hash }) {
-  const file = path.join(p.activeSkillsDir, skill.name, 'SKILL.md');
+  const root = origin === 'system' ? p.systemSkillsDir : p.activeSkillsDir;
+  const file = path.join(root, skill.name, 'SKILL.md');
   const timestamp = now();
   const existing = db.prepare('SELECT * FROM skills WHERE name = ?').get(skill.name);
   const category = normalizeSkillCategory(existing?.category) ?? normalizeSkillCategory(skill.category) ?? inferSkillCategory({ name: skill.name, description: skill.description, path: skill.dir });
@@ -388,6 +392,10 @@ function backupSkillDir(p, name) {
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   fs.cpSync(path.join(p.activeSkillsDir, name), target, { recursive: true });
   return target;
+}
+
+function skillInstallDir(p, origin) {
+  return origin === 'system' ? p.systemSkillsDir : p.activeSkillsDir;
 }
 
 export function syncSkills(db, p, { dryRun = false, offline = false, update = false, manifest = null, force = false } = {}) {
@@ -560,7 +568,7 @@ export function syncSkills(db, p, { dryRun = false, offline = false, update = fa
     if (commit) nextLock.sources[source.name] = { url: canonical, ref: source.ref ?? null, commit };
 
     for (const skill of selected) {
-      const target = path.join(p.activeSkillsDir, skill.name);
+      const target = path.join(skillInstallDir(p, origin), skill.name);
       const exists = fs.existsSync(target);
       const row = db ? db.prepare('SELECT * FROM skills WHERE name = ?').get(skill.name) : null;
       const sourceUrl = isLocalSource ? `file://${skill.dir}` : `${canonical}#${commit ?? source.ref ?? ''}`;

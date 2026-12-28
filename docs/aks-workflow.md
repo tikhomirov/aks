@@ -214,7 +214,7 @@ aks project skills sync
 
 ### Встроенные и внешние источники
 
-- `skills/internal/` — системные навыки AKS (локальный каталог, не публикуется),
+- `skills/aks/` — системные навыки AKS (входит в репозиторий и npm-пакет),
   включая `grill-me`, `tdd-protocol`, `tdd-test-writer`, `tdd-implementer`,
   `verifier`, `quality-gate`, `task-protocol`, `skills-protocol`,
   `memory-protocol`, `ai-docs-setup`.

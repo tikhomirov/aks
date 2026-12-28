@@ -68,9 +68,9 @@ export const coreOwnership = Object.freeze({
   ]),
 });
 
-// Tables from docs/architecture/DEPENDENCIES.md §3 whose owning modules (Access,
-// Projects) are not in the current module catalog yet. Keep them explicit so
-// schema coverage tests fail when a new table appears without an owner.
+// Tables whose owning modules (Access, Projects) are not in the current
+// module catalog yet. Keep them explicit so schema coverage tests fail when
+// a new table appears without an owner.
 export const plannedTableOwners = Object.freeze({
   access: Object.freeze(['agents', 'agent_permissions']),
   projects: Object.freeze(['projects', 'integration_projects', 'integration_events', 'project_sequences']),

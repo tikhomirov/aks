@@ -23,6 +23,7 @@
     "README.md",
     "skills/catalog.json",
     "skills/sources.json",
+    "skills/aks",
     "AGENTS.md",
     "Makefile"
   ],

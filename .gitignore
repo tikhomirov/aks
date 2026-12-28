@@ -21,10 +21,10 @@ tmp/
 # Local-only AKS state and internal development files.
 # These are not part of the public access: they stay on disk but are
 # not tracked in git and are excluded from the npm package.
+# skills/aks/ (system skills) and .github/ stay tracked: they are required
+# for AKS to work and for CI, see tests/aks/repo-integrity.test.mjs.
 .ai/
 docs/architecture/
-.github/
-skills/internal/
 .agents/
 
 # bb-project-folders:gitignore:start

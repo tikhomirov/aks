@@ -528,7 +528,7 @@ test('skills sync installs internal and external repository skills', () => {
     fs.writeFileSync(manifest, `${JSON.stringify({
       version: 1,
       sources: [
-        { name: 'aks', type: 'local', path: path.join(repoRoot, 'skills/internal'), origin: 'system', locked: true },
+        { name: 'aks', type: 'local', path: path.join(repoRoot, 'skills/aks'), origin: 'system', locked: true },
         { name: 'own', type: 'local', path: path.join(ownRepo, 'skills'), origin: 'external' },
       ],
     }, null, 2)}\n`);
@@ -544,10 +544,16 @@ test('skills sync installs internal and external repository skills', () => {
     assert.ok(installed.includes('demo-skill'));
     assert.ok(first.conflicts.some((item) => item.name === 'agent-owned' && item.reason === 'origin:agent'));
     for (const name of ['memory-protocol', 'ai-docs-setup', 'demo-skill']) {
-      assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/active', name, 'SKILL.md')));
       assert.ok(fs.existsSync(path.join(s.home, '.config/opencode/skills', name, 'SKILL.md')));
       assert.ok(fs.existsSync(path.join(s.home, '.bb/skills', name, 'SKILL.md')), `BB skill link missing: ${name}`);
     }
+    // System skills are installed into their own directory, separate from
+    // skills installed on top (external/agent).
+    for (const name of ['memory-protocol', 'ai-docs-setup']) {
+      assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/system', name, 'SKILL.md')), `system skill missing: ${name}`);
+      assert.ok(!fs.existsSync(path.join(s.aksHome, 'config/skills/active', name, 'SKILL.md')), `system skill must not leak into active: ${name}`);
+    }
+    assert.ok(fs.existsSync(path.join(s.aksHome, 'config/skills/active', 'demo-skill', 'SKILL.md')), 'external skill must be in active dir');
     const list = s.json(['skills', 'list']);
     const origins = Object.fromEntries(list.map((row) => [row.name, row.origin]));
     assert.equal(origins['memory-protocol'], 'system');

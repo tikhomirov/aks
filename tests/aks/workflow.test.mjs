@@ -474,7 +474,7 @@ test('task CLI stores role/assignee/kind, assigns them and blocks self-verificat
 });
 
 test('grill-me skill and mattpocock source manifest are present and sync respects include/exclude on a local fixture', () => {
-  const grill = fs.readFileSync(path.join(repoRoot, 'skills/internal/grill-me/SKILL.md'), 'utf8');
+  const grill = fs.readFileSync(path.join(repoRoot, 'skills/aks/grill-me/SKILL.md'), 'utf8');
   assert.match(grill, /name: grill-me/);
   assert.match(grill, /Use before starting an AKS task when the goal, scope, acceptance criteria or test plan are unclear/);
   assert.match(grill, /3–5/);

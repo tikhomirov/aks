@@ -50,11 +50,19 @@ export function paths({ home: explicitHome } = {}) {
     routingFile: path.join(configDir, 'policy', 'routing.md'),
     agentsDir: path.join(configDir, 'agents'),
     skillsDir: path.join(configDir, 'skills'),
+    // AKS system skills (synced from the repo's skills/aks/) live separately
+    // from skills installed on top (external sources, agent drafts); they
+    // never mix.
+    systemSkillsDir: path.join(configDir, 'skills', 'system'),
     activeSkillsDir: path.join(configDir, 'skills', 'active'),
     draftSkillsDir: path.join(configDir, 'skills', 'drafts'),
     archiveSkillsDir: path.join(configDir, 'skills', 'archive'),
     memoryDb: path.join(dataDir, 'aks.db'),
     historyDb: path.join(dataDir, 'history.db'),
+    // Separate DB for agents without their own session logs (AKS-62). Created
+    // only when at least one such agent has a readable source; never a copy of
+    // logs an agent already keeps itself.
+    captureDb: path.join(dataDir, 'capture.db'),
     backupDir: path.join(dataDir, 'backups'),
     exportDir: path.join(dataDir, 'export'),
     archiveDir: path.join(dataDir, 'archive'),
@@ -78,6 +86,7 @@ export function ensureDirs(p = paths(), { dryRun = false } = {}) {
     p.policyDir,
     p.agentsDir,
     p.skillsDir,
+    p.systemSkillsDir,
     p.activeSkillsDir,
     p.draftSkillsDir,
     p.archiveSkillsDir,

@@ -9,6 +9,7 @@ import { configuredPrivatePatterns, configuredSummaries, dbSize, ensureConfig, l
 import { listScenarios, runEval } from './modules/operations/eval.mjs';
 import { historySearch, historyStats, ingestClaudeCode, ingestClaudeMem, ingestCodex, ingestOpencode, ingestPi, migrateClaudeMem, recordIngestFailure, showSession } from './modules/history/index.mjs';
 import { summarizeSessions } from './modules/history/summaries.mjs';
+import { captureMissingLogs, captureText } from './modules/history/capture.mjs';
 import { defaultMarkdownFiles, importMarkdown } from './modules/memory/importers.mjs';
 import { init, runInitCli } from './modules/operations/init.mjs';
 import { curateSkills, maintain } from './modules/operations/maintain.mjs';
@@ -157,6 +158,7 @@ Main:
   aks history "question" [--brief] [--agent opencode] [--role R] [--include-tool] [--days N] [--limit N] [--json]
   aks session <id>
   aks ingest [--all] [--opencode] [--claude-mem] [--dry-run]
+  aks capture [--dry-run] [--json]  # collect history of agents without their own logs into a separate DB
   aks import markdown [files...] [--project id] [--dry-run]
   aks import claude-mem [--dry-run] [--apply] [--json]
   aks reflect [--dry-run] [--suggest-rules] | aks retro [--project ID] | aks maintain [--dry-run] [--vacuum] [--archive-auto-proposed] [--proposed-older-days N]
@@ -1262,6 +1264,17 @@ export async function run(argv = process.argv.slice(2)) {
       memoryDb.close();
       historyDb.close();
     }
+  }
+
+  if (command === 'capture') {
+    const result = captureMissingLogs({
+      p,
+      home: process.env.HOME || os.homedir(),
+      cwd,
+      dryRun: flags['dry-run'] === true,
+    });
+    output(result, { json, text: captureText(result) });
+    return 0;
   }
 
   if (command === 'import') {
