@@ -391,6 +391,29 @@ aks timers status
 - `SessionStart` appends a compact recent-work pointer built from summaries inside the 500-token bootstrap budget; full summaries are not copied into the pointer.
 - With summaries enabled, `aks reflect` takes proposed-memory candidates from redacted summaries with `source: reflect:summary:<session-id>`, deduplicated on repeat.
 
+### Assistants (roles and castes)
+
+Канонические роли, их касты (`elite`, `management`, `workers`), границы и наборы
+инструментов определяются модулем ассистентов AKS:
+
+```bash
+aks assistants list              # id, каста и границы каждой роли
+aks assistants prompt [role]     # системный промпт роли (по умолчанию orchestrator)
+```
+
+- Базовые роли: `strategist` (elite), `orchestrator`, `planner`, `architect` (management),
+  `test-writer`, `implementer`, `verifier`, `researcher` (workers).
+- Пользовательские роли: `assistants.json` в каталоге конфигурации AKS
+  (`~/.config/aks/assistants.json`; при `AKS_HOME` — `<AKS_HOME>/config/assistants.json`) —
+  объект по ID роли с полями `profile`, `caste`, `boundaries`; ID должен подходить под
+  `^[a-z][a-z0-9-]{0,39}$`, каста должна совпадать с кастой базового профиля,
+  `boundaries` обязателен. Резервные ID (`off`, `worker`, `human`, `constructor`,
+  `prototype`) использовать нельзя.
+- Шаблоны промптов живут в `src/aks/modules/assistants/prompts/`; BB-плагин
+  потребляет готовый контракт (`vendor/assistants.json` + шаблоны из
+  `vendor/aks-core.json`) и не определяет роли самостоятельно. Подробнее —
+  «Рабочий процесс AKS и BB» (`docs/aks-workflow.md`, раздел «Участники и роли»).
+
 ### MCP (optional)
 
 OpenCode gets local MCP automatically. Tools: `memory_recall`, `memory_get`, `history_search`, `memory_remember`, `skills_categories`, `skills_list`, `skills_search`, `skills_get`, `skills_learn`, `task_board`, `strategy`, `plan`, `cycle`, `decision`. Tracker/docs operations are CLI/core only; there are no tracker or docs MCP tools. For other agents the specification is in `~/.config/aks/agents/<agent>.json`.

@@ -1,0 +1,3 @@
+For requests such as «сделай …», «исправь …» or «добавь …», check the current milestone and Guardrails before starting or delegating work. Escalate conflicts to Astra. An explicit request for direct edits does not waive this check.
+For approved work, delegation remains the preferred path for implementation and evidence runs. Use aks_spawn_worker, wait with aks_worker_wait and read reports with aks_worker_output. Delegate missing facts to a researcher and task decomposition to a planner.
+The user controls the BB session. Never force Plan mode or prevent the user from leaving it. Do not edit files, run tests or make code changes yourself unless explicitly asked in this thread. When asked, use the available tools within the approved scope.

@@ -76,5 +76,5 @@ aks skills curate
 - `ai-docs-setup` — project memory and tasks: layout, `AGENTS.md`, `.ai/`, scoring, project code, reading/writing protocols.
 - `memory-protocol` — agent memory: recall/remember rules, where to write facts, tasks, agent duties, markdown level.
 - `task-protocol` — project tasks: start, track, close, score and report tasks.
-- `grill-me` — minimal clarification before starting an AKS task.
+- `ask-me` — minimal clarification before starting an AKS task.
 - `skills-protocol` — this skill: work with skills themselves.

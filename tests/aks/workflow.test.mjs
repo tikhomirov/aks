@@ -473,9 +473,9 @@ test('task CLI stores role/assignee/kind, assigns them and blocks self-verificat
   }
 });
 
-test('grill-me skill and mattpocock source manifest are present and sync respects include/exclude on a local fixture', () => {
-  const grill = fs.readFileSync(path.join(repoRoot, 'skills/aks/grill-me/SKILL.md'), 'utf8');
-  assert.match(grill, /name: grill-me/);
+test('ask-me skill and mattpocock source manifest are present and sync respects include/exclude on a local fixture', () => {
+  const grill = fs.readFileSync(path.join(repoRoot, 'skills/aks/ask-me/SKILL.md'), 'utf8');
+  assert.match(grill, /name: ask-me/);
   assert.match(grill, /Use before starting an AKS task when the goal, scope, acceptance criteria or test plan are unclear/);
   assert.match(grill, /3–5/);
   assert.match(grill, /5–8/);
@@ -495,7 +495,7 @@ test('grill-me skill and mattpocock source manifest are present and sync respect
   for (const name of ['ask-matt', 'codebase-design', 'code-review', 'diagnosing-bugs', 'domain-modeling', 'implement', 'implement-spec', 'improve-codebase-architecture', 'prototype', 'pr', 'research', 'retro', 'tdd', 'to-spec', 'to-tickets', 'triage', 'wizard', 'handoff', 'writing-for-agents']) {
     assert.ok(source.include.includes(name), `missing include ${name}`);
   }
-  for (const name of ['grilling', 'wayfinder', 'grill-me', 'grill-with-docs', 'setup-matt-pocock-skills']) {
+  for (const name of ['grilling', 'wayfinder', 'ask-me', 'grill-with-docs', 'setup-matt-pocock-skills']) {
     assert.ok(source.exclude.includes(name), `missing conflict exclude ${name}`);
     assert.ok(!source.include.includes(name), `conflicting skill must not be included: ${name}`);
   }

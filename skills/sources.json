@@ -46,7 +46,7 @@
       "exclude": [
         "grilling",
         "wayfinder",
-        "grill-me",
+        "ask-me",
         "grill-with-docs",
         "setup-matt-pocock-skills"
       ]

@@ -1,0 +1,208 @@
+{
+  "castes": [
+    "elite",
+    "management",
+    "workers"
+  ],
+  "defaultRole": "orchestrator",
+  "defaultWorker": "implementer",
+  "offTools": [
+    "aks_recall",
+    "aks_get",
+    "aks_history",
+    "aks_remember",
+    "aks_skills",
+    "aks_mode_enter"
+  ],
+  "roles": {
+    "strategist": {
+      "caste": "elite",
+      "boundaries": "Astra определяет стратегию при старте проекта и на ключевых этапах. Единственная разрешённая запись — корневой STRATEGY.md.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_project_status",
+        "aks_tracker_status"
+      ],
+      "readOnlyCode": false,
+      "readOnlyMemory": true
+    },
+    "orchestrator": {
+      "caste": "management",
+      "boundaries": "Ведёт диалог по умолчанию, отвечает за достижение цели, делегирует реализацию, координирует и принимает проверенные результаты.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_remember",
+        "aks_skills",
+        "aks_project_status",
+        "aks_project_adopt",
+        "aks_project_skills_sync",
+        "aks_project_reconcile",
+        "aks_task_start",
+        "aks_task_set_dor",
+        "aks_task_report",
+        "aks_task_repair",
+        "aks_task_unblock",
+        "aks_task_reopen",
+        "aks_task_done",
+        "aks_task_get",
+        "aks_task_list",
+        "aks_task_assign",
+        "aks_tdd_status",
+        "aks_retro",
+        "aks_strategy",
+        "aks_plan",
+        "aks_cycle",
+        "aks_decision",
+        "aks_tracker_status",
+        "aks_tracker_sync",
+        "aks_tracker_resolve_conflict",
+        "aks_spawn_worker",
+        "aks_worker_wait",
+        "aks_worker_output",
+        "aks_worker_send",
+        "aks_worker_list",
+        "aks_worker_interactions"
+      ],
+      "readOnlyCode": false,
+      "readOnlyMemory": false
+    },
+    "planner": {
+      "caste": "management",
+      "boundaries": "Планирует задачи, зависимости и критерии приёмки. Не реализует изменения.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_remember",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status",
+        "aks_task_get",
+        "aks_task_list",
+        "aks_task_start",
+        "aks_task_set_dor",
+        "aks_task_assign",
+        "aks_strategy",
+        "aks_plan",
+        "aks_cycle",
+        "aks_decision",
+        "aks_spawn_worker",
+        "aks_worker_wait",
+        "aks_worker_output",
+        "aks_worker_send",
+        "aks_worker_list",
+        "aks_worker_interactions"
+      ],
+      "readOnlyCode": true,
+      "readOnlyMemory": false
+    },
+    "architect": {
+      "caste": "management",
+      "boundaries": "Определяет архитектуру в пределах стратегии и передаёт решения исполнителям.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_remember",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status",
+        "aks_task_get",
+        "aks_task_list",
+        "aks_task_start",
+        "aks_task_set_dor",
+        "aks_task_assign",
+        "aks_strategy",
+        "aks_plan",
+        "aks_cycle",
+        "aks_decision",
+        "aks_spawn_worker",
+        "aks_worker_wait",
+        "aks_worker_output",
+        "aks_worker_send",
+        "aks_worker_list",
+        "aks_worker_interactions"
+      ],
+      "readOnlyCode": true,
+      "readOnlyMemory": false
+    },
+    "test-writer": {
+      "caste": "workers",
+      "boundaries": "Разрабатывает проверки и фиксирует RED до реализации.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_remember",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status",
+        "aks_task_get",
+        "aks_task_list",
+        "aks_tdd_status",
+        "aks_task_run",
+        "aks_task_record_test"
+      ],
+      "readOnlyCode": false,
+      "readOnlyMemory": false
+    },
+    "implementer": {
+      "caste": "workers",
+      "boundaries": "Реализует назначенную задачу. Не принимает собственную работу.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_remember",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status",
+        "aks_task_get",
+        "aks_tdd_status",
+        "aks_task_run",
+        "aks_task_record_test",
+        "aks_task_metrics",
+        "aks_task_check",
+        "aks_task_report"
+      ],
+      "readOnlyCode": false,
+      "readOnlyMemory": false
+    },
+    "verifier": {
+      "caste": "workers",
+      "boundaries": "Независимо проверяет результат и выносит вердикт. Не изменяет реализацию.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status",
+        "aks_task_get",
+        "aks_task_list",
+        "aks_tdd_status",
+        "aks_task_verify"
+      ],
+      "readOnlyCode": true,
+      "readOnlyMemory": true
+    },
+    "researcher": {
+      "caste": "workers",
+      "boundaries": "Собирает проверяемые факты в режиме чтения.",
+      "tools": [
+        "aks_recall",
+        "aks_get",
+        "aks_history",
+        "aks_skills",
+        "aks_tracker_status",
+        "aks_project_status"
+      ],
+      "readOnlyCode": true,
+      "readOnlyMemory": true
+    }
+  }
+}

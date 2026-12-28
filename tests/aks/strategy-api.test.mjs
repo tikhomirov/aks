@@ -22,14 +22,14 @@ function fixture(t) {
     home,
     a,
     b,
-    contextA: { projectId: a.id, agentId: 'agent-a', role: 'strategist' },
-    contextB: { projectId: b.id, agentId: 'agent-b', role: 'strategist' },
+    contextA: { projectId: a.id, agentId: 'agent-a', role: 'orchestrator' },
+    contextB: { projectId: b.id, agentId: 'agent-b', role: 'orchestrator' },
   };
 }
 
 test('strategy, plan and cycle API is project-scoped and computes the stop rule', (t) => {
   const { store, contextA, contextB } = fixture(t);
-  const createdStrategy = store.strategyCreate(contextA, {
+  const createdStrategy = store.strategyCreate({ ...contextA, role: 'human' }, {
     title: 'Shared memory direction',
     vision: 'Local-first knowledge',
     valueProposition: 'Agents share one durable store',
@@ -46,7 +46,7 @@ test('strategy, plan and cycle API is project-scoped and computes the stop rule'
   assert.equal(store.strategyGet(contextA, { id: createdStrategy.strategy.id }).title, 'Shared memory direction');
   assert.throws(() => store.strategyGet(contextB, { id: createdStrategy.strategy.id }), /not found/i);
 
-  const createdPlan = store.planCreate(contextA, {
+  const createdPlan = store.planCreate({ ...contextA, role: 'planner' }, {
     strategyId: createdStrategy.strategy.id,
     title: 'MVP plan',
     goal: 'Ship cycles and roles',
@@ -60,7 +60,7 @@ test('strategy, plan and cycle API is project-scoped and computes the stop rule'
   assert.equal(store.planList(contextB).length, 0);
   assert.equal(store.planGet(contextA, { id: createdPlan.plan.id }).title, 'MVP plan');
   assert.throws(() => store.planGet(contextB, { id: createdPlan.plan.id }), /not found/i);
-  assert.throws(() => store.planCreate(contextB, {
+  assert.throws(() => store.planCreate({ ...contextB, role: 'planner' }, {
     strategyId: createdStrategy.strategy.id, title: 'Cross project', goal: 'Must fail',
   }), /another project/i);
 
@@ -242,7 +242,7 @@ test('task cycle budget is human-owned, persistent and cannot be avoided by chan
   const sibling = makeTask(contextA, 'Independent task');
   assert.ok(taskId && sibling && taskId !== sibling);
   const limit = { taskId, maxCycles: 2 };
-  assert.throws(() => store.cycleBudgetSet(contextA, limit), /human/i);
+  assert.throws(() => store.cycleBudgetSet(contextA, limit), /not allowed to perform operation cycle_budget_set/i);
   assert.throws(() => store.cycleBudgetSet({projectId: contextB.projectId, role:'human'}, limit), /Task not found/);
   assert.throws(() => store.cycleBudgetSet(human, {taskId,maxCycles:0}), /between 1 and/);
   assert.deepEqual(store.cycleBudgetSet(human, limit), { taskId, maxCycles:2, used:0, remaining:2 });
@@ -250,7 +250,7 @@ test('task cycle budget is human-owned, persistent and cannot be avoided by chan
     const a=store.cycleStart(contextA, { taskId,kind,hypothesis:'Advance '+i,baseline:{score:i} });
     store.cycleClose(contextA,{ id:a.cycle.id,evaluation:{score:i+1},verdict:'keep' });
   }
-  const plan=store.planCreate(contextA,{title:'Different plan',goal:'Retain the task cap'}).plan;
+  const plan=store.planCreate({ ...contextA, role: 'planner' },{title:'Different plan',goal:'Retain the task cap'}).plan;
   assert.throws(() => store.cycleStart(contextA, { taskId,kind:'strategy',planId:plan.id,hypothesis:'Third start' }), /budget exhausted/i);
   const reopened=createKnowledgeStore({home});
   try {

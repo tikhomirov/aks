@@ -263,9 +263,12 @@ and `doc_links`; `aks modules` profiles can disable or suspend this surface.
   project root and `url` must be `http(s)`. They do not change task rows,
   revision or `taskGet` output. Tracker pull does not mirror into
   `task_comments`/`task_artifacts` yet (Jira/GitHub comments go to memory).
-- Tasks carry optional `role` (`orchestrator`, `test-writer`, `implementer`,
-  `verifier`, `human`), `assignee` (agent/thread ID) and `kind` (`code`, `docs`,
-  `non-code`). `taskStart` accepts them, `taskAssign({ taskId, role, assignee })`
+- Tasks carry optional `role` (`strategist`, `orchestrator`, `planner`,
+  `architect`, `test-writer`, `implementer`, `verifier`, `researcher`,
+  `human`), `assignee` (agent/thread ID) and `kind` (`code`, `docs`,
+  `non-code`). The canonical role list lives in the assistants module
+  (`aks assistants list`); custom roles can be added via `assistants.json`
+  in the AKS config directory. `taskStart` accepts them, `taskAssign({ taskId, role, assignee })`
   updates them, and `taskGet`/`taskList` return them. `taskVerify` rejects
   self-verification when `task.assignee === context.agentId` with
   `Verifier must be a different agent/thread than assignee`; without `agentId`

@@ -1,3 +1,4 @@
+import { assistantCatalog, assistantPrompt } from './modules/assistants/index.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -143,6 +144,7 @@ Main:
   aks conflicts [--all] [--json]
   aks claim <id> --agent-id A [--ttl-minutes N] [--json]
   aks release <id> --agent-id A [--force] [--json]
+  aks assistants list|prompt [role] [--json]
   aks agent list|register <id> --role R [--name N]|grant <id> --namespace NS [--project P] [--read] [--write] [--admin]|revoke <id> --namespace NS [--project P]
   aks decision create --key K --title T --context C --options "A|B" [--scope project|global] [--blocking] | list [--status S] | resolve <id> --choice N --rationale R | reopen <id>
   aks drift flag --memory <id> --observation "code vs rule" [--evidence E] [--task ID] | list [--all] | resolve <id> --accept|--reject --role human [--rule "new rule"] [--note N]
@@ -484,6 +486,14 @@ export async function run(argv = process.argv.slice(2)) {
     return 0;
   }
 
+  if (command === 'assistants') {
+    const roles = assistantCatalog(p);
+    const action = positional[1] ?? 'list';
+    if (action === 'prompt') output(assistantPrompt(roles, positional[2]), { json });
+    else if (action === 'list') output(roles, { json, text: Object.entries(roles).map(([id, role]) => id + ' [' + role.caste + '] ' + role.boundaries).join('\n') });
+    else throw Error('Expected assistants list|prompt [role]');
+    return 0;
+  }
   if (command === 'modules') {
     const actionArgs = positional.slice(1);
     const result = configureModules(p, actionArgs, flags);

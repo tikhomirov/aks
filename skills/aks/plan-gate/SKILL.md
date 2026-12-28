@@ -8,7 +8,7 @@ version: 1.0.0
 
 # Plan gate (planner / orchestrator)
 
-Complements `grill-me` (minimal clarification before `aks task start`) with the
+Complements `ask-me` (minimal clarification before `aks task start`) with the
 execution-side discipline: every decision is settled up front, in writing, and
 no implementation happens while questions are open.
 
