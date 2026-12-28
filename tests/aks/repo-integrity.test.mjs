@@ -63,7 +63,9 @@ test('default skills manifest points the system source at skills/aks', () => {
 
 test('runtime keeps system and installed skills in separate directories', async () => {
   const { paths, ensureDirs } = await import('../../src/aks/paths.mjs');
-  const p = paths({ home: path.join(repoRoot, 'tmp', 'repo-integrity-home') });
+  const home = path.join(repoRoot, 'tmp', 'repo-integrity-home');
+  fs.rmSync(home, { recursive: true, force: true });
+  const p = paths({ home });
   ensureDirs(p);
   const systemRoot = path.resolve(p.systemSkillsDir);
   const activeRoot = path.resolve(p.activeSkillsDir);
