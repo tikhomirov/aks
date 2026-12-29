@@ -102,13 +102,10 @@ test('repo ships Claude Code plugin manifest, MCP, hooks, skill and launcher', (
   const plugin = readJson(path.join(repoRoot, 'plugin/claude-code/.claude-plugin/plugin.json'));
   assert.equal(plugin.name, 'aks');
   assert.equal(plugin.version, pkg.version);
-  assert.equal(plugin.icon, './.claude-plugin/icon.png');
-  const iconFile = path.join(repoRoot, 'plugin/claude-code/.claude-plugin/icon.png');
-  assert.ok(fs.existsSync(iconFile), 'plugin must ship a raster icon for Claude Code');
-  const iconBytes = fs.readFileSync(iconFile);
-  assert.equal(iconBytes.subarray(1, 4).toString('ascii'), 'PNG');
-  assert.equal(iconBytes.readUInt32BE(16), 1024);
-  assert.equal(iconBytes.readUInt32BE(20), 1024);
+  assert.equal(plugin.icon, '../../../docs/assets/aks-icon.svg');
+  const iconFile = path.join(repoRoot, 'docs', 'assets', 'aks-icon.svg');
+  assert.ok(fs.existsSync(iconFile), 'plugin must ship the AKS icon SVG');
+  assert.match(fs.readFileSync(iconFile, 'utf8'), /<svg/);
 
   const mcp = readJson(path.join(repoRoot, 'plugin/claude-code/.mcp.json'));
   assert.ok(mcp.mcpServers?.aks, 'mcpServers.aks must exist');
@@ -144,25 +141,14 @@ test('repo ships Codex manifest, shared icon, marketplace and self-contained run
   assert.equal(codex.name, 'aks');
   assert.equal(codex.version, pkg.version);
   assert.equal(codex.interface?.displayName, 'AKS');
-  assert.equal(codex.interface?.logo, './assets/logo.png');
-  assert.equal(codex.interface?.composerIcon, './assets/composer-icon.png');
+  assert.equal(codex.interface?.logo, '../../../docs/assets/aks-icon.svg');
+  assert.equal(codex.interface?.composerIcon, '../../../docs/assets/aks-icon.svg');
   assert.ok(codex.skills);
   assert.ok(codex.mcpServers);
 
-  for (const rel of ['plugin/claude-code/assets/logo.png', 'plugin/claude-code/assets/composer-icon.png', 'plugin/claude-code/runtime/bin/aks', 'plugin/claude-code/runtime/src/aks/cli.mjs']) {
+  for (const rel of ['plugin/claude-code/runtime/bin/aks', 'plugin/claude-code/runtime/src/aks/cli.mjs']) {
     assert.ok(fs.existsSync(path.join(repoRoot, rel)), `${rel} must exist`);
   }
-  const logoBytes = fs.readFileSync(path.join(repoRoot, 'plugin/claude-code/assets/logo.png'));
-  assert.equal(logoBytes.readUInt32BE(16), 1024);
-  assert.equal(logoBytes.readUInt32BE(20), 1024);
-  for (const rel of [
-    'plugin/claude-code/assets/composer-icon.png',
-    'plugin/claude-code/.claude-plugin/icon.png',
-    'docs/assets/aks-icon.png',
-  ]) {
-    assert.ok(fs.readFileSync(path.join(repoRoot, rel)).equals(logoBytes), `${rel} must match the canonical AKS icon`);
-  }
-
   const marketplace = readJson(path.join(repoRoot, '.agents/plugins/marketplace.json'));
   assert.equal(marketplace.name, 'aks');
   const entry = marketplace.plugins?.find((p) => p.name === 'aks');

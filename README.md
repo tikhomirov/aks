@@ -83,7 +83,7 @@ With `--agents claude`, `aks init` registers the local marketplace and installs/
 
 ### Codex and ChatGPT desktop
 
-The same plugin folder includes a Codex manifest (`.codex-plugin/plugin.json`), shared icons (`assets/logo.png`, `assets/composer-icon.png`) and a Codex repository marketplace (`.agents/plugins/marketplace.json` in a local checkout). Add it with `codex plugin marketplace add /path/to/aks` or `codex plugin marketplace add tikhomirov/aks`, then install `aks@aks`. The plugin is also discoverable from a checkout opened in ChatGPT/Codex desktop; restart the app after updating. Codex rollout transcripts are parsed by `aks ingest --claude-code` as well.
+The same plugin folder includes a Codex manifest (`.codex-plugin/plugin.json`), shared icon (`docs/assets/aks-icon.svg`) and a Codex repository marketplace (`.agents/plugins/marketplace.json` in a local checkout). Add it with `codex plugin marketplace add /path/to/aks` or `codex plugin marketplace add tikhomirov/aks`, then install `aks@aks`. The plugin is also discoverable from a checkout opened in ChatGPT/Codex desktop; restart the app after updating. Codex rollout transcripts are parsed by `aks ingest --claude-code` as well.
 
 For the OpenAI/ChatGPT public directory, `npm run plugin:package:openai` builds `dist/aks-openai-plugin-<version>.zip` (portable root `plugin.json`, `mcp.json`, skill, icons, bundled runtime, no lifecycle hooks). See [plugin README](plugin/claude-code/README.md) for details.
 

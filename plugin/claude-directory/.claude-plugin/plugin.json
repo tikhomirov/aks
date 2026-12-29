@@ -8,7 +8,7 @@
     "url": "https://github.com/tikhomirov"
   },
   "license": "MIT",
-  "icon": "./.claude-plugin/icon.png",
+  "icon": "../../../docs/assets/aks-icon.svg",
   "keywords": [
     "agent-skills",
     "agent-memory",

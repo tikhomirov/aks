@@ -9,7 +9,7 @@
   "homepage": "https://github.com/tikhomirov/aks",
   "repository": "https://github.com/tikhomirov/aks",
   "license": "MIT",
-  "icon": "./.claude-plugin/icon.png",
+  "icon": "../../../docs/assets/aks-icon.svg",
   "keywords": [
     "agent-skills",
     "agent-memory",

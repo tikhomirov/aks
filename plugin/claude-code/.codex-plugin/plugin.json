@@ -43,7 +43,7 @@
       "Search AKS history for earlier decisions and discussions."
     ],
     "brandColor": "#6366F1",
-    "composerIcon": "./assets/composer-icon.png",
-    "logo": "./assets/logo.png"
+    "composerIcon": "../../../docs/assets/aks-icon.svg",
+    "logo": "../../../docs/assets/aks-icon.svg"
   }
 }

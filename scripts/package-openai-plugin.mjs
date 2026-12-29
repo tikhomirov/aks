@@ -14,7 +14,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf
 const sourceRoot = path.join(repoRoot, 'plugin', 'claude-code');
 const skillsSourceRoot = path.join(repoRoot, 'plugin', 'claude-directory');
 const distRoot = path.join(repoRoot, 'dist');
-const iconFile = path.join(repoRoot, 'docs', 'assets', 'aks-icon.png');
+const iconFile = path.join(repoRoot, 'docs', 'assets', 'aks-icon.svg');
 const policyFile = path.join(repoRoot, 'docs', 'plugin-policy.md');
 
 const baseInterface = {
@@ -32,8 +32,8 @@ const baseInterface = {
     'Search AKS history for earlier decisions and discussions.',
   ],
   brandColor: '#6366F1',
-  composerIcon: './assets/composer-icon.png',
-  logo: './assets/logo.png',
+  composerIcon: './assets/composer-icon.svg',
+  logo: './assets/logo.svg',
 };
 
 function makeZip(dir, zipFile) {
@@ -51,8 +51,8 @@ function copy(source, dest) {
 
 function copyIcons(packageRoot) {
   fs.mkdirSync(path.join(packageRoot, 'assets'), { recursive: true });
-  fs.copyFileSync(iconFile, path.join(packageRoot, 'assets', 'logo.png'));
-  fs.copyFileSync(iconFile, path.join(packageRoot, 'assets', 'composer-icon.png'));
+  fs.copyFileSync(iconFile, path.join(packageRoot, 'assets', 'logo.svg'));
+  fs.copyFileSync(iconFile, path.join(packageRoot, 'assets', 'composer-icon.svg'));
 }
 
 // 1. Full desktop package with local MCP, no hooks.

@@ -44,7 +44,7 @@ Manual marketplace route: `/plugin marketplace add tikhomirov/aks` then `/plugin
 
 ### Codex / ChatGPT desktop
 
-The plugin ships a Codex compatibility manifest (`.codex-plugin/plugin.json`), the AKS logo (`assets/logo.png`, `assets/composer-icon.png`) and a repository marketplace (`.agents/plugins/marketplace.json` in a local checkout).
+The plugin ships a Codex compatibility manifest (`.codex-plugin/plugin.json`), the AKS icon (`docs/assets/aks-icon.svg`) and a repository marketplace (`.agents/plugins/marketplace.json` in a local checkout).
 
 From the repository checkout:
 
