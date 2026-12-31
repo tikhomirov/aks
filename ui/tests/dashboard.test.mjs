@@ -5,9 +5,9 @@ import { fixture } from './fixture.mjs';
 
 async function start(t, seed = false, expectedResponseError = () => false) {
   const ui = await fixture({ seed });
-  t.after(() => ui.cleanup());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  let browser;
+  t.after(async () => { try { await browser?.close(); } finally { await ui.cleanup(); } });
+  browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 980 } });
   page.setDefaultTimeout(7500);
   const errors = [];
@@ -173,25 +173,27 @@ test('overview failed scope response shows error and safe retry, not stale data'
     await gate;
     await route.continue();
   });
-  const first = page.waitForResponse(r => matcher(r) && r.status() === 503);
-  await page.locator('aside select').selectOption('AKS');
-  await first;
-  await page.getByRole('alert').filter({hasText:'Synthetic retry'}).waitFor();
-  assert.equal(await page.locator('.metrics .metric,.plot,tbody tr,.skeleton').count(),0);
-  assert.equal(await page.getByRole('button',{name:'Скачать активность'}).count(),0);
-  assert.equal(await page.getByRole('button',{name:'Скачать события'}).count(),0);
-  const seen = page.waitForRequest(matcher);
-  const response = page.waitForResponse(r => matcher(r) && r.ok());
   try {
-    await button('Повторить').click();
-    await seen;
-    await assertPendingOverview(page);
-  } finally { release(); await response; }
-  await page.locator('.metrics .metric strong').first().waitFor();
-  assert.equal(attempts,2);
-  assert.equal(await page.getByRole('alert').count(),0);
-  assert.equal(await page.locator('.skeleton').count(),0);
-  await page.getByRole('button',{name:'Скачать активность'}).waitFor();
+    const first = page.waitForResponse(r => matcher(r) && r.status() === 503);
+    await page.locator('aside select').selectOption('AKS');
+    await first;
+    await page.getByRole('alert').filter({hasText:'Synthetic retry'}).waitFor();
+    assert.equal(await page.locator('.metrics .metric,.plot,tbody tr,.skeleton').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Скачать активность'}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Скачать события'}).count(),0);
+    const seen = page.waitForRequest(matcher);
+    const response = page.waitForResponse(r => matcher(r) && r.ok());
+    try {
+      await button('Повторить').click();
+      await seen;
+      await assertPendingOverview(page);
+    } finally { release(); await response; }
+    await page.locator('.metrics .metric strong').first().waitFor();
+    assert.equal(attempts,2);
+    assert.equal(await page.getByRole('alert').count(),0);
+    assert.equal(await page.locator('.skeleton').count(),0);
+    await page.getByRole('button',{name:'Скачать активность'}).waitFor();
+  } finally { release(); }
 });
 
 test('dashboard, filters, keyboard and project switching work at different viewport sizes', async t => {
