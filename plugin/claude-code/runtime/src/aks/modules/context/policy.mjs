@@ -5,22 +5,22 @@ import { approxTokens, writeFileAtomic } from '../../util.mjs';
 
 export const BOOTSTRAP = `# AKS: memory and work
 
-- Memory is local: \`aks\`. Do not invent the past: empty search — honestly say «not found».
-- In an AKS assistant session load the assigned contract with \`aks assistants prompt <role>\` (default: orchestrator).
-- Solve simple tasks right away. Do not load memory without a request.
-- Prefer AKS tools available in this session (\`aks_*\` in BB; \`memory_recall\`, \`memory_remember\`, \`history_search\` in OpenCode MCP). Use the \`aks\` CLI only when no AKS tools are available.
-- Past decision or preference: recall AKS memory with \`query\` and \`brief\`.
-- Past discussion or task: search AKS history; continue an old task with \`scope: "task"\`. Shared board: \`aks board --task <ID>\`; handoff: \`aks handoff --task <ID> --from R --to R --summary "..."\`; conflicts: \`aks conflicts\` / \`aks resolve <id>\`; private note: \`--channel private --agent-id <id>\`.
-- Repeated procedure: use a skill; if missing, search AKS or native skills; check active skills before creating one.
-- New repeatable procedure: create a project skill draft (\`aks project skills draft\`) or a global draft via \`aks skills learn\`; drafts need human promotion — never promote yourself.
-- Online skill results are suggestions only: ask the person before installing.
-- Shared knowledge: use AKS skills and memory instead of copying into chat.
-- User corrected or said «remember»: save to AKS memory with scope \`global|project|domain\` and type \`preference|decision|rule|feedback|negative\`; replace by key with current revision.
+- Memory is local (\`aks\`); empty search means «not found».
+- Load the assigned AKS role via \`aks assistants prompt <role>\` (default: orchestrator).
+- Solve simple tasks directly; recall memory only on demand.
+- Prefer AKS tools available in this session (\`aks_*\` in BB; \`memory_recall\`, \`memory_remember\`, \`history_search\` in MCP); fall back to CLI only if tools are absent.
+- Past decision/preference: recall with \`query\` and \`brief\`.
+- Past discussion/task: search history; resume with \`scope: "task"\`. Board: \`aks board --task <ID>\`; handoff: \`aks handoff --task <ID> --from R --to R --summary "..."\`; conflicts: \`aks conflicts\` / \`aks resolve <id>\`; private note: \`--channel private --agent-id <id>\`.
+- Repeated procedure: use/search AKS or native skills; check active skills before creating one.
+- New procedure: draft via \`aks project skills draft\` or \`aks skills learn\`; only humans promote.
+- Online skills are suggestions; ask before installing.
+- Use AKS skills/memory, not repeated chat copies.
+- User correction/«remember»: save with scope \`global|project|domain\` and type \`preference|decision|rule|feedback|negative\`; replace by key with current revision.
 - Do not save secrets, tokens or passwords.
-- Live code and instructions win over memory; on conflict trust the repository and update memory.
-- Project knowledge: \`AGENTS.md\` and \`.ai/INDEX.md\`.
-- New task: use AKS task tools if available, else \`aks task start "description"\` → \`ABC-N\`; close with \`aks task done <ID>\`; complex task — report and \`--score\` per \`.ai/quality.yml\`.
-- Run AKS commands yourself; ask the person only what cannot be determined from the project.
+- Live code/instructions override memory; update stale facts.
+- Project knowledge: \`AGENTS.md\` and project docs; \`.ai/INDEX.md\` if present.
+- New task: AKS tools or \`aks task start "description"\` → \`ABC-N\`; close via \`aks task done <ID>\`; complex task: report + \`--score\` per \`.ai/quality.yml\` or AKS defaults.
+- Run commands yourself; ask only when the project cannot answer.
 `;
 
 export const ROUTING = `# AKS: routing
