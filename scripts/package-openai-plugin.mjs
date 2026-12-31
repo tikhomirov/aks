@@ -24,8 +24,8 @@ const baseInterface = {
   capabilities: ['Interactive', 'Read', 'Write'],
   websiteURL: 'https://github.com/tikhomirov/aks',
   supportURL: 'https://github.com/tikhomirov/aks/issues',
-  privacyPolicyURL: 'https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md',
-  termsOfServiceURL: 'https://github.com/tikhomirov/aks/blob/main/docs/plugin-policy.md',
+  privacyPolicyURL: 'https://github.com/tikhomirov/aks/blob/master/docs/plugin-policy.md',
+  termsOfServiceURL: 'https://github.com/tikhomirov/aks/blob/master/docs/plugin-policy.md',
   defaultPrompt: [
     'Recall what AKS knows about this project before we start.',
     'Remember this confirmed decision in AKS project memory.',
@@ -63,9 +63,10 @@ if (!fs.existsSync(path.join(sourceRoot, 'runtime', 'bin', 'aks'))) {
 }
 fs.rmSync(path.join(distRoot, 'openai'), { recursive: true, force: true });
 fs.mkdirSync(packageRoot, { recursive: true });
-for (const rel of ['skills', 'scripts', 'runtime', 'assets', 'README.md', 'LICENSE']) {
+for (const rel of ['skills', 'scripts', 'runtime', 'README.md', 'LICENSE']) {
   copy(path.join(sourceRoot, rel), path.join(packageRoot, rel));
 }
+copyIcons(packageRoot);
 fs.mkdirSync(path.join(packageRoot, 'docs'), { recursive: true });
 fs.copyFileSync(policyFile, path.join(packageRoot, 'docs', 'plugin-policy.md'));
 
