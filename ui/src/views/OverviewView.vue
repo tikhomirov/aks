@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight, ChartPie, ChevronRight, Clock3, Database, Download, FolderClosed, ListChecks, MessagesSquare } from 'lucide-vue-next'
-import { overview as data, date, detail, download, field, filter, labels, link, num, type EventRow } from '../shared'
+import { overview as data, overviewQueryKey, overviewResultKey, overviewScopeKey, overviewScopeResultKey, date, detail, download, field, filter, labels, link, num, type EventRow } from '../shared'
 import ActivityChart from '../components/ActivityChart.vue'
 import Status from '../components/Status.vue'
 import State from '../components/State.vue'
@@ -27,7 +27,9 @@ const stats = computed(() => {
 })
 const ring = computed(() => data.value?.totals.tasks ? 'conic-gradient('+stats.value.map(s=>s.segment).join(',')+')' : 'var(--line)')
 const tabs = {all:'Все',task:'Задачи',memory:'Память',session:'Сессии'}
-const rows = computed(() => data.value?.recent.filter(r=>!field('event') || field('event')===r.kind) || [])
+const scopeLoading = computed(() => overviewScopeResultKey.value !== overviewScopeKey.value)
+const rowsLoading = computed(() => overviewResultKey.value !== overviewQueryKey.value)
+const rows = computed(() => rowsLoading.value ? [] : data.value?.recent || [])
 function exportRows() {
   download('recent',[['Событие','Тип','Проект','Статус','Дата'],...rows.value.map(r=>[r.title,labels[r.kind],r.project_code || r.project_name,r.status?labels[r.status]:r.agent,date(r.at)])])
 }
@@ -35,6 +37,7 @@ const eventIcons = {task:ListChecks,memory:Database,session:MessagesSquare}
 function rowName(row:EventRow) {return row.kind==='task' ? row.id + ' · ' + row.title : row.title}
 </script>
 <template>
+  <State :loading="scopeLoading">
   <div v-if="data" class="stack">
     <div class="metrics">
       <RouterLink v-for="c in cards" :key="c.key" :to="link(c.page)" class="panel metric">
@@ -70,7 +73,7 @@ function rowName(row:EventRow) {return row.kind==='task' ? row.id + ' · ' + row
           <div class="segments"><button v-for="(name,key) in tabs" :key="key" :aria-pressed="field('event','all')===key" @click="filter({event:key==='all'?undefined:key})">{{ name }}</button></div>
         </div>
       </div>
-      <State :empty="!rows.length?'Событий пока нет':''">
+      <State :loading="rowsLoading" :empty="!rows.length?'Событий пока нет':''">
         <template #action><RouterLink class="text-link" :to="link('create')">Создать задачу или запись</RouterLink></template>
         <table class="responsive">
           <thead><tr><th>Название</th><th style="width:15%">Тип</th><th style="width:15%">Проект</th><th style="width:17%">Статус / агент</th><th style="width:17%">Дата</th><th style="width:4%"></th></tr></thead>
@@ -85,6 +88,7 @@ function rowName(row:EventRow) {return row.kind==='task' ? row.id + ' · ' + row
       </State>
     </section>
   </div>
+  </State>
 </template>
 <style scoped>
 .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--gap) }
