@@ -112,6 +112,8 @@ export const selected = computed(() => projects.value.find(p => p.code === proje
 export const projectName = (id?:string) => projects.value.find(p => p.id === id)?.name || '—'
 export const projectKey = (p:Project) => p.code || p.id
 export const overview = shallowRef<Overview>()
+export const overviewQueryKey = computed(() => JSON.stringify([project.value, field('days','14'), field('event')]))
+export const overviewResultKey = ref('')
 export function message(e:unknown) { return e instanceof Error ? e.message : String(e) }
 export const toast = ref('')
 let timer: number

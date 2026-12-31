@@ -82,6 +82,33 @@ test('project settings require confirmation and theme persists', async t => {
   assert.equal(await status('WEB'),true);
 });
 
+test('recent activity hides stale rows while a new event filter loads', async t => {
+  const { go, page } = await start(t,true);
+  await go('overview');
+  assert.equal(await page.locator('tbody tr').count(), 12);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/overview?**', async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('event') === 'memory') {
+      await gate;
+    }
+    await route.continue();
+  });
+  const isMemoryRequest = r => r.url().includes('/api/overview?') &&
+    new URL(r.url()).searchParams.get('event') === 'memory';
+  const seen = page.waitForRequest(isMemoryRequest);
+  const response = page.waitForResponse(r => isMemoryRequest(r) && r.ok());
+  try {
+    await page.locator('.segments').getByRole('button',{name:'Память'}).click();
+    await seen;
+    await page.locator('.segments button[aria-pressed=true]').filter({hasText:'Память'}).waitFor();
+    assert.equal(await page.locator('tbody tr').count(), 0, 'old mixed feed must not be presented as complete memory feed');
+    await page.getByText('Загрузка…',{exact:true}).waitFor();
+  } finally { release(); await response; }
+  await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 12);
+});
+
 test('dashboard, filters, keyboard and project switching work at different viewport sizes', async t => {
   const { go,page,button } = await start(t,true);
   await go('overview');
@@ -94,9 +121,12 @@ test('dashboard, filters, keyboard and project switching work at different viewp
   await page.locator('.scope').waitFor();
   await page.locator('aside select').selectOption('all');
   await page.waitForURL(url => !url.hash.includes('project='));
+  const memoryResponse = page.waitForResponse(r => r.url().includes('/api/overview?') &&
+    new URL(r.url()).searchParams.get('event') === 'memory' &&
+    new URL(r.url()).searchParams.get('project') === 'all' && r.ok());
   await page.locator('.segments').getByRole('button',{name:'Память'}).click();
-  await page.locator('tbody tr').first().waitFor();
-  await page.waitForLoadState('networkidle');
+  await memoryResponse;
+  await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 12);
   assert.equal(await page.locator('tbody tr').count(), 12);
   await page.locator('tbody tr .row-link').first().click();
   await page.locator('dl').waitFor();
