@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { fixture } from './fixture.mjs';
 
-async function start(t, seed = false) {
+async function start(t, seed = false, expectedResponseError = () => false) {
   const ui = await fixture({ seed });
   t.after(() => ui.cleanup());
   const browser = await chromium.launch();
@@ -12,8 +12,11 @@ async function start(t, seed = false) {
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0,200)); });
-  page.on('response', r => { if (r.status() >= 400) errors.push(r.url() + ' HTTP ' + r.status()); });
+  page.on('console', m => {
+    if (m.type() === 'error' && !(m.text().includes('503 (Service Unavailable)') &&
+        expectedResponseError(m.location().url, 503))) errors.push(m.text().slice(0,200));
+  });
+  page.on('response', r => { if (r.status() >= 400 && !expectedResponseError(r.url(),r.status())) errors.push(r.url() + ' HTTP ' + r.status()); });
   t.after(() => assert.deepEqual(errors, []));
   const go = async route => {
     await page.goto(ui.url + '/embed#/' + route);
@@ -107,6 +110,88 @@ test('recent activity hides stale rows while a new event filter loads', async t 
     await page.getByText('Загрузка…',{exact:true}).waitFor();
   } finally { release(); await response; }
   await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 12);
+});
+
+function matchesOverview(raw, project, days) {
+  const url = new URL(raw, 'http://localhost');
+  return url.pathname === '/api/overview' && url.searchParams.get('project') === project &&
+    url.searchParams.get('days') === days;
+}
+
+async function assertPendingOverview(page) {
+  await page.getByText('Загрузка…',{exact:true}).waitFor();
+  assert.equal(await page.locator('.metrics .metric').count(), 0, 'old KPI visible');
+  assert.equal(await page.locator('.plot,.ring,.legend,tbody tr').count(), 0, 'old chart or recent data visible');
+  assert.equal(await page.getByRole('button',{name:'Скачать активность'}).count(), 0);
+  assert.equal(await page.getByRole('button',{name:'Скачать события'}).count(), 0);
+}
+
+test('overview hides wrong project and period data and CSV until matching response', async t => {
+  const { go, page, button } = await start(t,true);
+  await go('overview');
+  const metrics = () => page.locator('.metrics .metric strong').allTextContents();
+  assert.equal((await metrics())[0], '8');
+  await button('Столбцы').click();
+  await page.locator('.plot rect').first().waitFor();
+  for (const [days, change] of [['14',()=>page.locator('aside select').selectOption('AKS')],
+    ['7',()=>page.getByLabel('Период активности').selectOption('7')]]) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const matcher = request => matchesOverview(request.url(),'AKS',days);
+    await page.route('**/api/overview?**',async route => {
+      if (matcher(route.request())) await gate;
+      await route.continue();
+    });
+    const seen = page.waitForRequest(matcher);
+    const response = page.waitForResponse(r => matcher(r) && r.ok());
+    try {
+      await change();
+      await seen;
+      await assertPendingOverview(page);
+    } finally { release(); await response; }
+    await page.locator('.metrics .metric strong').first().waitFor();
+    assert.deepEqual(await metrics(), ['1','17','8','35']);
+    assert.equal(await page.getByLabel('Период активности').inputValue(),days);
+    if (await button('Столбцы').count()) await button('Столбцы').click();
+    await page.waitForFunction(count => document.querySelectorAll('.plot rect').length === count, 3 * Number(days));
+    await page.getByRole('button',{name:'Скачать активность'}).waitFor();
+    await page.unroute('**/api/overview?**');
+  }
+});
+
+test('overview failed scope response shows error and safe retry, not stale data', async t => {
+  const expectedError = (url,status) => status === 503 && matchesOverview(url,'AKS','14');
+  const { go,page,button } = await start(t,true,expectedError);
+  await go('overview');
+  let attempts = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const matcher = request => matchesOverview(request.url(),'AKS','14');
+  await page.route('**/api/overview?**',async route => {
+    if (!matcher(route.request())) return route.continue();
+    if (++attempts === 1) return route.fulfill({status:503,contentType:'application/json',
+      body:JSON.stringify({error:'Synthetic retry'})});
+    await gate;
+    await route.continue();
+  });
+  const first = page.waitForResponse(r => matcher(r) && r.status() === 503);
+  await page.locator('aside select').selectOption('AKS');
+  await first;
+  await page.getByRole('alert').filter({hasText:'Synthetic retry'}).waitFor();
+  assert.equal(await page.locator('.metrics .metric,.plot,tbody tr,.skeleton').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Скачать активность'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Скачать события'}).count(),0);
+  const seen = page.waitForRequest(matcher);
+  const response = page.waitForResponse(r => matcher(r) && r.ok());
+  try {
+    await button('Повторить').click();
+    await seen;
+    await assertPendingOverview(page);
+  } finally { release(); await response; }
+  await page.locator('.metrics .metric strong').first().waitFor();
+  assert.equal(attempts,2);
+  assert.equal(await page.getByRole('alert').count(),0);
+  assert.equal(await page.locator('.skeleton').count(),0);
+  await page.getByRole('button',{name:'Скачать активность'}).waitFor();
 });
 
 test('dashboard, filters, keyboard and project switching work at different viewport sizes', async t => {

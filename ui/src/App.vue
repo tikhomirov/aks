@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, CirclePlus, Menu, RefreshCw, Search, SlidersVertical } from 'lucide-vue-next'
-import { api, field, filter, link, overview, overviewQueryKey, overviewResultKey, page, pages, project, projects, refresh, resource,
+import { api, field, filter, link, overview, overviewQueryKey, overviewResultKey, overviewScopeKey, overviewScopeResultKey, page, pages, project, projects, refresh, resource,
   route, selected, toast, type Overview, type Project } from './shared'
 import Navigation from './components/Navigation.vue'
 import SearchDialog from './components/SearchDialog.vue'
@@ -31,17 +31,19 @@ const drawer = ref<HTMLDialogElement>()
 const searching = ref(false)
 const { data:meta,error,loading,reload } = resource(async signal => {
   const key = overviewQueryKey.value
+  const scopeKey = overviewScopeKey.value
   const [list,stats] = await Promise.all([
     api<{projects:Project[]}>('projects',{},undefined,signal),
     api<Overview>('overview',{project:project.value,days:field('days','14'),event:field('event')},undefined,signal),
   ])
-  return {list,stats,key}
+  return {list,stats,key,scopeKey}
 }, () => overviewQueryKey.value)
 watch(meta, value => {
   if (value) {
     projects.value = value.list.projects
     overview.value = value.stats
     overviewResultKey.value = value.key
+    overviewScopeResultKey.value = value.scopeKey
   }
 })
 watchEffect(() => {

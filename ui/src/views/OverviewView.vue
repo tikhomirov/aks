@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ArrowUpRight, ChartPie, ChevronRight, Clock3, Database, Download, FolderClosed, ListChecks, MessagesSquare } from 'lucide-vue-next'
-import { overview as data, overviewQueryKey, overviewResultKey, date, detail, download, field, filter, labels, link, num, type EventRow } from '../shared'
+import { overview as data, overviewQueryKey, overviewResultKey, overviewScopeKey, overviewScopeResultKey, date, detail, download, field, filter, labels, link, num, type EventRow } from '../shared'
 import ActivityChart from '../components/ActivityChart.vue'
 import Status from '../components/Status.vue'
 import State from '../components/State.vue'
@@ -27,6 +27,7 @@ const stats = computed(() => {
 })
 const ring = computed(() => data.value?.totals.tasks ? 'conic-gradient('+stats.value.map(s=>s.segment).join(',')+')' : 'var(--line)')
 const tabs = {all:'Все',task:'Задачи',memory:'Память',session:'Сессии'}
+const scopeLoading = computed(() => overviewScopeResultKey.value !== overviewScopeKey.value)
 const rowsLoading = computed(() => overviewResultKey.value !== overviewQueryKey.value)
 const rows = computed(() => rowsLoading.value ? [] : data.value?.recent || [])
 function exportRows() {
@@ -36,6 +37,7 @@ const eventIcons = {task:ListChecks,memory:Database,session:MessagesSquare}
 function rowName(row:EventRow) {return row.kind==='task' ? row.id + ' · ' + row.title : row.title}
 </script>
 <template>
+  <State :loading="scopeLoading">
   <div v-if="data" class="stack">
     <div class="metrics">
       <RouterLink v-for="c in cards" :key="c.key" :to="link(c.page)" class="panel metric">
@@ -86,6 +88,7 @@ function rowName(row:EventRow) {return row.kind==='task' ? row.id + ' · ' + row
       </State>
     </section>
   </div>
+  </State>
 </template>
 <style scoped>
 .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--gap) }
