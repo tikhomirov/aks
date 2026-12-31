@@ -12,6 +12,8 @@ A skill is a procedure ("how to do"). Memory is facts ("this is how it works in 
 
 ## Layout
 
+This is the intended layout for newly set up projects, not a claim that every existing checkout contains these files. If an index or quality configuration is absent, use the actual project documentation and inspect applicable AKS defaults; do not invent configured gates or silently create configuration.
+
 ```text
 AGENTS.md              # rules, stack, commands, code map and documentation (for people)
 .ai/
@@ -21,23 +23,23 @@ AGENTS.md              # rules, stack, commands, code map and documentation (for
   TASKS.md             # AKS task mirror, generated, for people only
   handoff/             # current long task: now.md — now, state.md — snapshot
   knowledge/           # verified project knowledge (for people)
-  reports/             # reports for people on complex tasks: abc-12.md
+  reports/             # reports for people on complex tasks: ABC-12.md
 .agents/skills/        # links to project skills
 ```
 
 ## File naming convention
 
-Index files are UPPER CASE; everything else is lower case:
+Index files are UPPER CASE; other names are lower case except task IDs in report filenames:
 
 - `AGENTS.md` — agent rules (upper case)
 - `.ai/INDEX.md` — `.ai/` map (upper case)
 - `.ai/TASKS.md` — task mirror (upper case)
 - `.ai/quality.yml` — scoring criteria (lower case)
 - `.ai/glossary.md` — terms (lower case)
-- `reports/abc-12.md` — task report (lower case directory and file)
+- `.ai/reports/ABC-12.md` — task report (lowercase directory, canonical task ID as filename)
 - `knowledge/stack.md` — stack draft (lower case)
 
-Index files are the only ones addressed to services/agents by name. All other files and directories are written with lowercase letters.
+Index files are the only ones addressed to services/agents by name. Other files and directories use lowercase letters except canonical task IDs in report filenames.
 
 ## For people and for agents
 
@@ -79,7 +81,7 @@ A complex task if at least one holds:
 
 For a complex task:
 
-1. `aks task report ABC-12` — create `reports/abc-12.md`.
+1. `aks task report ABC-12` — create `.ai/reports/ABC-12.md`.
 2. Fill in three sections: why; what we did and how; result.
 3. Score per `.ai/quality.yml` (group sum 0–10, `pass`).
 4. `aks task done ABC-12 --score 7 --report`.
@@ -97,7 +99,7 @@ The person sets basic settings; the agent does the rest.
 5. Quality gate: `aks project init` creates `.ai/quality.yml` from the generic template — configure it for the project instead of keeping placeholders. Fill `checks` with the real commands from project scripts, Makefile and CI; keep only checks the project can run and mark optional ones `required: false`. Align `tdd`, `test`, `dor`, `dod`, `quality_gates`, `human_review_required_for` and `security_checks` with the project: keep TDD/DoR/DoD gates on for code tasks, remove threshold gates the project does not measure (for example coverage or mutation score without tooling), and list the project's sensitive tags. Run `aks project quality` to verify; add missing sections with `aks project quality --upgrade`. Never leave placeholder commands or unmeasured gates.
 6. Skills: global and project scopes are separate; one candidate — ask the person one question with a recommendation and create a project-local skill with `aks project skills draft --name <name> ...` (never link global skills as symlinks).
 7. Check `aks doctor --project`.
-8. Commit the setup result in one commit (`AGENTS.md`, `.ai/`, `Reports/`, project skills) after checks pass; do not include secrets or unrelated changes.
+8. Commit the setup result in one commit (`AGENTS.md`, `.ai/` including `.ai/reports/`, project skills) after checks pass; do not include secrets or unrelated changes.
 
 Don't ask the person to run `aks ...`. The agent calls the CLI itself; the person answers only what cannot be determined from the project: code, goal and boundaries, choice between equivalent skills, access.
 

@@ -16,7 +16,7 @@ change plans, tasks or strategy — you hand evidence to whoever owns them.
 1. Frame the question as a decision the reader must make; name what a good
    answer looks like (facts, options, recommendation, risks).
 2. Gather from multiple source classes, cheapest and most authoritative first:
-   - project reality: code, configs, migrations, `AGENTS.md`, `.ai/INDEX.md`;
+   - project reality: code, configs, migrations, `AGENTS.md`, and `.ai/INDEX.md` if present; otherwise use the project's actual documentation index;
    - memory and history: `aks recall "<question>" --project <p> --brief`,
      `aks history "<question>" --brief`;
    - external: official docs, changelogs, issue trackers — prefer primary

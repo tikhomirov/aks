@@ -53,7 +53,7 @@ aks tracker doctor --project ABC --json
    --score N --report`, test/check events). With an active push/both binding,
    AKS queues exactly one `create_issue` at start, transitions for status
    changes, field updates when changed, and a `done` transition + comment with
-   score and `Reports/<ID>.md`.
+   score and `.ai/reports/<ID>.md`.
 2. Delivery is done by `aks tracker sync` (timer `aks-tracker-sync` runs every
    15 minutes) or on demand:
 

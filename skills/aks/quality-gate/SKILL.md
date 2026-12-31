@@ -8,11 +8,11 @@ version: 1.0.0
 
 # Quality gate
 
-AKS turns `.ai/quality.yml` into executable gates.
+AKS uses the project's quality configuration for executable gates. If `.ai/quality.yml` is absent, inspect `aks project quality` and applicable AKS defaults (including `.ai/quality.md` if present); do not assume the YAML file or configured gates exist. Report missing configuration and checks without weakening gates.
 
 ## Checks
 
-1. Read `.ai/quality.yml`: `quality_level`, `max`, `pass`, `repair_limit`,
+1. Read the available project quality configuration, if present (normally `.ai/quality.yml`): `quality_level`, `max`, `pass`, `repair_limit`,
    `groups`, `tdd`, `test`, `dor`, `dod`, `checks`, `quality_gates`,
    `human_review_required_for`, `security_checks_required_for`,
    `security_checks`.

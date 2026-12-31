@@ -2,6 +2,26 @@
 
 AKS (Agent Knowledge System) is a local layer over SQLite. It gives agents short rules, on-demand memory, dialog history search and skill management. No network or external LLM is needed for basic operation.
 
+## Architecture map
+
+This is a brief map of the implementation in this repository; source files are the authority. The separate BB plugin is not described here.
+
+```text
+bin/aks -> cli.mjs -> domain modules -> db.mjs -> local SQLite
+             |-> mcp.mjs (stdio tools)
+             |-> ui.mjs (local admin HTTP) <- ui/ Vue application
+             |-> serve.mjs (HTTP API)
+package export -> api.mjs -> domain modules
+```
+
+- **Runtime and entry points:** Node.js 22.13+, ESM and `yaml` (`package.json`). `bin/aks` calls `src/aks/cli.mjs`; the package exports `src/aks/api.mjs` (`API_VERSION = 1`). CLI, MCP, API and HTTP handlers import domain functions directly; they are not all generated from a single operation registry.
+- **Modules:** `src/aks/modules/` contains domain implementations, including memory, history, tasks, skills, projects, access, governance, strategy, cycles, integrations and operations. Some top-level `src/aks/*.mjs` files remain alongside them. `registry.mjs` validates static manifests and dependency/ownership metadata; `modules.mjs` resolves profiles, overrides and blocked dependencies. The catalog does not yet include every domain (for example Access and Projects). See the code for surface-specific enforcement.
+- **Storage:** `paths.mjs` resolves platform directories and `AKS_HOME`; `db.mjs` uses `node:sqlite` and `schema.sql`, `history-schema.sql` and `capture-schema.sql`. Memory and history use separate `aks.db` and `history.db`; `capture.db` is created when needed for agents without their own logs. Config is in `config.json`.
+- **Admin UI and integrations:** `ui/` is a Vue/TypeScript/Vite app; `src/aks/ui.mjs` serves its built assets from `src/aks/ui-dist` and provides local HTTP handlers (default `127.0.0.1:8788`). `src/aks/integrations/` contains configuration, sync/outbox and Jira, GitHub and Confluence providers. `serve.mjs` is a separate HTTP surface, defaulting to `127.0.0.1:8787`.
+- **Adapters and checks:** `plugin/claude-code/` contains the Claude Code plugin/runtime; `src/aks/modules/agent-adapters/` contains agent integration code. Backend tests live under `tests/`; UI tests and build scripts under `ui/`.
+
+The local `.ai/docs/architecture/ARCHITECTURE.md`, when present, is a historical proposal, not a description of the current code.
+
 ## Why
 
 - Don't load full memory into every prompt — only a short bootstrap.

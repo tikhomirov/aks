@@ -50,7 +50,7 @@ Without `--replace` a `proposed` candidate appears and a conflict — this is no
 - Number is issued only by AKS and never reused.
 - `.ai/TASKS.md` is an AKS mirror; don't edit it manually.
 - Status changes via `aks task status` or `aks task done`.
-- A simple task is closed without a report. Complex — report `aks task report` and `aks task done --score`, scoring per `.ai/quality.yml`.
+- A simple task is closed without a report. Complex — report `aks task report` and `aks task done --score`, scoring per the project's quality configuration if present; otherwise inspect the applicable AKS defaults, without assuming configured gates exist.
 - **Task evaluation.** AKS does not only store what the agent did — it also scores it. `score < pass` (default 5) gives `not_done`; score without report and report without score are not accepted. This lets a person judge whether the agent actually solved the task.
 - Score below threshold (`pass`, default 5) gives `not_done`.
 

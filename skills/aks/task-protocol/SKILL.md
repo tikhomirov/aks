@@ -103,7 +103,7 @@ A task is complex if at least one holds:
 
 For a complex task:
 
-1. `aks task report ABC-12` — create `Reports/ABC-12.md`.
+1. `aks task report ABC-12` — create `.ai/reports/ABC-12.md`.
 2. Fill in three sections: why; what we did and how; result, plus the three self-check
    answers and, for code tasks, explicit RED/GREEN confirmation.
 3. Score per `.ai/quality.yml` (group sum 0–10, `pass` default 5).
@@ -118,7 +118,7 @@ For a complex task:
 - `aks retro` shows metrics (TDD adherence, average score, rework, blocked reasons)
   and suggests process improvements for the next iteration.
 
-### Report template (`reports/abc-12.md`)
+### Report template (`.ai/reports/ABC-12.md`)
 
 ```markdown
 # ABC-12. Short title
@@ -152,5 +152,5 @@ AKS does not only store what the agent did — it also scores it. The score lets
 ## Working memory vs task files
 
 - Task lifecycle (ID, status, score) lives in AKS SQLite memory.
-- The report (`reports/abc-12.md`) is a human-readable file for the person.
+- The report (`.ai/reports/ABC-12.md`) is a human-readable file for the person.
 - `.ai/TASKS.md` is a generated mirror for people; do not edit it manually.

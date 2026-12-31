@@ -65,14 +65,14 @@ Record every check configured in `.ai/quality.yml` (`checks`). For tasks tagged
 Improve structure without changing behavior. Tests stay green; re-record passing
 tests if they change. If a test fails and needs repair, use `aks test repair`
 with the error. After 3 failed repair attempts AKS blocks the task and writes
-`Reports/ABC-N.md`; a person must run `aks task unblock --task ABC-N`.
+`.ai/reports/ABC-N.md`; a person must run `aks task unblock --task ABC-N`.
 
 ## 5. Roles and Done
 
 Run roles in order: `tdd-test-writer` → `tdd-implementer` → `verifier`.
 The implementer cannot call `aks task done` without independent verifier approval.
 
-Before `aks task done`, the task report `Reports/ABC-N.md` must contain the
+Before `aks task done`, the task report `.ai/reports/ABC-N.md` must contain the
 self-check answers and explicit RED and GREEN confirmation. Then:
 
 ```bash

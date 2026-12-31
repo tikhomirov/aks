@@ -26,7 +26,7 @@ aks check record --task ABC-N --name build --status passed --command "npm run bu
 ```
 
 4. Refactor without changing behavior; keep tests green.
-5. Write the report `Reports/ABC-N.md` with what changed, self-check answers and
+5. Write the report `.ai/reports/ABC-N.md` with what changed, self-check answers and
    explicit RED and GREEN confirmation.
 6. Hand off to the independent `verifier`. Do not close the task yourself.
 
