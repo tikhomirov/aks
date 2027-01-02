@@ -68,3 +68,15 @@ All five observations have failures=[] and browser response/served/fresh build a
 Final report: `/tmp/aks-p1b-independent-test-20270102-90ueha39/REPORT.md` (SHA-256 `0fa32befc8221d8b5042e6f4aad4e16205ec23f50f1e16686d63289e8d1c9d25`); the directory contains source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots.
 
 Independent Astra 6.2 High controller and Dot accepted H4b only within ordinary synthetic UI presentation and the same five-slice result on the pinned tested SHA. The subsequent docs-only commit records acceptance; the tested SHA remains `eba1ab0`, and all ten source/test blobs are unchanged. Actual backend, History capture and full History acceptance, Memory, Skills lifecycle/router, task nesting, broader module behavior, integration, packaging, security/RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
+
+
+## M2a — ordinary explicit import mapping implementation (test pending)
+
+The previous P1b ordinary synthetic UI acceptance remains pinned to tested HEAD `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`, tree `aef4c1c2469ea98491d1457a705dac314079bc94`. No new UI tests on this SHA.
+
+The pure helper refinement was independently approved on `25ebc7f75f356ddbf66f801a307045aca31de033`. Code/test commit `dbd08f1fb9e6e31e9b4af4cff591a88736d8101b`, tree `a4c58fc12654e90f7edff02d9d53d338e7292ad8`, changes exactly `src/aks/modules/memory/importers.mjs`, adds `src/aks/modules/memory/imported-type.mjs`, and adds `tests/aks/memory-imported-type-unit.test.mjs`. Scoped binary/full-index patch SHA-256 `95a7e9fb420640cf616c0ca6b74912a75273391de70769e01efe7ceff9ee2836`.
+
+- Pure `mapImportedMemoryType(value, types)` lowercases without trimming, preserves all nine existing canonical memory types (including rule/state), maps correction/user/project to feedback/preference/decision, and defaults other values to fact.
+- Only imports, removed local mapper and unchanged input call replaced with helper(value, TYPES) in the existing explicit importer; current scope, state overrides, normal import behavior and other runtime remain untouched.
+- The one new pure test file imports only the helper and standard test/assert libraries, with a frozen copy of existing nine canonical types. Four named cases cover exact/uppercase canonical, mixed-case legacy aliases, missing/unknown/numeric fallback, and no-trim fallback. Test file SHA-256 `a7ca442286122fe230ab9c9fd738430d55292eaeb493d8facac5526f1f3756`.
+- Implementation complete; test and independent acceptance pending. No code, tests, importer/index, DB, runtime, capture/reflection, build or dependency installation executed during implementation. All prior ten P1/P1b source/test blobs are unchanged. Broad Memory and other module behavior, History, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.

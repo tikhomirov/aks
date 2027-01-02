@@ -17,3 +17,11 @@ This checklist belongs to the isolated P1 candidate, not the historical branches
 - [ ] Broader module, backend/runtime, integrations and release acceptance: OPEN; explicitly outside P1.
 
 No publication, PR, merge, or execution of broad test suites is authorized by this checklist.
+
+
+## M2a — ordinary explicit import type mapping
+
+- [x] Independently approved a pure helper plan on docs HEAD `25ebc7f75f356ddbf66f801a307045aca31de033`.
+- [x] Implement the pure imported-type mapper, wire the existing explicit Markdown import call to it using canonical TYPES, add one direct pure unit file. Preserve lowercase-without-trim behavior, legacy aliases and unknown-input fallback.
+- [ ] Independent tester: run only the new named pure helper test file on the exact candidate; inspect static importer wiring without importing or executing it. No actual import/DB/live History/reflection execution.
+- [ ] Independent controller and Dot acceptance: OPEN; M2a newly implemented, not yet tested on this SHA. Prior P1b ordinary UI acceptance stays pinned to its tested SHA.
