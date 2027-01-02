@@ -26,3 +26,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: only the named pure helper file ran in a byte-identical isolated two-file mirror; four named scenarios 4/4 rc0. Static importer wiring independently checked, not executed. Exact tested HEAD `5743bf325676e92f608f52ef4833b37e2accf8e3`, tree `095993a7fe532e66055abcc471147629eba6480c`.
 - [x] Independent Astra 6.2 High controller and Dot accepted only pure M2a mapping and static wiring; previous P1b UI acceptance remains separate on its tested SHA, not combined. Subsequent docs-only commit records results; it is not the tested SHA.
 - [ ] Actual explicit importer runtime, automatic memory, History, DB, lifecycle, search/recall, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## M2c — ordinary Memory type UI presentation
+
+- [x] Independently approved the narrow UI presentation plan on docs HEAD `299d4fae48b4283e2e3c39e6b5742c37c84883a4`.
+- [x] Group the nine existing native type options on the list filter and memory creation wizard, retain list all option and default fact, add dynamic visible accessible descriptive help. Keep existing labels and type/function semantics.
+- [ ] Independent tester: verify only the named new synthetic UI test file on the exact candidate (native groups, all option/filter, memory creation navigation and default fact, all nine help descriptions, native keyboard Home/End). Strict canned same-origin GETs, no form submission or backend/DB execution.
+- [ ] Independent controller and Dot acceptance: OPEN; implementation only, no test execution on this SHA. Prior P1b UI and M2a pure-helper results remain separately pinned to their exact tested SHAs.
