@@ -98,7 +98,7 @@ Final report: `/tmp/aks-m2a-independent-test-20270102-isjuya1m/REPORT.md` (SHA-2
 Independent Astra 6.2 High controller and Dot accepted only M2a pure mapping and static wiring on the exact tested SHA. The subsequent docs-only commit records this acceptance, not a separately tested SHA. P1b 12/12 named ordinary synthetic UI leaf scenarios remain separate historical evidence on exact `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`; no UI rerun for M2a and no combined PASS across SHAs. Actual explicit importer runtime, automatic memory capture, actual History, DB, lifecycle, search/recall, backend, integration, packaging and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred.
 
 
-## M2c — ordinary Memory type UI presentation implementation (test pending)
+## M2c — ordinary Memory type UI presentation implementation (historical before independent verification)
 
 Prior P1b and M2a acceptance remain on their separate tested SHAs, not transferred or combined. Independently approved narrow presentation plan on docs HEAD `299d4fae48b4283e2e3c39e6b5742c37c84883a4`.
 
@@ -108,3 +108,26 @@ M2c code/test commit `f13cf95a12ce13dc8714fdae57b81c87f3465535`, tree `7f6d2ceeb
 - The Memory list filter retains the ungrouped all-types option and prior value/change semantics. Only memory creation gets grouped native options and dynamic visible help linked by aria-labelledby and aria-describedby, using the existing default fact and v-model. Help includes a common disclaimer that type does not determine status, confidence or authority; no enforcement or automatic expiry implied. No changes to route/filter semantics, wizard/submit/validation, other creation type, runtime, CLI/MCP, actual Memory/History or DB.
 - New synthetic test file SHA-256 `9ea83fb6173ac5c9ca45e63060da262855f46b4279ca2370e3070ac07f73ce60`. Four named leaf checks: list native options/groups/all and filter roundtrip, create native groups/default/accessible label, dynamic nine-type help, keyboard Home/End and live help. Uses fixed canned GETs, loopback-only browser requests, service workers blocked, sandbox-enabled Chromium, never submits. Evidence directory optional via `AKS_M2C_EVIDENCE`.
 - All 13 previously changed code/test files are unchanged. Implementation only: no tests, builds, dependencies, application/backend, data or live Memory execution. Independent tester/controller/Dot acceptance is OPEN. Broad Memory and other modules, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.
+
+
+## M2c independent ordinary UI and separate pure M2a acceptance
+
+Exact tested HEAD: `3b614e2e427d05cc49a963222b3cf9bf27846957`; tree: `6dde17cf99ef2ff0ef001dde50bb37bcb4526f60`. Candidate was exact and clean before and after. The independent tester made a fresh exact 40-file UI source/config/static/test mirror and separate two-file M2a pure mirror; SHA-256 verified all copies before and after. UI-only typecheck/build rc0. Six named synthetic UI files ran on that one fresh mirror build with pinned Chromium 161.0.8219.4, sandbox enabled.
+
+| Scope | Command rc | Named leaf scenarios | Node entries including parent |
+|---|---:|---:|---:|
+| M2c type groups and accessible help | 0 | 4/4 | 5/5 |
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| H4b detail loading and list context | 0 | 3/3 | 4/4 |
+| S5a absent metadata and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 16/16 | 22/22 |
+
+All six browser observations: failures=[], served/browser/fresh-build asset hashes match. The 22 Node entries include six parents and are not 22 independent named leaf scenarios. M2c verified native groups, original labels/values and list all-types/filter roundtrip, create default fact, all nine visible accessible descriptions and disclaimer, native Home/End. Only canned GET fixtures on loopback; the create form was never submitted. Desktop scope select was taller than the type select due to alignment and help wrapping, a minor visual observation not a failed gate; no broader visual acceptance claimed.
+
+Separately, M2a direct pure helper test ran on a byte-identical isolated two-file mirror at the same candidate: 4/4 named leaves, rc0. No importer/index/DB/runtime execution. Keep this score separate from the 16/16 ordinary synthetic UI leaves. Previous P1/P1b/M2a reports are historical evidence on their own exact SHAs, not additive results.
+
+Final report: `/tmp/aks-m2c-independent-test-20270102-vy2zgoe_/REPORT.md` (SHA-256 `147504e30b1905dd3e25a7d56831025e7819505fc77b2c1dec0e6f1e5e61b766`); source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots are in that report directory.
+
+Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a mapping on this exact tested SHA. The subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, Memory/History capture, backend/DB, CLI/MCP/access, lifecycle, task nesting, search/recall, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
