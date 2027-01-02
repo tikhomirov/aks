@@ -42,7 +42,7 @@ async function copy() {
 watch(offset,()=>window.scrollTo(0,0))
 </script>
 <template>
-  <State :loading="loading && !data" :error="error" @retry="reload">
+  <State :loading="loading && (open==='session' || !data)" :error="error" @retry="reload">
     <TaskDetail v-if="open==='task'" :id="id"/>
     <section v-else-if="memory" class="panel stack">
       <div class="spread">
@@ -93,9 +93,9 @@ watch(offset,()=>window.scrollTo(0,0))
       <h1>{{ data.session.title || data.session.id }}</h1>
       <p class="muted">{{ data.session.agent }} · {{ data.session.model || '—' }} · {{ date(data.session.started_at || data.session.created_at) }}</p>
       <div v-if="data.total && data.total>40" class="line pager">
-        <button class="icon" :disabled="!offset" aria-label="Ранее" @click="filter({turn:offset-40})"><ChevronLeft/></button>
+        <button class="icon" :disabled="!offset" aria-label="Ранее" @click="filter({turn:offset-40,page:field('page')||undefined})"><ChevronLeft/></button>
         {{ offset+1 }}–{{ Math.min(offset+40,data.total) }} из {{ data.total }}
-        <button class="icon" :disabled="offset+40>=data.total" aria-label="Далее" @click="filter({turn:offset+40})"><ChevronRight/></button>
+        <button class="icon" :disabled="offset+40>=data.total" aria-label="Далее" @click="filter({turn:offset+40,page:field('page')||undefined})"><ChevronRight/></button>
       </div>
       <article v-for="t in data.turns" :key="t.id">
         <div class="line"><MessageSquare/><b>{{ roles[t.role] || t.role }}</b><small class="muted">{{ date(t.ts) }}</small></div>
