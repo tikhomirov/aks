@@ -44,3 +44,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: M3a 3/3 named ordinary synthetic UI leaf scenarios; exact six prior ordinary UI files rerun on same fresh exact UI mirror. 19/19 named leaves, 26 Node entries including seven parents, typecheck/build rc0, pinned sandboxed Chromium 161.0.8219.4. Separate pure M2a 4/4 rc0. Tested HEAD `c7b418772c143f2643342684bbe4e9b2c28172d4`, tree `396002527946f11f541e02b41c0b64de37d42fc8`.
 - [x] Independent Astra 6.2 High controller and Dot accepted only narrow ordinary synthetic UI and separate pure M2a on tested SHA; no actual Memory/query/access/backend/DB. Later docs-only commit records results, not a separately tested SHA.
 - [ ] Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## M4e — ordinary Memory expiry display
+
+- [x] Independently approved a narrow presentation-only plan, based on the same isolated ordinary candidate after M3a's acceptance docs HEAD `731d9682e740065ba74d62f9e39ccd57002839b7`.
+- [x] Add optional expires_at field to the existing Memory UI type and one always-visible Memory detail row. Distinguish unset values from invalid data and format valid numeric milliseconds, including zero, without status or retention logic.
+- [ ] Independent tester: run exact named synthetic M4e test for valid future/past/epoch0, null/missing/invalid and out-of-range values, archive filter, visible Back, unchanged status/header/updated. Canned GET fixtures, no actual backend/data, no mutation.
+- [ ] Independent controller and Dot acceptance: OPEN; implementation only, no test execution on this SHA. Prior M3a ordinary UI and separate M2a pure-helper evidence remain pinned to their own tested SHA.
