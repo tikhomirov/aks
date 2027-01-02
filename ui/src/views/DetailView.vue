@@ -22,6 +22,13 @@ const item = computed(()=>data.value?.project)
 const busy = ref(false)
 const warning = ref('')
 const roles:Record<string,string> = {assistant:'Ассистент',user:'Пользователь',system:'Система',tool:'Инструмент'}
+function memoryExpiry(value:unknown) {
+  if (value===null || value===undefined) return 'Не задан'
+  if (typeof value!=='number' || !Number.isFinite(value)) return 'Нет данных'
+  const expiry = new Date(value)
+  if (!Number.isFinite(expiry.getTime())) return 'Нет данных'
+  return expiry.toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})
+}
 async function review(accept:boolean) {
   if (busy.value || !memory.value) return
   if (!accept && !window.confirm('Отклонить предложение и перенести запись в архив?')) return
@@ -56,6 +63,7 @@ watch(offset,()=>window.scrollTo(0,0))
         <div><dt>Ключ</dt><dd>{{ memory.key }}</dd></div>
         <div><dt>Достоверность</dt><dd>{{ Math.round(memory.confidence * 100) }}%</dd></div>
         <div><dt>Обновлено</dt><dd>{{ date(memory.updated_at) }}</dd></div>
+        <div><dt>Срок действия</dt><dd>{{ memoryExpiry(memory.expires_at) }}</dd></div>
         <div v-if="memory.supersedes_title"><dt>Заменяет</dt><dd>{{ memory.supersedes_title }}</dd></div>
       </dl>
       <div v-if="memory.status==='proposed'" class="line">

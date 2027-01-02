@@ -32,6 +32,7 @@ export interface Task {
 export interface Memory {
   id: number; title: string; body: string; status: string; project_code: string; project_name: string
   type: string; scope: string; key: string; updated_at: number; confidence: number; supersedes_title?: string
+  expires_at?: number | null
 }
 export interface Session { id: string; title: string; agent: string; model: string; started_at: number; created_at: number; project_id: string }
 export interface Turn { id: number; session_id: string; agent: string; role: string; text: string; ts: number }
