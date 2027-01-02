@@ -169,7 +169,7 @@ Final report: `/tmp/aks-m3a-independent-test-20270102-qkmyo411/REPORT.md` (SHA-2
 Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. The subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
 
 
-## M4e — ordinary Memory expiry display implementation (test pending)
+## M4e — ordinary Memory expiry display implementation (historical before independent verification)
 
 Prior accepted M3a UI and separate M2a pure-helper results remain pinned to tested HEAD `c7b418772c143f2643342684bbe4e9b2c28172d4`, tree `396002527946f11f541e02b41c0b64de37d42fc8`. Independently approved presentation-only plan, applied on docs HEAD `731d9682e740065ba74d62f9e39ccd57002839b7`.
 
@@ -179,3 +179,28 @@ M4e code/test commit `6bb90a2458dd915cc69f1ed1b14174c61da7b7ef`, tree `34b208210
 - No current-time comparison, seconds reinterpretation, status changes, retention, access, auto-deletion, backend or other detail rules. H4b loading/pagination and M2c group metadata retained bytewise except approved additive hunks. All other 16 prior source/test paths unchanged.
 - Single new synthetic test file SHA-256 `b12981b95d10e91963cb255a8d5be51497f8926a1a02fa08528afe62f75be887`. Four named checks: valid future/past/epoch0 direct milliseconds, null/missing, invalid string/out-of-range, archived expiry preserving status/Back. Active list + detail/back and visible archived filter, independent UTC Intl formatting, exact one visible expiry row and unchanged header/status/updated. Fixed canned same-origin GET only, no submit or mutation; service workers blocked, sandbox-enabled Chromium. Optional evidence directory via `AKS_M4E_EVIDENCE`.
 - Implementation complete; test and independent controller/Dot acceptance pending. No code, tests, builds, dependencies or actual Memory data/DB/backend execution during implementation. Retention and broader Memory/History/CLI/MCP/access, capture, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.
+
+
+## M4e independent ordinary UI and separate pure M2a acceptance
+
+Exact tested HEAD: `ef0d3893ba1116ac58803c760fa75be4e93cd91a`; tree: `20c53dbcb3d9b2df3fcd77c9078a95c093804e92`. Candidate exact and clean before/after. Verified 42 tracked UI source/config/static/test copies and separate two pure files against exact candidate before and after. UI-only typecheck/build rc0. Eight named synthetic UI files on one fresh mirror build, pinned Chromium 161.0.8219.4 with sandbox enabled.
+
+| Scope | Command rc | Named leaves | Node entries including parent |
+|---|---:|---:|---:|
+| M4e expiry display | 0 | 4/4 | 5/5 |
+| M3a global-scope hint | 0 | 3/3 | 4/4 |
+| M2c type groups and accessible help | 0 | 4/4 | 5/5 |
+| H4b detail loading and list context | 0 | 3/3 | 4/4 |
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| S5a absent metadata and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 23/23 | 31/31 |
+
+M4e tested 18 strict same-origin canned GET requests, eight fixture observations. Future/past/epoch0 direct numeric milliseconds match independent localized UTC formatting; null/missing show «Не задан», invalid string/out-of-range show «Нет данных». Archived record accessed via visible filter, one expiry row per detail and unchanged header/status/updated/Back; no status transitions, retention, access or DB tested. All eight browser observations failures=[], served/browser/build asset hashes match. M3a’s pre-existing stale generic empty and zero-result «2 из 1» are outside M4e scope and remain recorded. The 31 entries include eight parents, not 31 independent leaves.
+
+Separate pure M2a 4/4 rc0 on a byte-identical isolated two-file mirror at the same candidate; no importer/index/DB execution. Do not combine with UI results. Historical candidate reports remain pinned to their own SHAs and are not additive.
+
+Final report: `/tmp/aks-m4e-independent-test-20270102-fok0z1mi/REPORT.md` (SHA-256 `6f31b41122ddea30768eb3f3c911c47438484968ad4db98da70f00523ca7caa2`); source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots are in its directory.
+
+Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
