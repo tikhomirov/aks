@@ -244,7 +244,7 @@ Final report: `/tmp/aks-memory-polish-independent-test-20270102-dds358di/REPORT.
 Independent Astra 6.2 High controller and Dot accepted only these named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
 
 
-## M4a/b ordinary explicit Memory status rules implementation (pure test/static wiring pending)
+## M4a/b ordinary explicit Memory status rules implementation (historical before independent verification)
 
 Independent Astra 6.2 High controller approved narrow pure status helper/static wiring plan on same isolated candidate after ordinary Memory UI polish docs HEAD `c9cc4350b96dfa7a0435777bcb91b9c7c4233c45`. Prior ordinary UI 27/27 and separate pure M2a 4/4 remain pinned to exact tested HEAD `317e1f66b11b2c2ae61e92f8b60c600c9e8cf412`; no new or combined pass claimed.
 
@@ -254,3 +254,22 @@ Code/test commit `4823cc97e942eb79890dfc1a8e547422cd0428e3`, tree `379da5678ed43
 - Existing `src/aks/modules/memory/index.mjs` has exactly three added lines: named helper import, resolve assertion immediately after existing missing-row null return and before existing predecessor lookup, archived early return after existing revision check and before existing saveVersion/update/event. All pre-existing lines remain unchanged, including permission/revision/transaction ordering; no schema, conflict-chain or other runtime changes. Static wiring only, not a runtime guarantee.
 - New `tests/aks/memory-explicit-status-unit.test.mjs` SHA-256 `0a6fd0b0bc8bc38a58c378e9dab3267a70da76872dd4d56abfec7627ce8d9840`; four named direct pure tests over the six existing UI status values, unknown/rejected/missing/non-string/case/whitespace variants, Error name and exact message, strict archived predicate. Imports only Node assert/test and pure helper; no actual index/DB/resolve/forget runtime or eval.
 - All 20 prior changed source/test paths unchanged (23 total at current candidate). Implementation only; independent pure test/static review/controller/Dot acceptance is pending. Actual Memory writes/transactions/conflict chain/lifecycle/retention/access/authorization/History/CLI/MCP, automatic capture/reflect, integration, packaging and security remain OPEN. No code/test/build execution during implementation, no CI, push, PR or merge; not an RC.
+
+
+## Independent M4a/b pure status rules/static wiring and ordinary regression acceptance
+
+Exact tested HEAD: `b2a0a19b56480b97a07b90cf3b104f82c8cebf21`; tree: `f641d6d3df45648e26b7ab87f163c6f03192f07f`. Candidate exact and clean before/after. Verified 43 exact UI files and two separate two-file pure mirrors bytewise against exact candidate before and after.
+
+| Separate scope | Command rc | Named leaves | Node entries |
+|---|---:|---:|---:|
+| Pure M4a/b status helper | 0 | 4/4 | 4/4 |
+| Pure M2a imported type | 0 | 4/4 | 4/4 |
+| Nine ordinary synthetic UI files | 0 | 27/27 | 36/36 (nine parents) |
+
+Do not sum separate categories into a product score. Pure M4a/b tested six canonical values, strict proposed-only throw semantics and exact archived predicate; missing/null/unknown/rejected/zero/false/object/array/case/whitespace cases, exact ordinary Error message. Independent controller checked the three added source lines and exact guard order statically. Actual index, resolve, forget, DB transactions/mutations, revision and idempotence were not executed or verified. Pure M2a reran only its helper; actual importer not run.
+
+UI-only typecheck/build rc0, fresh output matches prior independent ordinary polish build bytewise; same pinned sandboxed Chromium 161.0.8219.4 and canned same-origin GET data. All nine browser observations failures=[], browser/served/actual build asset hashes match. Exact nine suite leaf counts: polish4, M4e4, M3a3, M2c4, H4b3, H4a2, S5a3, T4a2, T4b2. The 36 entries include nine parents, not 36 independent leaves. Historical reports remain pinned to their own SHAs and are not additive.
+
+Final report: `/tmp/aks-m4ab-independent-test-20270102-2vwvosg5/REPORT.md` SHA-256 `d49551f1868261e4141016d5a8cd5e32d18a2c34102e4367cbff3eae4b7fba6c`; verification.json SHA-256 `7f01d299e7de334f6ef734c4730a4f2d1f3f16d7aa1031228f5d89c17a56d237`. Source manifest, build assets, exact TAP/rc logs, observations and screenshots are in its directory.
+
+Independent Astra 6.2 High controller and Dot accepted only these narrow pure rules/static wiring and ordinary synthetic regressions on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, conflict-chain, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
