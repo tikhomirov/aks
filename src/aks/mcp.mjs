@@ -3,7 +3,8 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import { loadConfig, openHistory, openMemory } from './db.mjs';
 import { historySearch } from './modules/history/index.mjs';
-import { formatMemory, getMemory, recall, remember } from './modules/memory/index.mjs';
+import { formatMemory, recall, remember } from './modules/memory/index.mjs';
+import { readProjectSharedMemory } from './modules/memory/scoped-read.mjs';
 import { taskBoard } from './modules/orchestrator/board.mjs';
 import { createDecision, listDecisions, reopenDecision, resolveDecision } from './modules/governance/index.mjs';
 import { currentProject, projectById } from './modules/projects/index.mjs';
@@ -272,7 +273,7 @@ function mcpProject(db, args = {}) {
   return project;
 }
 
-function callTool(name, args = {}) {
+function callTool(name, args = {}, boundProjectId) {
   if (MCP_DISABLED) {
     throw new Error('AKS MCP is disabled for this session (AKS_MCP_DISABLE). Use the AKS tools provided by BB or the aks CLI.');
   }
@@ -286,10 +287,13 @@ function callTool(name, args = {}) {
     }
   }
   if (name === 'memory_get') {
+    if (typeof boundProjectId !== 'string' || !boundProjectId.trim()) throw new Error('Registered project ID binding is required');
     const db = openMemory({ readOnly: true });
     try {
+      const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(boundProjectId);
+      if (!project) throw new Error('Registered project ID binding is required');
       const id = parseId(args.id);
-      const memory = id ? getMemory(db, id) : null;
+      const memory = readProjectSharedMemory(db, { projectId: project.id }, id);
       return memory ? formatMemory(memory, { full: true }) : 'Not found.';
     } finally {
       db.close();
@@ -581,7 +585,9 @@ function respondError(id, code, message) {
 }
 
 export function startMcp() {
-  const allowed = new Set(MCP_DISABLED ? [] : moduleStatus(paths(), process.env.AKS_PROJECT_ID).tools);
+  // Trusted local launcher owns this environment; never infer identity from it.
+  const boundProjectId = process.env.AKS_PROJECT_ID;
+  const allowed = new Set(MCP_DISABLED ? [] : moduleStatus(paths(), boundProjectId).tools);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on('line', (line) => {
     if (!line.trim()) return;
@@ -610,13 +616,18 @@ export function startMcp() {
       } else if (method === 'tools/call') {
         try {
           const name = params?.name;
+          if (!MCP_DISABLED && name === 'memory_get') {
+            for (const key of Object.keys(params?.arguments ?? {})) {
+              if (key !== 'id') throw new Error(`Unsupported parameter: ${key}`);
+            }
+          }
           if (!MCP_DISABLED && TOOLS.some(tool => tool.name === name)) {
             const project = params?.arguments?.project;
             if (!allowed.has(name) || (project && !moduleStatus(paths(), project).tools.includes(name))) {
               throw new Error('Tool disabled by module configuration: ' + name);
             }
           }
-          const text = callTool(params?.name, params?.arguments ?? {});
+          const text = callTool(params?.name, params?.arguments ?? {}, boundProjectId);
           respond(id, { content: [{ type: 'text', text }] });
         } catch (error) {
           respond(id, { content: [{ type: 'text', text: `Error: ${error.message}` }], isError: true });
