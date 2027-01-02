@@ -287,6 +287,23 @@ Documentation commit `d3607e895f7f7aad9a5b719f4c687b0306a964e6`, tree `3104c19ee
 - All 23 prior code/test paths unchanged. No altered runtime scaffold/delivery/registration, core skills, role/prompt, router, auto sync/precedence or module state inferred. Independent static verification/controller/Dot acceptance pending. No new test file, no code/test/build execution or actual initialization, no publication. Knowledge runtime and broader Memory/History/Skills/Tasks/Agents, integration, packaging and RC/production acceptance remain OPEN.
 
 
+## Public checkpoint: narrow MCP admission, not Foundation acceptance
+
+This checkpoint preserves lineage `d6a831e` → `ae74c3f` → `e136d31e3067a13fba1420c069bb519c696eecc2`. Against public master `3fcdbb032ee94a59e62a6837ebae4cbdaa72e2e9`, the accumulated candidate spans 42 files: ordinary synthetic UI presentation/tests, pure imported-type and explicit-status helpers, human Knowledge documentation, progress/task records, and bound MCP get/recall. The checkpoint is not a claim that this whole diff has passed independent module acceptance.
+
+Bound MCP get and recall have narrow admission PASS only. Recall evidence is pinned to exact code SHA `e136d31e3067a13fba1420c069bb519c696eecc2`: consumer 45/45, candidate-boundary engine 7/7, calibration 1/1, selected owner regressions 38/38; independent FTS, empty-query and semantic predicate-removal mutations each failed at the candidate boundary and were restored. Reproduce the primary checks from that SHA:
+
+```sh
+node --test tests/aks/mcp-bound-recall.test.mjs
+node --test tests/fixtures/bound-recall-engine.spec.mjs
+node --test tests/fixtures/bound-recall-calibration.spec.mjs
+node --test tests/aks/mcp-memory-get.test.mjs tests/aks/memory-scoped-read.test.mjs tests/fixtures/memory-get-trace.spec.mjs
+```
+
+Independent syntax checks covered the eight touched JS modules/tests/fixtures with `node --check`; implementation also passed `npm run check` (207 files). Owner selections covered access/ranking, API retrieval/archive/roundtrip, shared memory, MCP compatibility, direct get, API concurrency, recall budgets and legacy contracts. Detailed local report: `aks-bound-recall-independent-green-review-20270102.md`; the committed tests and exact SHA above are the portable evidence anchors, not the temporary report location.
+
+Build/typecheck and canned ordinary UI observations in earlier entries remain evidence for their exact historical SHAs, not actual backend/module acceptance or a combined product score. General Foundation/Memory, F2/R1/full F5, Dot acceptance of this accumulated checkpoint, native/package parity, integration and RC/production acceptance remain OPEN. Draft review only: do not merge or install this checkpoint. This documentation-only commit does not create a new runtime verification claim.
+
 ## Independent human Knowledge documentation static acceptance
 
 Exact inspected HEAD: `02406673e8841b01dec468cc21298b0b5972eea9`; tree: `0cd379aa7491e2fffa438caec6c97c93bc2621f0`. Independent static tester verified exact three docs against approved SHA-256 digests, commit tree and working bytes, and exact candidate clean before/after. Prior 23 code/test paths unchanged. Both template headings, INDEX's two existing procedural directives, guide scaffold prefix and whole procedural suffix unchanged as inert bytes. Reciprocal relative links logically correspond to checked-in INDEX/glossary templates, not evidence of generated-file navigation. Human-owned project knowledge is distinct from AKS Memory in SQLite, stack draft project-relative and nonauthoritative until verified, optional Tasks & Projects/Quality artifacts and separate optional Skills described neutrally, no inference of module enablement from file presence or new runtime delivery/sync claims.
