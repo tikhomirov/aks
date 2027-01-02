@@ -53,3 +53,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: M4e 4/4 named ordinary synthetic UI leaf scenarios; exact seven prior UI files rerun on same fresh exact UI mirror. 23/23 named leaves, 31 Node entries including eight parents, typecheck/build rc0, pinned sandboxed Chromium 161.0.8219.4. Separate pure M2a 4/4 rc0. Tested HEAD `ef0d3893ba1116ac58803c760fa75be4e93cd91a`, tree `20c53dbcb3d9b2df3fcd77c9078a95c093804e92`.
 - [x] Independent Astra 6.2 High controller and Dot accepted only narrow ordinary synthetic UI and separate pure M2a on tested SHA; 18 strict canned GETs, no actual retention/lifecycle/access/DB. Later docs-only commit records results, not a separately tested SHA.
 - [ ] Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## Ordinary Memory loading and pagination polish
+
+- [x] Independent Astra 6.2 High controller approved the revised two-line presentation plan on the same isolated candidate after M4e acceptance docs `0bd81c23f5b43fd05ecb4199c0631c0f86ea3581`.
+- [x] Display the existing loading State whenever loading, suppress the Pager only when total is zero, preserve filter controls/query and M3a's exact hint guard/action. Update exactly two old pending-empty expectations and add one named synthetic test file.
+- [ ] Independent tester: verify initial and stale pending presentation, genuine zero without pager and explicit project removal preserves remaining query/page, held canned error and retry, positive results with visible next/previous and no stale rows/controls. Prior eight UI files and pure M2a separately; acceptance pending.
+- [ ] Independent controller and Dot acceptance pending. Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
