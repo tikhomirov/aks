@@ -275,7 +275,7 @@ Final report: `/tmp/aks-m4ab-independent-test-20270102-2vwvosg5/REPORT.md` SHA-2
 Independent Astra 6.2 High controller and Dot accepted only these narrow pure rules/static wiring and ordinary synthetic regressions on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, conflict-chain, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
 
 
-## K human project documentation map implementation (static verification pending)
+## K human project documentation map implementation (historical before independent verification)
 
 Independent Astra 6.2 High controller approved the revised human documentation-only plan after M4a/b acceptance docs HEAD `32761bb4d53e7130065be7441017cc6efcc06908`. Prior ordinary UI and pure results remain pinned to their exact tested SHA `b2a0a19b56480b97a07b90cf3b104f82c8cebf21`; no new or combined pass claimed.
 
@@ -285,3 +285,14 @@ Documentation commit `d3607e895f7f7aad9a5b719f4c687b0306a964e6`, tree `3104c19ee
 - `src/aks/templates/project-glossary.md` SHA-256 `9d23844dd3870f189259fc883ee39c8791ce7a4edaded2cce0a0d8f2411ed04e`: unchanged heading, relative Knowledge map backlink and human-oriented definitions only.
 - `docs/aks.md` SHA-256 `4eb764b55853a317e96b3551b6a8bbfb8f8b7db3fe22fdd53a1157f7d36480be`: original line 279 project-relative `.ai/knowledge/stack.md` with existing draft/note, inserted neutral human map immediately after. Exact original prefix through line278 (including scaffold list) and suffix from line280 unchanged byte-for-byte; agent-facing Skills recommendation, AGENTS, reinit, task mirror, role and other procedures unmodified. No README edit.
 - All 23 prior code/test paths unchanged. No altered runtime scaffold/delivery/registration, core skills, role/prompt, router, auto sync/precedence or module state inferred. Independent static verification/controller/Dot acceptance pending. No new test file, no code/test/build execution or actual initialization, no publication. Knowledge runtime and broader Memory/History/Skills/Tasks/Agents, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## Independent human Knowledge documentation static acceptance
+
+Exact inspected HEAD: `02406673e8841b01dec468cc21298b0b5972eea9`; tree: `0cd379aa7491e2fffa438caec6c97c93bc2621f0`. Independent static tester verified exact three docs against approved SHA-256 digests, commit tree and working bytes, and exact candidate clean before/after. Prior 23 code/test paths unchanged. Both template headings, INDEX's two existing procedural directives, guide scaffold prefix and whole procedural suffix unchanged as inert bytes. Reciprocal relative links logically correspond to checked-in INDEX/glossary templates, not evidence of generated-file navigation. Human-owned project knowledge is distinct from AKS Memory in SQLite, stack draft project-relative and nonauthoritative until verified, optional Tasks & Projects/Quality artifacts and separate optional Skills described neutrally, no inference of module enablement from file presence or new runtime delivery/sync claims.
+
+Final report: `/tmp/aks-human-knowledge-static-20270102-m31qiauw/REPORT.md` SHA-256 `ee796df4169ca74d0007071bc376dd3134e1c25dc8bb6a1504a6ba86f48b7582`. Independent Astra 6.2 High controller and Dot accepted only this static documentation slice. No code/tests, generation/init/registration, core skills delivery, reinit or router executed. Existing guide's historical claims preserved as bytes, not validated as runtime behavior.
+
+Prior independent runtime-limited verification stays pinned to exact M4a/b tested candidate HEAD `b2a0a19b56480b97a07b90cf3b104f82c8cebf21`, tree `f641d6d3df45648e26b7ab87f163c6f03192f07f`: 27/27 named ordinary synthetic UI leaves (36 entries including nine parents), separate pure M4a/b 4/4 and M2a 4/4, no combined product score. K static report pertains only to exact inspected SHA above. Subsequent docs-only commit records evidence, not a separately tested SHA.
+
+Actual K1–K4 Knowledge scaffold/delivery, core/optional skills, Router, reinit/upgrade and actual Memory/History/Skills/Tasks/Agents, Foundation/security, integration, packaging and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
