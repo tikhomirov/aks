@@ -9,6 +9,7 @@ import Status from '../components/Status.vue'
 const params = computed(()=>({project:project.value, q:field('q'), scope:field('scope'), type:field('type'),
   status:field('status','active'), offset:offset.value, limit:perPage.value}))
 const {data,loading,error,reload} = resource(signal=>api<{items:Memory[];total:number}>('memory',params.value,undefined,signal),()=>JSON.stringify(params.value))
+const showGlobalHint = computed(()=>!loading.value && !error.value && project.value!=='all' && params.value.scope==='global' && data.value?.total===0 && data.value.items.length===0)
 function save() {
   download('memory',[['ID','Заголовок','Текст','Тип','Статус'],...(data.value?.items||[]).map(r=>[r.id,r.title,r.body,types[r.type],labels[r.status]])])
 }
@@ -50,6 +51,10 @@ function save() {
           </tr></tbody>
         </table>
         <State v-if="!data.items.length" empty="Подходящих записей нет"/>
+        <div v-if="showGlobalHint" class="notice stack">
+          <p>Выбраны проект и глобальная область. Можно снять фильтр проекта, не меняя остальные условия поиска.</p>
+          <button type="button" class="text-link" @click="filter({project:undefined,page:field('page')||undefined})">Снять фильтр проекта и открыть глобальную память</button>
+        </div>
         <Pager :total="data.total"/>
       </section>
     </State>
