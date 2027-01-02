@@ -223,7 +223,7 @@ test('M3a ordinary Memory global-scope empty hint presentation', {timeout:60000}
     await frames();
     const stalePending=await capture('stale-pending');
     assertHidden(stalePending);assert.equal(stalePending.loading,true);assert.equal(stalePending.error,false);
-    assert.equal(stalePending.generic,true);
+    assert.equal(stalePending.generic,false);
     assert.deepEqual(stalePending.query,staleError);
     gates.error.release();
     await (await errorResponse).finished();
@@ -232,7 +232,7 @@ test('M3a ordinary Memory global-scope empty hint presentation', {timeout:60000}
     await t.test('M3A-STALE-LOADING-AND-ERROR-SUPPRESS-HINT',()=>{
       assertVisibleZero(previous);
       assertHidden(stalePending);assert.equal(stalePending.loading,true);
-      assert.equal(stalePending.generic,true);
+      assert.equal(stalePending.generic,false);
       assertHidden(errored);assert.equal(errored.error,true);assert.equal(errored.loading,false);
       assert.deepEqual(errored.query,staleError);
     });

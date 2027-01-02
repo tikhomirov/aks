@@ -30,7 +30,7 @@ function save() {
         <option value="all">Все статусы</option><option v-for="(title,key) in memoryStates" :key="key" :value="key">{{ title }}</option>
       </select>
     </Filters>
-    <State :loading="loading && !data" :error="error" @retry="reload">
+    <State :loading="loading" :error="error" @retry="reload">
       <section v-if="data" class="panel" :aria-busy="loading">
         <div class="panel-head">
           <h2><span class="tile"><Database/></span>Записи <small class="muted">{{ data.total }}</small></h2>
@@ -55,7 +55,7 @@ function save() {
           <p>Выбраны проект и глобальная область. Можно снять фильтр проекта, не меняя остальные условия поиска.</p>
           <button type="button" class="text-link" @click="filter({project:undefined,page:field('page')||undefined})">Снять фильтр проекта и открыть глобальную память</button>
         </div>
-        <Pager :total="data.total"/>
+        <Pager v-if="data.total>0" :total="data.total"/>
       </section>
     </State>
   </div>
