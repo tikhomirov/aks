@@ -41,5 +41,6 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 
 - [x] Independently approved a narrow presentation-only plan on docs HEAD `0809f75c2ddb5040d31d9e55e08f13f6d1113a1b`.
 - [x] Add an explicit user-operated hint only for a settled, error-free, selected-project/global-scope result with exactly zero total and zero items. Preserve other filters and existing page on explicit project removal.
-- [ ] Independent tester: run only the new named synthetic M3a UI test on the exact candidate (genuine zero and explicit clear, negative scope/results, stale pending/error). Canned GET fixtures, no actual Memory/backend/authorization/DB.
-- [ ] Independent controller and Dot acceptance: OPEN; implementation only, no test execution on this SHA. Prior M2c UI and separate M2a pure-helper evidence remain pinned to their exact tested SHA.
+- [x] Independent tester: M3a 3/3 named ordinary synthetic UI leaf scenarios; exact six prior ordinary UI files rerun on same fresh exact UI mirror. 19/19 named leaves, 26 Node entries including seven parents, typecheck/build rc0, pinned sandboxed Chromium 161.0.8219.4. Separate pure M2a 4/4 rc0. Tested HEAD `c7b418772c143f2643342684bbe4e9b2c28172d4`, tree `396002527946f11f541e02b41c0b64de37d42fc8`.
+- [x] Independent Astra 6.2 High controller and Dot accepted only narrow ordinary synthetic UI and separate pure M2a on tested SHA; no actual Memory/query/access/backend/DB. Later docs-only commit records results, not a separately tested SHA.
+- [ ] Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.

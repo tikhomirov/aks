@@ -133,7 +133,7 @@ Final report: `/tmp/aks-m2c-independent-test-20270102-vy2zgoe_/REPORT.md` (SHA-2
 Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a mapping on this exact tested SHA. The subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, Memory/History capture, backend/DB, CLI/MCP/access, lifecycle, task nesting, search/recall, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
 
 
-## M3a — ordinary Memory global-scope empty hint implementation (test pending)
+## M3a — ordinary Memory global-scope empty hint implementation (historical before independent verification)
 
 Prior accepted M2c UI and separate M2a pure-helper results remain pinned to tested HEAD `3b614e2e427d05cc49a963222b3cf9bf27846957`, tree `6dde17cf99ef2ff0ef001dde50bb37bcb4526f60`. Independent plan approval on docs HEAD `0809f75c2ddb5040d31d9e55e08f13f6d1113a1b`.
 
@@ -143,3 +143,27 @@ M3a code/test commit `424759032f245d7b2824a14f2bd6c164c8f0ecdc`, tree `50f6d9822
 - The explicit native button clears only the project filter using the existing filter helper and preserves the existing page and every other query field. No automatic switch or default, no statement that records exist or that access is granted. Generic empty-state and existing M2c native group presentation retained; no changes to params/API/shared/App/scope mapping/authorization/backend.
 - Single new synthetic test file SHA-256 `3313b7c5107b98afc500045b13af8fda72ca049dafcc2f502af06ed1a2260c63`. Three named checks: genuine zero + no pending hint + explicit clear preserving q/scope/type/status/page/extra query; nonmatching scope or result cases; no stale hint during delayed error and after error. Fixed canned same-origin GET fixtures, explicit expected 503, service workers blocked, sandbox-enabled Chromium. No actual data/backend/Memory query or DB; optional evidence directory via `AKS_M3A_EVIDENCE`.
 - All other 16 prior source/test files are unchanged. Implementation complete; independent test/controller/Dot acceptance is OPEN. No code, tests, builds, dependency installation or backend execution in this implementation step. Broader Memory/History/CLI/MCP/access, capture, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.
+
+
+## M3a independent ordinary UI and separate pure M2a acceptance
+
+Exact tested HEAD: `c7b418772c143f2643342684bbe4e9b2c28172d4`; tree: `396002527946f11f541e02b41c0b64de37d42fc8`. Candidate was exact and clean before/after. Independent tester used a fresh exact 41-file UI source/config/static/test mirror and separate two-file M2a pure mirror, SHA-256 verified before and after. UI-only typecheck/build rc0. Seven named synthetic UI files ran on that one fresh mirror build with pinned Chromium 161.0.8219.4 and sandbox enabled.
+
+| Scope | Command rc | Named leaf scenarios | Node entries including parent |
+|---|---:|---:|---:|
+| M3a global-scope hint | 0 | 3/3 | 4/4 |
+| M2c type groups and accessible help | 0 | 4/4 | 5/5 |
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| H4b detail loading and list context | 0 | 3/3 | 4/4 |
+| S5a absent metadata and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 19/19 | 26/26 |
+
+M3a tested eight canned same-origin GET requests with predefined inputs, seven 200 and one deliberately held 503. Genuine zero with matching selected project/global shows hint; explicit clear removes only project, preserves q/type/status/scope/page/days and fixture offset 20; no hint during initial or stale pending, error, nonmatching scope, all-projects, nonempty or out-of-range empty page. The existing generic empty result is still visible during stale pending, and pagination shows «2 из 1» on zero result with retained page 2; both observations are outside this narrow hint gating scope, not hidden or claimed fixed. No actual access or Memory query correctness inferred. All seven browser observations failures=[], served/browser/build asset hashes match. The 26 entries include seven parents; they are not 26 independent leaves.
+
+Separate pure M2a on the same candidate: 4/4 rc0 in an independent byte-identical two-file mirror, no actual importer/index/DB. Do not combine with UI results. Historical candidate reports remain pinned to their own SHAs and are not additive.
+
+Final report: `/tmp/aks-m3a-independent-test-20270102-qkmyo411/REPORT.md` (SHA-256 `e04b02519aa51f2b78c94d467d332c0de87fe2e5701c6c438c53c577f09b81c4`); source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots are in its directory.
+
+Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. The subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
