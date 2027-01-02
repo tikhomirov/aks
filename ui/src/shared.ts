@@ -143,6 +143,21 @@ export const types:Record<string,string> = {
   fact:'Факт', decision:'Решение', rule:'Правило', preference:'Предпочтение', feedback:'Обратная связь',
   lesson:'Урок', negative:'Ограничение', reference:'Справка', state:'Состояние',
 }
+export const memoryTypeGroups = [
+  {label:'Основные', values:['fact','decision','rule','preference']},
+  {label:'Дополнительные', values:['feedback','lesson','negative','reference','state']},
+] as const
+export const memoryTypeHelp:Record<string,string> = {
+  fact:'Устойчивое обстоятельство, зафиксированное как факт.',
+  decision:'Уже принятый выбор.',
+  rule:'Обязательное правило работы.',
+  preference:'Желаемый, но не обязательный вариант.',
+  feedback:'Отзыв или корректировка работы.',
+  lesson:'Вывод из полученного опыта.',
+  negative:'Ограничение или неудачный подход.',
+  reference:'Справочная информация или источник.',
+  state:'Текущее, обычно временное состояние.',
+}
 export const num = (n:number) => n.toLocaleString('ru-RU')
 export function date(t?:number, time = true) {
   return t ? new Date(t).toLocaleString('ru-RU',{dateStyle:'short', timeStyle:time?'short':undefined}) : '—'

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ChevronRight, Database, Download } from 'lucide-vue-next'
-import { api, date, detail, download, field, filter, labels, memoryStates, offset, overview, perPage, project, resource, selectedFilter, types, type Memory } from '../shared'
+import { api, date, detail, download, field, filter, labels, memoryStates, memoryTypeGroups, offset, overview, perPage, project, resource, selectedFilter, types, type Memory } from '../shared'
 import Filters from '../components/Filters.vue'
 import Pager from '../components/Pager.vue'
 import State from '../components/State.vue'
@@ -17,7 +17,10 @@ function save() {
   <div class="stack">
     <Filters placeholder="Поиск по тексту…">
       <select aria-label="Тип записи" :value="field('type')" @change="selectedFilter('type',$event)">
-        <option value="">Все типы</option><option v-for="(title,key) in types" :key="key" :value="key">{{ title }}</option>
+        <option value="">Все типы</option>
+        <optgroup v-for="group in memoryTypeGroups" :key="group.label" :label="group.label">
+          <option v-for="key in group.values" :key="key" :value="key">{{ types[key] }}</option>
+        </optgroup>
       </select>
       <select aria-label="Область записи" :value="field('scope')" @change="selectedFilter('scope',$event)">
         <option value="">Все области</option><option v-for="s in ['global','project','domain','task','agent']" :key="s" :value="s">{{ labels[s] }}</option>
