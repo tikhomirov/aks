@@ -206,7 +206,7 @@ Final report: `/tmp/aks-m4e-independent-test-20270102-fok0z1mi/REPORT.md` (SHA-2
 Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
 
 
-## Ordinary Memory loading and pagination polish implementation (test pending)
+## Ordinary Memory loading and pagination polish implementation (historical before independent verification)
 
 Independent Astra 6.2 High controller approved this revised narrow presentation plan on the same isolated candidate after M4e docs HEAD `0bd81c23f5b43fd05ecb4199c0631c0f86ea3581`. Prior independent M4e 23/23 ordinary UI leaves and separate pure M2a 4/4 remain pinned to their exact tested HEAD `ef0d3893ba1116ac58803c760fa75be4e93cd91a`; no new or combined pass claimed.
 
@@ -216,3 +216,29 @@ Code/test commit `1861e60f6b66a4f053645da8d825dfb84623be88`, tree `9169366b17a82
 - Existing M3a test now expects `stalePending.generic` to be false in exactly two assertions, because hiding stale empty during new requests is the intended corrected behavior. No other old tests, cases or assertions changed. All other 17 prior code/test paths unchanged.
 - New test file SHA-256 `ea2fe8ea6d287a30a1e8b0e6cc8f3e9c4d764416af87aed49c0853c24a918b13`; four named leaf scenarios: initial zero-page and explicit clear, stale empty hidden while filtering/on error, retry yields truthful positive rows, positive next/previous paging hides stale rows/controls. Seven sequential held canned GET fixtures, including one expected 503; visible controls, precise URLs and filter values, rows/count/CSV/segments/skeleton/empty/hint/pager, positive page2/page3/previous page2. Strict same-origin GET-only, loopback-only fake server, service workers blocked, sandbox-enabled Chromium. Evidence directory via `AKS_MEMORY_LOADING_EVIDENCE`.
 - Implementation only; independent test/controller/Dot acceptance is pending. No actual Memory query/access/DB/History/CLI/MCP, capture, retention or policy, integration, packaging or security verification. No code/test/build execution during implementation, no CI, push, PR or merge; not an RC.
+
+
+## Independent ordinary Memory loading/pagination and separate pure M2a acceptance
+
+Exact tested HEAD: `317e1f66b11b2c2ae61e92f8b60c600c9e8cf412`; tree: `37557df74c485d2985c4d1f9131fd7e15767ddfd`. Candidate exact and clean before/after. Verified 43 exact UI files and separate two-file pure mirror bytewise against candidate before and after. UI-only typecheck/build rc0, nine named synthetic UI files on same fresh mirror build, pinned Chromium 161.0.8219.4 with sandbox enabled.
+
+| Scope | Command rc | Named leaves | Node entries including parent |
+|---|---:|---:|---:|
+| Memory loading/pagination polish | 0 | 4/4 | 5/5 |
+| M4e expiry display | 0 | 4/4 | 5/5 |
+| M3a global-scope hint, updated pending expectation | 0 | 3/3 | 4/4 |
+| M2c type groups and accessible help | 0 | 4/4 | 5/5 |
+| H4b detail loading and list context | 0 | 3/3 | 4/4 |
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| S5a absent metadata and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 27/27 | 36/36 |
+
+Seven strict held same-origin canned GET requests, 14 observations/screenshots. Pending phases retain filters and exact URL while skeleton replaces old rows/count/export/segments/empty/hint/pager. Zero page2 shows count0 and true empty/global hint with no pager; explicit project clear retains page2 and other filters, removes hint. Held expected503 shows error only, explicit retry gives correct positive fixture. Positive page1→2→3→2 shows correct rows, controls and unchanged filters. Earlier M3a stale generic empty and misleading «2 из 1» are fixed in this candidate; exactly two old pending-empty expectations superseded, historical reports remain accurate for earlier SHAs. All nine browser observations failures=[], served/browser/build asset hashes match. The 36 entries include nine parents, not 36 independent leaves.
+
+Separate pure M2a 4/4 rc0 on a byte-identical isolated two-file mirror at same candidate; no importer/index/DB execution. Do not combine with UI results. Historical candidate reports remain pinned to their own SHAs and are not additive.
+
+Final report: `/tmp/aks-memory-polish-independent-test-20270102-dds358di/REPORT.md` SHA-256 `59a55ef63263cd0c023cb83cf19636ed4f7b6e785f939a01cf8c5a586c3f7897`; verification.json SHA-256 `4c16950b3ef3b703db1c6ffa16ac91b10695225885a7c6e887863b59250f022a`. Source manifest, build assets, exact TAP/rc logs, observations and screenshots are in its directory.
+
+Independent Astra 6.2 High controller and Dot accepted only these named ordinary synthetic UI presentation slices and separate pure M2a on exact tested SHA. Subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, automatic Memory, History/backend/DB, CLI/MCP/access, capture, lifecycle, task nesting, search/recall, retention, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; candidate is not an RC.
