@@ -16,6 +16,22 @@ The independently reviewed plan covers H4a loading presentation, S5a absent meta
 - Earlier narrow H4a/S5a/T4a evidence, 7/7 on a previous candidate, and earlier T4b evidence, 3/3 elsewhere, are historical and separate. Neither carries acceptance to this SHA.
 - Historical M2d is a reference for architecture, not imported here. Unresolved provenance and remaining gates stay OPEN.
 
-## Next ownership
+## Independent verification and narrow acceptance
 
-Separate tester runs only the named ordinary UI scenarios on one pinned candidate SHA; independent controller reviews scope and evidence; Dot decides acceptance. This candidate is not an RC.
+Exact tested HEAD: `3a59e906fd60ec419a7aeb64dbb720fd844fcbca`; tree: `f2a5c4d8cb38d55fcacf1ae929a67faf260ebdf9`. Independent tester ran in an isolated exact UI source mirror, not in this candidate checkout. UI-only typecheck and fresh build both returned rc0. The initially missing pinned browser was an environment-blocked attempt before browser assertions, not a product failure; its evidence remains preserved. After isolated installation of the official pinned Chromium 161.0.8219.4 dependency, the same four synthetic UI scenario files ran with Chromium sandbox enabled.
+
+| Scope | Command rc | Named leaf scenarios | Node entries including parent |
+|---|---:|---:|---:|
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| S5a metadata absence and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 9/9 | 13/13 |
+
+The 13 Node entries include four parents; they are not 13 distinct leaf scenarios. These results are newly measured on one exact SHA, not a sum of previous 7/7 and 3/3 runs. The test requests use canned local fixtures; no real backend was contacted. The independent Astra 6.2 High controller and Dot reviewed the final evidence and accepted only the four named ordinary synthetic presentation slices.
+
+Final evidence: `/tmp/aks-p1-independent-test-20270102-_3xxoe9l/REPORT.md` (SHA-256 `79d8cd74120bec100f16ec0e42e518ac18c81609293f82b200724af7c92844bb`), its final update, `pinned-browser/*.tap` / rc files and per-file observations. The earlier `verification.json` reflects the initial blocked attempt, not the final verdict. The later documentation-only commit records this acceptance; the tested SHA remains `3a59e90`, and the eight source/test blobs are unchanged.
+
+## Remaining scope
+
+P1 ordinary synthetic UI presentation: accepted in the bounds above. H4b, actual backend/history capture, Skills lifecycle/router, task tree, broader module behavior, integration, packaging and production/release-candidate acceptance remain OPEN. No deployment, push, PR or merge occurred. This candidate is not an RC.
