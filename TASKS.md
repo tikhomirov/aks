@@ -71,3 +71,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: direct pure status helper 4/4 rc0 in exact two-file mirror, separate pure M2a 4/4, fresh exact nine ordinary synthetic UI files 27/27 named leaves and 36 Node entries including nine parents; UI typecheck/build rc0. Tested HEAD `b2a0a19b56480b97a07b90cf3b104f82c8cebf21`, tree `f641d6d3df45648e26b7ab87f163c6f03192f07f`. Separate categories, no combined product score.
 - [x] Independent Astra 6.2 High controller and Dot accepted only narrow pure status return/throw semantics and static guard order/wiring; actual resolve/forget/index/DB runtime, mutation, revision and idempotence were not verified. Later docs-only commit records results, not a separately tested SHA.
 - [ ] Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, conflict chains, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## K — human project documentation map (static-only slice)
+
+- [x] Independent Astra 6.2 High controller approved the revised human documentation-only plan after M4a/b acceptance docs `32761bb4d53e7130065be7441017cc6efcc06908`.
+- [x] Clarify human documentation and optional artifact groups in project INDEX and glossary; fix reciprocal relative links and project-relative stack draft in guide; preserve existing agent-facing procedural lines and guide scaffold list byte-for-byte; no inference of module enablement from file presence.
+- [ ] Independent static tester/controller/Dot acceptance of exact three-file documentation scope and byte preservation pending. No new test file or runtime generation/init/registration verified.
+- [ ] Actual Knowledge scaffold/delivery, core/optional skills, Router, reinit/upgrade, Memory/History, other runtime/integration/packaging and RC/production acceptance remain OPEN.
