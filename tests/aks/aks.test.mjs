@@ -590,7 +590,9 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
   const s = sandbox();
   try {
     s.json(['init', '--yes', '--no-import', '--no-skills']);
-    s.json(['remember', 'General fact about Docker', '--scope', 'global', '--key', 'docker.note']);
+    s.json(['project', 'init', '--code', 'DEM']);
+    const projectId = s.json(['project', 'info']).id;
+    s.json(['remember', 'General fact about Docker', '--scope', 'project', '--project', projectId, '--key', 'docker.note']);
     const doctor = s.json(['doctor', '--project']);
     assert.equal(doctor.ok, true);
     const selftest = s.json(['selftest']);
@@ -601,8 +603,18 @@ test('doctor, selftest, export, backup, mcp and uninstall', () => {
     const backup = s.json(['backup']);
     assert.ok(backup.report.every((r) => r.action === 'created'));
 
-    const mcp = spawnSync(process.execPath, [bin, 'mcp'], {
+    const unbound = spawnSync(process.execPath, [bin, 'mcp'], {
       env: s.env,
+      encoding: 'utf8',
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'memory_recall', arguments: { query: 'Docker' } } }) + '\n',
+    });
+    assert.equal(unbound.status, 0, unbound.stderr);
+    const unboundResult = JSON.parse(unbound.stdout.trim().split('\n')[0]).result;
+    assert.equal(unboundResult.isError, true);
+    assert.equal(unboundResult.content[0].text, 'Error: Registered project ID binding is required');
+
+    const mcp = spawnSync(process.execPath, [bin, 'mcp'], {
+      env: { ...s.env, AKS_PROJECT_ID: projectId },
       encoding: 'utf8',
       input: [
         JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),

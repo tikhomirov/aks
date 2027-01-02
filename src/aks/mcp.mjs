@@ -3,8 +3,9 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import { loadConfig, openHistory, openMemory } from './db.mjs';
 import { historySearch } from './modules/history/index.mjs';
-import { formatMemory, recall, remember } from './modules/memory/index.mjs';
+import { formatMemory, remember } from './modules/memory/index.mjs';
 import { readProjectSharedMemory } from './modules/memory/scoped-read.mjs';
+import { recallProjectSharedMemory } from './modules/memory/scoped-recall.mjs';
 import { taskBoard } from './modules/orchestrator/board.mjs';
 import { createDecision, listDecisions, reopenDecision, resolveDecision } from './modules/governance/index.mjs';
 import { currentProject, projectById } from './modules/projects/index.mjs';
@@ -44,10 +45,7 @@ const TOOLS = [
         query: { type: 'string', description: 'Question or keywords' },
         brief: { type: 'boolean', description: 'Card titles only' },
         limit: { type: 'number' },
-        scope: { type: 'string', description: 'global, domain, project, task, agent or comma-separated list' },
-        project: { type: 'string', description: 'Project ID; do not specify for the current one' },
-        taskId: { type: 'string', description: 'Task identity for task-scoped recall' },
-        agentId: { type: 'string', description: 'Agent identity for agent-scoped recall' },
+        maxTokens: { type: 'number', description: 'Approximate token budget; <=0 means unlimited' },
       },
       required: [],
     },
@@ -273,14 +271,37 @@ function mcpProject(db, args = {}) {
   return project;
 }
 
+function validateRecallArgs(args = {}) {
+  for (const key of Object.keys(args)) {
+    if (!['query', 'brief', 'limit', 'maxTokens'].includes(key)) throw new Error(`Unsupported parameter: ${key}`);
+  }
+  if (args.query !== undefined && typeof args.query !== 'string') throw new Error('Invalid query');
+  if (args.brief !== undefined && typeof args.brief !== 'boolean') throw new Error('Invalid brief');
+  if (args.limit !== undefined && (!Number.isFinite(args.limit) || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50)) {
+    throw new Error('Invalid limit');
+  }
+  if (args.maxTokens !== undefined && !Number.isFinite(args.maxTokens)) throw new Error('Invalid maxTokens');
+  return {
+    query: args.query,
+    brief: args.brief,
+    limit: args.limit,
+    maxTokens: args.maxTokens,
+    semanticConfig: loadConfig(paths()),
+  };
+}
+
 function callTool(name, args = {}, boundProjectId) {
   if (MCP_DISABLED) {
     throw new Error('AKS MCP is disabled for this session (AKS_MCP_DISABLE). Use the AKS tools provided by BB or the aks CLI.');
   }
   if (name === 'memory_recall') {
+    if (typeof boundProjectId !== 'string' || !boundProjectId.trim()) throw new Error('Registered project ID binding is required');
+    const input = validateRecallArgs(args);
     const db = openMemory({ readOnly: true });
     try {
-      const result = recall(db, { ...withProjectEnv(args), semanticConfig: loadConfig(paths()) });
+      const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(boundProjectId);
+      if (!project) throw new Error('Registered project ID binding is required');
+      const result = recallProjectSharedMemory(db, { projectId: project.id }, input);
       return result.text;
     } finally {
       db.close();
@@ -616,6 +637,9 @@ export function startMcp() {
       } else if (method === 'tools/call') {
         try {
           const name = params?.name;
+          if (!MCP_DISABLED && name === 'memory_recall') {
+            validateRecallArgs(params?.arguments ?? {});
+          }
           if (!MCP_DISABLED && name === 'memory_get') {
             for (const key of Object.keys(params?.arguments ?? {})) {
               if (key !== 'id') throw new Error(`Unsupported parameter: ${key}`);

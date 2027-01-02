@@ -266,50 +266,18 @@ function card(memory, { brief = false } = {}) {
   return `${head}\n  ${memory.title}${memory.body && memory.body !== memory.title ? ` — ${compactText(memory.body, 220)}` : ''}${source}`;
 }
 
-export function recall(db, input = {}) {
-  const project = input.project === 'all'
-    ? null
-    : (input.project ? projectById(db, input.project) : currentProject(db, { cwd: input.cwd, create: false, touch: false }));
-  const allProjects = input.allProjects || input.project === 'all';
-  const projectDomains = project ? JSON.parse(project.domains || '[]') : [];
-  const domains = input.domain ? String(input.domain).split(',').map((v) => slugify(v)).filter(Boolean) : projectDomains;
-
-  let scopes;
-  if (input.scope) {
-    scopes = String(input.scope).split(',').map((s) => s.trim()).filter(Boolean);
-    for (const scope of scopes) {
-      if (!SCOPES.includes(scope)) throw new Error(`Unknown scope: ${scope}`);
-    }
-  } else {
-    scopes = ['project', 'task', 'domain', 'global'];
-  }
-
-  const clauses = [];
-  const args = [];
-  for (const scope of scopes) {
-    const part = scopeClause(scope, project, domains, allProjects, input);
-    if (part) {
-      clauses.push(part.sql);
-      args.push(...part.args);
-    }
-  }
-  if (clauses.length === 0) return { items: [], project, query: input.query ?? '', text: 'Nothing found.' };
-
-  const statuses = input.includeProposed ? "('active', 'proposed', 'disputed')" : "('active')";
-  const filters = [
-    `m.status IN ${statuses}`,
-    '(m.expires_at IS NULL OR m.expires_at > ?)',
-    "(COALESCE(m.channel, 'shared') <> 'private' OR m.agent_id = ?)",
-  ];
-  const filterArgs = [now(), input.agentId ?? null];
-  if (input.type) {
-    filters.push('m.type = ?');
-    filterArgs.push(input.type);
-  }
-  if (input.includeStale) {
-    // Explicitly requested stale records are still filtered by status above.
-  }
-
+// Single private ranking/card/budget engine shared by owner recall and bound recall.
+// Admission for every candidate SQL path comes from the caller's fixed predicate.
+function runRecallEngine(db, {
+  project,
+  input,
+  clauses,
+  args,
+  filters,
+  filterArgs,
+  scopeBound = false,
+  alwaysShowTotal = false,
+}) {
   const fts = toFtsQuery(input.query);
   const limit = Math.max(1, Math.min(50, Number(input.limit ?? 5)));
   let rows;
@@ -332,7 +300,7 @@ export function recall(db, input = {}) {
     `).all(...filterArgs, ...args);
   }
 
-  const allowRow = (row) => {
+  const allowRow = scopeBound ? () => true : (row) => {
     if (typeof input.visible === 'function' && !input.visible(row)) return false;
     if (!input.agentId && !input.role) return true;
     return canMemory(db, {
@@ -404,9 +372,13 @@ export function recall(db, input = {}) {
 
   const baseText = items.length ? items.map((row) => card(row, { brief: input.brief })).join('\n') : 'Nothing found.';
   const truncated = items.length < total;
+  // Owner recall omits the total footer when nothing was trimmed; bound recall
+  // always reports admitted totals so callers can verify the project/shared scope.
   const text = truncated
     ? `${baseText}\n\n(показано ${items.length} из ${total}; остальные обрезаны бюджетом токенов — увеличь --max-tokens или используй --brief)`
-    : baseText;
+    : alwaysShowTotal && total > 0
+      ? `${baseText}\n\n(показано ${items.length} из ${total})`
+      : baseText;
 
   return {
     items,
@@ -416,6 +388,83 @@ export function recall(db, input = {}) {
     text,
     tokens,
   };
+}
+
+function recallFilters(input) {
+  const statuses = input.includeProposed ? "('active', 'proposed', 'disputed')" : "('active')";
+  const filters = [
+    `m.status IN ${statuses}`,
+    '(m.expires_at IS NULL OR m.expires_at > ?)',
+    "(COALESCE(m.channel, 'shared') <> 'private' OR m.agent_id = ?)",
+  ];
+  const filterArgs = [now(), input.agentId ?? null];
+  if (input.type) {
+    filters.push('m.type = ?');
+    filterArgs.push(input.type);
+  }
+  if (input.includeStale) {
+    // Explicitly requested stale records are still filtered by status above.
+  }
+  return { filters, filterArgs };
+}
+
+export function recall(db, input = {}) {
+  const project = input.project === 'all'
+    ? null
+    : (input.project ? projectById(db, input.project) : currentProject(db, { cwd: input.cwd, create: false, touch: false }));
+  const allProjects = input.allProjects || input.project === 'all';
+  const projectDomains = project ? JSON.parse(project.domains || '[]') : [];
+  const domains = input.domain ? String(input.domain).split(',').map((v) => slugify(v)).filter(Boolean) : projectDomains;
+
+  let scopes;
+  if (input.scope) {
+    scopes = String(input.scope).split(',').map((s) => s.trim()).filter(Boolean);
+    for (const scope of scopes) {
+      if (!SCOPES.includes(scope)) throw new Error(`Unknown scope: ${scope}`);
+    }
+  } else {
+    scopes = ['project', 'task', 'domain', 'global'];
+  }
+
+  const clauses = [];
+  const args = [];
+  for (const scope of scopes) {
+    const part = scopeClause(scope, project, domains, allProjects, input);
+    if (part) {
+      clauses.push(part.sql);
+      args.push(...part.args);
+    }
+  }
+  if (clauses.length === 0) return { items: [], project, query: input.query ?? '', text: 'Nothing found.' };
+
+  const { filters, filterArgs } = recallFilters(input);
+  return runRecallEngine(db, { project, input, clauses, args, filters, filterArgs });
+}
+
+// Internal non-package entry for the frozen local stdio bound-recall adapter.
+// Exact registered project ID only; no cwd/name/path/global fallback, no caller
+// admission parameters. The project/shared predicate is fixed here for all
+// three candidate SQL paths before any JS ranking, semantic scoring or budget.
+export function recallProjectSharedCore(db, projectId, input = {}) {
+  if (typeof projectId !== "string" || !projectId.trim()) throw new Error("Registered project ID binding is required");
+  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId);
+  if (!project) throw new Error("Registered project ID binding is required");
+
+  const clauses = ["(m.project_id = ? AND m.scope = 'project' AND m.channel = 'shared')"];
+  const args = [project.id];
+  const filters = [
+    "m.status = 'active'",
+    "(m.expires_at IS NULL OR m.expires_at > ?)",
+  ];
+  const filterArgs = [now()];
+  const scopedInput = {
+    query: input.query,
+    brief: input.brief,
+    limit: input.limit,
+    maxTokens: input.maxTokens,
+    semanticConfig: input.semanticConfig,
+  };
+  return runRecallEngine(db, { project, input: scopedInput, clauses, args, filters, filterArgs, scopeBound: true, alwaysShowTotal: true });
 }
 
 export function getMemory(db, id) {
