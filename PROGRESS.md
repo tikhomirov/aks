@@ -37,7 +37,7 @@ Final evidence: `/tmp/aks-p1-independent-test-20270102-_3xxoe9l/REPORT.md` (SHA-
 P1 ordinary synthetic UI presentation: accepted in the bounds above. H4b, actual backend/history capture, Skills lifecycle/router, task tree, broader module behavior, integration, packaging and production/release-candidate acceptance remain OPEN. No deployment, push, PR or merge occurred. This candidate is not an RC.
 
 
-## P1b H4b: implemented, independent test and acceptance pending
+## P1b H4b: implementation checkpoint (historical before independent verification)
 
 Previous P1 acceptance remains pinned to tested HEAD `3a59e906fd60ec419a7aeb64dbb720fd844fcbca`, tree `f2a5c4d8cb38d55fcacf1ae929a67faf260ebdf9`. The P1b plan was independently approved on the subsequent docs-only HEAD `45bc7b6133b08bb9731970c849c83f674bbb3f31`.
 
@@ -48,3 +48,23 @@ P1b code/test commit `6f5b2b0724031f7343a1c2af030e469cb377af1a`, tree `19e8c772c
 - One named synthetic-only test file uses canned 42-row details and a 31-session list, held next/previous responses, visible pagination and Back navigation, query-context restoration, and absent-page controls. It enforces loopback-only browser requests and sandbox-enabled Chromium. Evidence directory is optional via `AKS_H4B_EVIDENCE`.
 - Source/test creation and local commit are complete; no tests, builds, dependency installation or code execution performed at this implementation step. H4b presentation is **OPEN, independent test and acceptance pending** on the exact new candidate.
 - No changes to shared/App/Pager, API/backend, history capture, schema, runtime, packaging, prior P1 tests, or working installation. No push, PR, merge or CI. Broader integration and production acceptance remain OPEN. Prior P1 results do not carry to a new tested SHA.
+
+
+## P1b independent verification and narrow acceptance
+
+Exact tested HEAD: `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`; tree: `aef4c1c2469ea98491d1457a705dac314079bc94`. Candidate was clean and unchanged before/after. The independent tester prepared a new exact isolated UI mirror: all 39/39 tracked UI source/config/static/test copies were SHA-256 verified before and after. UI-only typecheck and fresh build both returned rc0 in that mirror. The five individual synthetic UI scenario files ran on that one fresh build using pinned Chromium 161.0.8219.4 with Chromium sandbox enabled.
+
+| Scope | Command rc | Named leaf scenarios | Node entries including parent |
+|---|---:|---:|---:|
+| H4b detail loading, list context and absent-page control | 0 | 3/3 | 4/4 |
+| H4a loading/stale-result presentation | 0 | 2/2 | 3/3 |
+| S5a metadata absence and known-zero presentation | 0 | 3/3 | 4/4 |
+| T4a read-only board | 0 | 2/2 | 3/3 |
+| T4b project context label | 0 | 2/2 | 3/3 |
+| Total on this one tested candidate | 0 failures | 12/12 | 17/17 |
+
+All five observations have failures=[] and browser response/served/fresh build asset hashes match. The new H4b file exercises the 42-row canned session with delayed next/previous offsets, loading without stale rows/range/false empty, settled two-row final page, visible list Back restoring page 2 and list query, and absent list page not synthesized. This is only ordinary synthetic UI presentation evidence. The 17 Node entries include five parents; these are not 17 distinct named leaves. All five slices were rerun on this exact HEAD: results are not added to prior historical P1 results.
+
+Final report: `/tmp/aks-p1b-independent-test-20270102-90ueha39/REPORT.md` (SHA-256 `0fa32befc8221d8b5042e6f4aad4e16205ec23f50f1e16686d63289e8d1c9d25`); the directory contains source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots.
+
+Independent Astra 6.2 High controller and Dot accepted H4b only within ordinary synthetic UI presentation and the same five-slice result on the pinned tested SHA. The subsequent docs-only commit records acceptance; the tested SHA remains `eba1ab0`, and all ten source/test blobs are unchanged. Actual backend, History capture and full History acceptance, Memory, Skills lifecycle/router, task nesting, broader module behavior, integration, packaging, security/RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.

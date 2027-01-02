@@ -11,8 +11,9 @@ This checklist belongs to the isolated P1 candidate, not the historical branches
 - [x] Independent Astra 6.2 High controller and Dot accepted only this ordinary synthetic presentation scope using the exact candidate and final report. The later docs-only commit records evidence; it was not itself tested.
 - [x] P1b H4b: controller approved narrow presentation plan on docs HEAD `45bc7b6133b08bb9731970c849c83f674bbb3f31`.
 - [x] P1b implement only session loading guard, both detail pagination handlers preserving the originating list page, and one new synthetic test file. Code/test commit `6f5b2b0724031f7343a1c2af030e469cb377af1a`.
-- [ ] P1b independent tester: run exact synthetic H4b test with a 42-row fixture, delayed next/previous page, list context restoration and absent list-page control. Validate exact candidate SHA and scope.
-- [ ] P1b independent controller and Dot acceptance: OPEN; no H4b execution or result yet. Prior P1 acceptance remains pinned to `3a59e90`, not transferred to the new SHA.
+- [x] P1b independent tester: H4b 3/3 named ordinary synthetic UI leaf scenarios; H4a 2/2, S5a 3/3, T4a 2/2, T4b 2/2 rerun on the same fresh exact UI mirror. UI-only typecheck/build rc0, 12/12 named leaves, 17/17 Node entries including five parents, no failures, pinned sandboxed Chromium 161.0.8219.4. Tested HEAD `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`, tree `aef4c1c2469ea98491d1457a705dac314079bc94`.
+- [x] P1b independent Astra 6.2 High controller and Dot accepted only the five ordinary synthetic presentation slices on this tested SHA; prior results are historical, not carried over or added to new results. Subsequent docs-only commit records results, not a separately tested SHA.
+- [ ] Actual backend and History capture, Memory, Skills lifecycle/router, task nesting, integration, packaging and RC/production acceptance remain OPEN.
 - [ ] Broader module, backend/runtime, integrations and release acceptance: OPEN; explicitly outside P1.
 
 No publication, PR, merge, or execution of broad test suites is authorized by this checklist.
