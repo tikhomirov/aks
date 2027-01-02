@@ -2,6 +2,7 @@ import { configuredPrivatePatterns, transaction } from '../../db.mjs';
 import { currentProject, projectById } from '../projects/index.mjs';
 import { canMemory } from '../access/index.mjs';
 import { rankSemantic, semanticConfig } from '../models/semantic.mjs';
+import { assertProposedStatus, isArchivedStatus } from './explicit-status.mjs';
 import {
   approxTokens,
   compactText,
@@ -458,6 +459,7 @@ export function forgetMemory(db, id, {
       throw new Error(`Access denied: agent ${agentId} cannot forget ${memory.scope}/${memory.channel ?? 'shared'}`);
     }
     if (expectedRevision !== undefined && memory.revision !== expectedRevision) throw new Error('Revision conflict');
+    if (isArchivedStatus(memory.status)) return memory;
     saveVersion(db, memory, actor, note ?? 'forget');
     db.prepare("UPDATE memories SET status = 'archived', updated_at = ?, revision = revision + 1 WHERE id = ?").run(now(), id);
     addEvent(db, id, 'archived', actor, note);
@@ -469,6 +471,7 @@ export function resolveMemory(db, id, { accept = true, actor = 'user' } = {}) {
   return transaction(db, () => {
     const memory = db.prepare('SELECT * FROM memories WHERE id = ?').get(id);
     if (!memory) return null;
+    assertProposedStatus(memory.status);
     const old = memory.supersedes_id ? db.prepare('SELECT * FROM memories WHERE id = ?').get(memory.supersedes_id) : null;
     if (accept) {
       if (old && old.status === 'active') {
