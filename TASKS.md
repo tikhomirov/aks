@@ -62,3 +62,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: polish 4/4 named ordinary synthetic UI leaf scenarios; eight prior UI files rerun on same fresh exact UI mirror (M3a two corrected expectations). 27/27 named leaves, 36 entries including nine parents, typecheck/build rc0, pinned sandboxed Chromium 161.0.8219.4. Separate pure M2a 4/4 rc0. Tested HEAD `317e1f66b11b2c2ae61e92f8b60c600c9e8cf412`, tree `37557df74c485d2985c4d1f9131fd7e15767ddfd`.
 - [x] Independent Astra 6.2 High controller and Dot accepted only narrow ordinary synthetic UI and separate pure M2a on tested SHA; seven held canned GETs including expected503 and 14 observations, no actual Memory query/access/DB. Later docs-only commit records results, not a separately tested SHA.
 - [ ] Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## M4a/b — ordinary explicit Memory status rules
+
+- [x] Independently approved the narrow pure status helper/static wiring plan on same isolated candidate after ordinary Memory UI polish acceptance docs `c9cc4350b96dfa7a0435777bcb91b9c7c4233c45`.
+- [x] Implement strict proposed-only resolution assertion and archived-only predicate, wire exact guard calls preserving existing missing-row, revision and transaction ordering. Add one direct pure unit file importing only helper and Node assert/test.
+- [ ] Independent tester: direct pure test for six canonical statuses and invalid/case/whitespace/noncoercion cases; static source wiring only. Actual resolve/forget/index/DB execution not admitted.
+- [ ] Independent controller and Dot acceptance pending. Actual runtime, automatic Memory, History/backend, access, CLI/MCP, lifecycle, conflict chains, task nesting, retention, integration, packaging and RC/production acceptance remain OPEN.
