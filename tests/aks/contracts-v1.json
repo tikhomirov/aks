@@ -90,21 +90,9 @@
           "limit": {
             "type": "number"
           },
-          "scope": {
-            "type": "string",
-            "description": "global, domain, project, task, agent or comma-separated list"
-          },
-          "project": {
-            "type": "string",
-            "description": "Project ID; do not specify for the current one"
-          },
-          "taskId": {
-            "type": "string",
-            "description": "Task identity for task-scoped recall"
-          },
-          "agentId": {
-            "type": "string",
-            "description": "Agent identity for agent-scoped recall"
+          "maxTokens": {
+            "type": "number",
+            "description": "Approximate token budget; <=0 means unlimited"
           }
         },
         "required": []

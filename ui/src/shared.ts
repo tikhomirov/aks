@@ -32,6 +32,7 @@ export interface Task {
 export interface Memory {
   id: number; title: string; body: string; status: string; project_code: string; project_name: string
   type: string; scope: string; key: string; updated_at: number; confidence: number; supersedes_title?: string
+  expires_at?: number | null
 }
 export interface Session { id: string; title: string; agent: string; model: string; started_at: number; created_at: number; project_id: string }
 export interface Turn { id: number; session_id: string; agent: string; role: string; text: string; ts: number }
@@ -142,6 +143,21 @@ export const labels:Record<string,string> = {
 export const types:Record<string,string> = {
   fact:'Факт', decision:'Решение', rule:'Правило', preference:'Предпочтение', feedback:'Обратная связь',
   lesson:'Урок', negative:'Ограничение', reference:'Справка', state:'Состояние',
+}
+export const memoryTypeGroups = [
+  {label:'Основные', values:['fact','decision','rule','preference']},
+  {label:'Дополнительные', values:['feedback','lesson','negative','reference','state']},
+] as const
+export const memoryTypeHelp:Record<string,string> = {
+  fact:'Устойчивое обстоятельство, зафиксированное как факт.',
+  decision:'Уже принятый выбор.',
+  rule:'Обязательное правило работы.',
+  preference:'Желаемый, но не обязательный вариант.',
+  feedback:'Отзыв или корректировка работы.',
+  lesson:'Вывод из полученного опыта.',
+  negative:'Ограничение или неудачный подход.',
+  reference:'Справочная информация или источник.',
+  state:'Текущее, обычно временное состояние.',
 }
 export const num = (n:number) => n.toLocaleString('ru-RU')
 export function date(t?:number, time = true) {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, nextTick } from 'vue'
 import { ArrowLeft, Check, Database, ListChecks, LoaderCircle, SquareCheckBig } from 'lucide-vue-next'
-import { api, field, link, message, projectKey, projects, refresh, router, selected, labels, types, type Task, type Memory } from '../shared'
+import { api, field, link, message, projectKey, projects, refresh, router, selected, labels, types, memoryTypeGroups, memoryTypeHelp, type Task, type Memory } from '../shared'
 import Steps from '../components/Steps.vue'
 import Status from '../components/Status.vue'
 
@@ -91,7 +91,15 @@ async function submit() {
       <template v-if="step===2">
         <div v-if="!isTask" class="split">
           <label class="field">Область<select v-model="scope" name="scope"><option value="project">Проект</option><option value="global">Глобальная</option></select></label>
-          <label class="field">Тип записи<select v-model="type" name="type"><option v-for="(label,k) in types" :key="k" :value="k">{{ label }}</option></select></label>
+          <label class="field" for="memory-type">
+            <span id="memory-type-label">Тип записи</span>
+            <select id="memory-type" v-model="type" name="type" aria-labelledby="memory-type-label" aria-describedby="memory-type-help">
+              <optgroup v-for="group in memoryTypeGroups" :key="group.label" :label="group.label">
+                <option v-for="key in group.values" :key="key" :value="key">{{ types[key] }}</option>
+              </optgroup>
+            </select>
+            <small id="memory-type-help" class="muted" aria-live="polite">{{ memoryTypeHelp[type] }} Тип не определяет статус, достоверность или полномочия.</small>
+          </label>
         </div>
         <label v-if="local" class="field">Проект
           <select v-model="target" name="project" required>

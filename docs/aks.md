@@ -20,6 +20,14 @@ package export -> api.mjs -> domain modules
 - **Admin UI and integrations:** `ui/` is a Vue/TypeScript/Vite app; `src/aks/ui.mjs` serves its built assets from `src/aks/ui-dist` and provides local HTTP handlers (default `127.0.0.1:8788`). `src/aks/integrations/` contains configuration, sync/outbox and Jira, GitHub and Confluence providers. `serve.mjs` is a separate HTTP surface, defaulting to `127.0.0.1:8787`.
 - **Adapters and checks:** `plugin/claude-code/` contains the Claude Code plugin/runtime; `src/aks/modules/agent-adapters/` contains agent integration code. Backend tests live under `tests/`; UI tests and build scripts under `ui/`.
 
+### Local stdio direct Memory reads
+
+For source-checkout `aks mcp`, a trusted local operator/launcher that controls process startup and environment must explicitly delegate `memory_get` to one registered exact project ID through `AKS_PROJECT_ID`. The value is captured at startup; missing, blank or unknown IDs fail closed with a tool error. Names, paths, cwd and request fields never supply this binding. An untrusted launcher is unsupported: the environment value is not actor authentication or a general ACL.
+
+This intentionally changes legacy `memory_get`: only records in the bound project's `project` scope and `shared` channel are readable. Other projects, unsupported scopes/channels, absent records and invalid IDs all return `Not found.`. Only the `id` argument is accepted; extra arguments are rejected before request-dependent module lookup. Admitted detail retains existing version metadata; linked endpoint metadata is restricted to that same project/shared boundary in both directions. The operation opens Memory read-only.
+
+Owner CLI/API/UI and other MCP tools, including recall/remember, retain their existing contracts and do not inherit this scoped-read claim. Packaged/native runtime parity and broader lifecycle, identity/ACL and Foundation acceptance are not established by this source-checkout change.
+
 The local `.ai/docs/architecture/ARCHITECTURE.md`, when present, is a historical proposal, not a description of the current code.
 
 ## Why
@@ -276,7 +284,10 @@ aks doctor --project
 - stack, versions, package managers, tests, linters, static analysis, CI, Docker are detected;
 - modules, entry points, integrations, problems and concepts are detected;
 - `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,handoff/,knowledge/,reports/}` are created;
-- `knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
+- `.ai/knowledge/stack.md` (relative to the project root) is written as a detection draft with a "verify with agent" note;
+
+  Human documentation map: `.ai/INDEX.md`, `.ai/glossary.md` and `.ai/knowledge/` describe project knowledge maintained by human owners, distinct from AKS Memory in SQLite. The stack draft is not authoritative until verified. Optional Tasks & Projects artifacts are `.ai/TASKS.md` (generated mirror), `.ai/handoff/` and `.ai/reports/`; optional Quality criteria are in `.ai/quality.yml`. Skills is a separate optional module. A file's presence does not establish that a workflow is enabled; this map describes purpose, not installation or delivery.
+
 - `.project-id` is not created; code is duplicated in `AGENTS.md` as `Project code: ABC`;
 - a suitable skill is recommended (not symlinked); when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and creates a project-local skill with `aks project skills draft` (project and global scopes are separate).
 

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { remember } from './index.mjs';
+import { remember, TYPES } from './index.mjs';
+import { mapImportedMemoryType } from './imported-type.mjs';
 import { currentProject, projectById } from '../projects/index.mjs';
 import { normalizeText } from '../../util.mjs';
 
@@ -17,16 +18,6 @@ function parseFile(file) {
   return { meta, body: normalizeText(body) };
 }
 
-function mapType(value) {
-  const raw = String(value ?? '').toLowerCase();
-  if (['feedback', 'correction'].includes(raw)) return 'feedback';
-  if (['preference', 'user'].includes(raw)) return 'preference';
-  if (['decision', 'project'].includes(raw)) return 'decision';
-  if (['lesson', 'negative'].includes(raw)) return raw;
-  if (raw === 'reference') return 'reference';
-  return 'fact';
-}
-
 export function importMarkdown(db, { files = [], projectId = null, dryRun = false, source = 'legacy', privatePatterns } = {}) {
   const list = files.filter((file) => fs.existsSync(file) && path.basename(file) !== 'MEMORY.md' && file.endsWith('.md'));
   const results = [];
@@ -38,7 +29,7 @@ export function importMarkdown(db, { files = [], projectId = null, dryRun = fals
     const name = meta.name || path.basename(file, '.md');
     const title = meta.description || meta.title || name;
     let scope = projectId ? 'project' : 'global';
-    let type = mapType(meta.metadata?.type ?? meta.type);
+    let type = mapImportedMemoryType(meta.metadata?.type ?? meta.type, TYPES);
     let expires = null;
     if (['NOW.md', 'STATE.md'].includes(path.basename(file))) {
       scope = 'task';

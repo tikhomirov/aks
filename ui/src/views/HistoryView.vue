@@ -21,7 +21,7 @@ const {data,loading,error,reload} = resource(signal=>api<{items:Turn[];sessions:
         <option value="">Все авторы</option><option v-for="name in ['user','assistant','tool','system']" :key="name" :value="name">{{ labels[name] }}</option>
       </select>
     </Filters>
-    <State :loading="loading && !data" :error="error" @retry="reload">
+    <State :loading="loading" :error="error" @retry="reload">
       <section v-if="data" class="panel">
         <div class="panel-head">
           <h2><span class="tile"><History/></span>{{ messages?'Сообщения':'Сессии' }} <small class="muted">{{ messages?'до 50 результатов':data.total }}</small></h2>

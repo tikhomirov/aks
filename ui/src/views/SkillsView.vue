@@ -9,7 +9,7 @@ import Status from '../components/Status.vue'
 interface Skill {
   id: number; name: string; description: string | null; category: string | null; status: string
   path: string; origin: string; scope: string; updated_at: number; created_at: number
-  project_name?: string; project_code?: string; version?: string; last_used?: number; usage_count?: number
+  project_name?: string; project_code?: string; version?: string | null; last_used?: number | null; usage_count?: number | null
 }
 
 const props = defineProps<{ project: string }>()
@@ -106,8 +106,8 @@ async function copyPath(path: string) {
                       <div v-if="s.project_name"><dt>Проект</dt><dd>{{ s.project_name }}</dd></div>
                       <div v-if="s.path"><dt>Файл</dt><dd class="line"><code>{{ s.path }}</code>
                         <button class="icon" aria-label="Скопировать путь" title="Скопировать путь" @click="copyPath(s.path)"><Copy/></button></dd></div>
-                      <div v-if="s.version"><dt>Версия</dt><dd>{{ s.version }}</dd></div>
-                      <div v-if="s.usage_count != null"><dt>Использований</dt><dd>{{ num(s.usage_count) }}<span v-if="s.last_used"> · Последнее {{ date(s.last_used) }}</span></dd></div>
+                      <div><dt>Версия</dt><dd>{{ s.version || 'Нет данных' }}</dd></div>
+                      <div><dt>Использований</dt><dd>{{ s.usage_count == null ? 'Нет данных' : num(s.usage_count) }}<span v-if="s.usage_count != null && s.last_used"> · Последнее {{ date(s.last_used) }}</span></dd></div>
                       <div><dt>Обновлён</dt><dd>{{ date(s.updated_at) }}</dd></div>
                     </dl>
                   </td>
