@@ -70,7 +70,7 @@ Final report: `/tmp/aks-p1b-independent-test-20270102-90ueha39/REPORT.md` (SHA-2
 Independent Astra 6.2 High controller and Dot accepted H4b only within ordinary synthetic UI presentation and the same five-slice result on the pinned tested SHA. The subsequent docs-only commit records acceptance; the tested SHA remains `eba1ab0`, and all ten source/test blobs are unchanged. Actual backend, History capture and full History acceptance, Memory, Skills lifecycle/router, task nesting, broader module behavior, integration, packaging, security/RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
 
 
-## M2a — ordinary explicit import mapping implementation (test pending)
+## M2a — ordinary explicit import mapping implementation (historical before independent verification)
 
 The previous P1b ordinary synthetic UI acceptance remains pinned to tested HEAD `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`, tree `aef4c1c2469ea98491d1457a705dac314079bc94`. No new UI tests on this SHA.
 
@@ -80,3 +80,19 @@ The pure helper refinement was independently approved on `25ebc7f75f356ddbf66f80
 - Only imports, removed local mapper and unchanged input call replaced with helper(value, TYPES) in the existing explicit importer; current scope, state overrides, normal import behavior and other runtime remain untouched.
 - The one new pure test file imports only the helper and standard test/assert libraries, with a frozen copy of existing nine canonical types. Four named cases cover exact/uppercase canonical, mixed-case legacy aliases, missing/unknown/numeric fallback, and no-trim fallback. Test file SHA-256 `a7ca442286122fe230ab9c9fd738430d55292eaeb493d8facac5526f1f3756`.
 - Implementation complete; test and independent acceptance pending. No code, tests, importer/index, DB, runtime, capture/reflection, build or dependency installation executed during implementation. All prior ten P1/P1b source/test blobs are unchanged. Broad Memory and other module behavior, History, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.
+
+
+## M2a independent pure helper and static wiring acceptance
+
+Exact tested HEAD: `5743bf325676e92f608f52ef4833b37e2accf8e3`; tree: `095993a7fe532e66055abcc471147629eba6480c`. Candidate was exact and clean before and after. The independent tester made a two-file isolated mirror containing only the byte-identical pure helper and the single named unit test file. Both file SHA-256 digests matched candidate before/after. Node 22.22.1 ran only `node --test tests/aks/memory-imported-type-unit.test.mjs`, rc0; **4/4 named pure unit scenarios PASS**.
+
+- All nine canonical types exact and uppercase; mixed-case rule/state preserved.
+- All three legacy aliases correction/user/project exact, uppercase and mixed-case.
+- Null, undefined, empty, unknown and numeric input fall back to fact.
+- Padded aliases and rule/state, as well as whitespace-only strings, deliberately do not trim and fall back to fact.
+
+Static inspection independently confirmed that the explicit importer references the canonical existing TYPES and the pure helper with the original metadata value expression unchanged; importer/index/DB were not imported or executed during the test. All ten prior UI files are unchanged.
+
+Final report: `/tmp/aks-m2a-independent-test-20270102-isjuya1m/REPORT.md` (SHA-256 `6eacd3bc092e87db04ead53c1b16887d29a6faa65d4f1b131306abc7de8a9fb9`); evidence includes source-manifest.json, verification.json, test.tap and test.rc.
+
+Independent Astra 6.2 High controller and Dot accepted only M2a pure mapping and static wiring on the exact tested SHA. The subsequent docs-only commit records this acceptance, not a separately tested SHA. P1b 12/12 named ordinary synthetic UI leaf scenarios remain separate historical evidence on exact `eba1ab027ba75a18f5eeb224a5ec32f8d530e4f2`; no UI rerun for M2a and no combined PASS across SHAs. Actual explicit importer runtime, automatic memory capture, actual History, DB, lifecycle, search/recall, backend, integration, packaging and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred.

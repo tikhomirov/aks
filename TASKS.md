@@ -23,5 +23,6 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 
 - [x] Independently approved a pure helper plan on docs HEAD `25ebc7f75f356ddbf66f801a307045aca31de033`.
 - [x] Implement the pure imported-type mapper, wire the existing explicit Markdown import call to it using canonical TYPES, add one direct pure unit file. Preserve lowercase-without-trim behavior, legacy aliases and unknown-input fallback.
-- [ ] Independent tester: run only the new named pure helper test file on the exact candidate; inspect static importer wiring without importing or executing it. No actual import/DB/live History/reflection execution.
-- [ ] Independent controller and Dot acceptance: OPEN; M2a newly implemented, not yet tested on this SHA. Prior P1b ordinary UI acceptance stays pinned to its tested SHA.
+- [x] Independent tester: only the named pure helper file ran in a byte-identical isolated two-file mirror; four named scenarios 4/4 rc0. Static importer wiring independently checked, not executed. Exact tested HEAD `5743bf325676e92f608f52ef4833b37e2accf8e3`, tree `095993a7fe532e66055abcc471147629eba6480c`.
+- [x] Independent Astra 6.2 High controller and Dot accepted only pure M2a mapping and static wiring; previous P1b UI acceptance remains separate on its tested SHA, not combined. Subsequent docs-only commit records results; it is not the tested SHA.
+- [ ] Actual explicit importer runtime, automatic memory, History, DB, lifecycle, search/recall, integration, packaging and RC/production acceptance remain OPEN.
