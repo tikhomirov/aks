@@ -276,7 +276,10 @@ aks doctor --project
 - stack, versions, package managers, tests, linters, static analysis, CI, Docker are detected;
 - modules, entry points, integrations, problems and concepts are detected;
 - `AGENTS.md`, `.ai/{INDEX.md,glossary.md,quality.yml,TASKS.md,handoff/,knowledge/,reports/}` are created;
-- `knowledge/stack.md` is written as a detection draft with a "verify with agent" note;
+- `.ai/knowledge/stack.md` (relative to the project root) is written as a detection draft with a "verify with agent" note;
+
+  Human documentation map: `.ai/INDEX.md`, `.ai/glossary.md` and `.ai/knowledge/` describe project knowledge maintained by human owners, distinct from AKS Memory in SQLite. The stack draft is not authoritative until verified. Optional Tasks & Projects artifacts are `.ai/TASKS.md` (generated mirror), `.ai/handoff/` and `.ai/reports/`; optional Quality criteria are in `.ai/quality.yml`. Skills is a separate optional module. A file's presence does not establish that a workflow is enabled; this map describes purpose, not installation or delivery.
+
 - `.project-id` is not created; code is duplicated in `AGENTS.md` as `Project code: ABC`;
 - a suitable skill is recommended (not symlinked); when choosing between equivalent ones, init returns a recommendation and alternatives — the agent asks the person one question and creates a project-local skill with `aks project skills draft` (project and global scopes are separate).
 
