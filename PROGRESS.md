@@ -131,3 +131,15 @@ Separately, M2a direct pure helper test ran on a byte-identical isolated two-fil
 Final report: `/tmp/aks-m2c-independent-test-20270102-vy2zgoe_/REPORT.md` (SHA-256 `147504e30b1905dd3e25a7d56831025e7819505fc77b2c1dec0e6f1e5e61b766`); source-manifest.json, build-assets.json, verification.json, exact TAP/rc logs, observations and screenshots are in that report directory.
 
 Independent Astra 6.2 High controller and Dot accepted only the named ordinary synthetic UI presentation slices and separate pure M2a mapping on this exact tested SHA. The subsequent docs-only commit records acceptance, not a separately tested SHA. Actual runtime, Memory/History capture, backend/DB, CLI/MCP/access, lifecycle, task nesting, search/recall, integration, packaging, security and RC/production acceptance remain OPEN. No deployment, push, PR or merge occurred; this candidate is not an RC.
+
+
+## M3a — ordinary Memory global-scope empty hint implementation (test pending)
+
+Prior accepted M2c UI and separate M2a pure-helper results remain pinned to tested HEAD `3b614e2e427d05cc49a963222b3cf9bf27846957`, tree `6dde17cf99ef2ff0ef001dde50bb37bcb4526f60`. Independent plan approval on docs HEAD `0809f75c2ddb5040d31d9e55e08f13f6d1113a1b`.
+
+M3a code/test commit `424759032f245d7b2824a14f2bd6c164c8f0ecdc`, tree `50f6d98221aeebcb5b4e790858737d4167245ef9`, changes exactly `ui/src/views/MemoryView.vue` and creates `ui/tests/memory-global-scope-hint.test.mjs`. Scoped binary/full-index patch SHA-256 `ac8504ab2e51ab76fb9cd5a72fd99cf6d250033b3d10d6a2912b58d11a821dc7`.
+
+- Hint appears only when neither loading nor error, a project is selected, scope is global, total is exactly 0 and items are empty. Empty out-of-range page, non-global, all-projects, populated, loading and errored results do not meet that condition.
+- The explicit native button clears only the project filter using the existing filter helper and preserves the existing page and every other query field. No automatic switch or default, no statement that records exist or that access is granted. Generic empty-state and existing M2c native group presentation retained; no changes to params/API/shared/App/scope mapping/authorization/backend.
+- Single new synthetic test file SHA-256 `3313b7c5107b98afc500045b13af8fda72ca049dafcc2f502af06ed1a2260c63`. Three named checks: genuine zero + no pending hint + explicit clear preserving q/scope/type/status/page/extra query; nonmatching scope or result cases; no stale hint during delayed error and after error. Fixed canned same-origin GET fixtures, explicit expected 503, service workers blocked, sandbox-enabled Chromium. No actual data/backend/Memory query or DB; optional evidence directory via `AKS_M3A_EVIDENCE`.
+- All other 16 prior source/test files are unchanged. Implementation complete; independent test/controller/Dot acceptance is OPEN. No code, tests, builds, dependency installation or backend execution in this implementation step. Broader Memory/History/CLI/MCP/access, capture, integration, packaging and RC/production acceptance remain OPEN. No CI, push, PR or merge.

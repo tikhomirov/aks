@@ -35,3 +35,11 @@ No publication, PR, merge, or execution of broad test suites is authorized by th
 - [x] Independent tester: M2c 4/4 plus exact five prior ordinary UI files rerun on fresh exact candidate UI mirror; 16/16 named ordinary UI leaves, 22/22 Node entries including six parents, typecheck/build rc0, pinned sandboxed Chromium 161.0.8219.4. Separate pure M2a mirror: 4/4 rc0. Do not combine scores. Tested HEAD `3b614e2e427d05cc49a963222b3cf9bf27846957`, tree `6dde17cf99ef2ff0ef001dde50bb37bcb4526f60`.
 - [x] Independent Astra 6.2 High controller and Dot accepted only narrow ordinary synthetic UI and separate pure M2a on tested SHA. M2c strict same-origin canned GETs, creation form never submitted. Subsequent docs-only commit records results, not a separately tested SHA.
 - [ ] Actual runtime, Memory/History/backend, CLI/MCP/access, lifecycle, task nesting, integration, packaging and RC/production acceptance remain OPEN.
+
+
+## M3a — ordinary Memory global-scope empty hint
+
+- [x] Independently approved a narrow presentation-only plan on docs HEAD `0809f75c2ddb5040d31d9e55e08f13f6d1113a1b`.
+- [x] Add an explicit user-operated hint only for a settled, error-free, selected-project/global-scope result with exactly zero total and zero items. Preserve other filters and existing page on explicit project removal.
+- [ ] Independent tester: run only the new named synthetic M3a UI test on the exact candidate (genuine zero and explicit clear, negative scope/results, stale pending/error). Canned GET fixtures, no actual Memory/backend/authorization/DB.
+- [ ] Independent controller and Dot acceptance: OPEN; implementation only, no test execution on this SHA. Prior M2c UI and separate M2a pure-helper evidence remain pinned to their exact tested SHA.
